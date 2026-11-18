@@ -19,7 +19,7 @@ import { Panel, Tag, thClass, tdClass } from "@/components/terminal";
 import { StateBlock } from "@/components/state-block";
 import { getMarketSnapshot } from "@/lib/market/limit-up.functions";
 import { getRegulatoryRadar, getLadder3Day, type RegulatoryRow, type LadderRow } from "@/lib/market/quotes.functions";
-import { getThemeHeat, getLimitUpReasons, getSignalReviewed, getServerJournal, getRegimeThermometer, type ThemeHeatItem, type SignalReviewed, type LimitUpReasonsPayload } from "@/lib/market/quotes.functions";
+import { getThemeHeat, getLimitUpReasons, getSignalReviewed, getServerJournal, getRegimeThermometer, getDabanSignals, type ThemeHeatItem, type SignalReviewed, type LimitUpReasonsPayload, type DabanHit } from "@/lib/market/quotes.functions";
 import { getForecast, type ForecastPeriod } from "@/lib/market/archive.functions";
 import { getFlow } from "@/lib/market/quotes.functions";
 import { ScopeNote, scopeNoteLinkClass } from "@/components/scope-note";
@@ -31,7 +31,7 @@ import { StockName } from "@/components/screener/stock-name";
 
 export const Route = createFileRoute("/today")({
   loader: async () => {
-    const [snap, themes, reasons, reviewed, reg, ladder3, forecast, flow, journal, regime] = await Promise.all([
+    const [snap, themes, reasons, reviewed, reg, ladder3, forecast, flow, journal, regime, daban] = await Promise.all([
       getMarketSnapshot().catch(() => ({ snapshot: null, why: "快照读不到" })),
       getThemeHeat().catch(() => ({ date: "", hot: [] as ThemeHeatItem[] })),
       getLimitUpReasons().catch(() => ({ date: "", reasons: {}, sectors: {} }) as LimitUpReasonsPayload),
@@ -43,6 +43,7 @@ export const Route = createFileRoute("/today")({
       // 账本只取对账要用的精简字段，不把整本账（22 天 354 笔）塞进 SSR HTML。
       getServerJournal().catch(() => null),
       getRegimeThermometer().catch(() => null),
+      getDabanSignals().catch(() => null),
     ]);
     const journalDays: ReconcileDay[] | null = journal
       ? journal.days.map((d) => ({
@@ -56,6 +57,7 @@ export const Route = createFileRoute("/today")({
     return {
       snap, themes, reasons, reviewed, reg, ladder3, forecast, flow,
       regime,
+      daban,
       journalDays,
       journalWhy: journal?.why ?? (journal ? null : "服务端账本没返回"),
     };
@@ -204,7 +206,7 @@ function stageAfter532(): boolean {
 }
 
 function DecisionPage() {
-  const { snap, themes, reasons, reviewed, reg, ladder3, forecast, flow, journalDays, journalWhy, regime } = Route.useLoaderData();
+  const { snap, themes, reasons, reviewed, reg, ladder3, forecast, flow, journalDays, journalWhy, regime, daban } = Route.useLoaderData();
   const { openDetail, modal } = useStockDetail();
   const pool = snap.snapshot;
 
@@ -422,6 +424,7 @@ function DecisionPage() {
               </span>
             ) : null}
             <span className="px-st no">今日情绪档 · {mood.band}</span>
+            {daban?.hits?.length ? <span className="px-st ok">打板 {daban.hits.length}</span> : null}
             <span className="px-st ok">候选 {buyable}</span>
             <span className="px-st wait">放弃 {givenUp}</span>
             {observing > 0 ? <span className="px-num text-[12px] text-muted">观察 {observing}（不建仓）</span> : null}
@@ -442,6 +445,36 @@ function DecisionPage() {
         ) : regime?.regime === "进攻" ? (
           <div className="rounded border border-up/40 bg-up-soft px-4 py-3 text-[13px] leading-relaxed">
             🌡 大盘温度计：<b className="text-up">进攻区</b>（站上 MA20，MA20 上行）——可以分批进攻，现金分批进场。
+          </div>
+        ) : null}
+
+        {/* ── 打板信号（盘中每3分钟更新，回测958笔 +1.52%/笔 胜率57.9% t=11.5）── */}
+        {daban?.hits?.length ? (
+          <div className="rounded border border-up/50 bg-up-soft px-4 py-3">
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <span className="px-num text-[12px] tracking-widest text-up">打板信号</span>
+              <span className="text-[15px] font-bold tracking-tight">封死无炸板 · 封单≥0.3亿</span>
+              <span className="px-num text-[12px] text-muted">
+                {daban.date} · 盘中实时（每3分钟）· 回测胜率57.9% t=11.5
+              </span>
+            </div>
+            <div className="mt-2 grid grid-cols-1 gap-px overflow-hidden border border-line bg-line sm:grid-cols-2 lg:grid-cols-3">
+              {daban.hits.slice(0, 9).map((h: DabanHit) => (
+                <div key={h.code} className="bg-surface px-3 py-2">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="text-[13px] font-semibold">{h.name}</span>
+                    <span className="px-num text-[12px] text-up">封单 {(h.sealFund / 1e8).toFixed(2)}亿</span>
+                  </div>
+                  <div className="mt-0.5 flex items-baseline justify-between gap-2">
+                    <span className="px-num text-[12px] text-muted">{h.code} · {h.stat}</span>
+                    <span className="px-num text-[12px] text-muted">{h.industry}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="mt-2 text-[12px] leading-relaxed text-muted">
+              操作：今天涨停价打板买入 → 明天开盘卖（吃次日高开溢价，T+1）。单笔≤广发20%（≤1800元），止损-5%。⚠ 打板是盘中动作+高风险，回测胜率57.9%不是100%。
+            </div>
           </div>
         ) : null}
 

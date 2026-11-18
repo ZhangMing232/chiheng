@@ -1574,6 +1574,29 @@ export const getRegimeThermometer = createServerFn({ method: "GET" }).handler(as
   }
 });
 
+/** 打板信号（scripts/daban-scan.ts 盘中每3分钟落盘）。 */
+export type DabanHit = {
+  name: string;
+  code: string;
+  stat: string;
+  sealFund: number;
+  industry: string;
+};
+export const getDabanSignals = createServerFn({ method: "GET" }).handler(async (): Promise<{
+  at: string;
+  date: string;
+  hits: DabanHit[];
+} | null> => {
+  try {
+    const { readFile } = await import("node:fs/promises");
+    const raw = await readFile(dataPath("data", "signals", "daban-signals.json"), "utf8");
+    const parsed = JSON.parse(raw) as { at: string; date: string; hits: DabanHit[] };
+    return { at: parsed.at, date: parsed.date, hits: parsed.hits ?? [] };
+  } catch {
+    return null;
+  }
+});
+
 export const getThemeHeat = createServerFn({ method: "GET" }).handler(async () => {
   try {
     const { readFile } = await import("node:fs/promises");
