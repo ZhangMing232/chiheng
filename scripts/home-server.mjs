@@ -383,6 +383,30 @@ function runIntradayPools() {
   });
 }
 
+// ── 盘中打板扫描（2026-11-18）：读盘中涨停池，筛「封死无炸板+封单≥0.3亿」实时推送。
+// 回测958笔 +1.52%/笔 胜率57.9% t=11.5（scripts/daban.ts）。盘中每3分钟一次，stamp防重。
+let dabanScanRunning = false;
+function runDabanScan() {
+  if (dabanScanRunning) return;
+  const day = new Date().toLocaleDateString("sv-SE");
+  if (!isMarketOpen(day)) return;
+  const now = new Date();
+  const hm = now.getHours() * 60 + now.getMinutes();
+  const inSession = (hm >= 9 * 60 + 30 && hm <= 11 * 60 + 30) || (hm >= 13 * 60 && hm < 15 * 60);
+  if (!inSession) return;
+  dabanScanRunning = true;
+  const child = spawn(
+    process.execPath,
+    ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/daban-scan.ts"],
+    { stdio: "inherit" },
+  );
+  child.on("error", (err) => { console.error(`打板扫描拉起失败:`, err.message); dabanScanRunning = false; });
+  child.on("close", (code) => {
+    dabanScanRunning = false;
+    if (code) console.error(`打板扫描失败（exit ${code}），下个 tick 重试`);
+  });
+}
+
 // ── 市场快照：收盘后 15:12 采三池 + 广度，按日落盘，首页只读这份（零外部请求）。
 // 2026-11-11 体检：原来首页 loader 直接调 getSignals，3 个东财池串行 ×1300ms
 // 把 GET / 拖到 4.386620s。采集挪到心跳后，页面读 data/signals/limit-pools-today.json。
@@ -790,6 +814,7 @@ const tdxDailyTimer = setInterval(runTdxDaily, 60_000);
 const marketSnapshotTimer = setInterval(() => {
   runMarketSnapshot();
   runIntradayPools();
+  runDabanScan();
 }, 60_000);
 const limitUpReasonTimer = setInterval(runLimitUpReason, 60_000);
 const regulatoryTimer = setInterval(runRegulatoryRadar, 60_000);
