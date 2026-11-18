@@ -42,9 +42,13 @@ async function main() {
     at: new Date().toISOString(),
     date: new Date().toLocaleDateString("sv-SE"),
     signal: "主线缩量阴跌（-5%以上+量比<1.5）→ 次日开盘买 → 再次日开盘卖",
-    backtest: { samples: 160, avgPct: 0.62, winRate: 55.6, afterCostPct: 0.47, firstHalf: 0.57, secondHalf: 0.67 },
-    verified: false, // 回测过但未经实盘判决，仍标注
-    disclaimer: "进攻信号（回测正期望），次日开盘买、再次日开盘卖。单笔≤20%仓位，若次日开盘一字跌停则不追。",
+    // 2026-11-18 重跑可复现回测（scripts/mainline-dip-backtest.ts）后的真实数字：
+    // 1115 笔，净 +0.24%，胜率 51.0%，t=1.36，前半 -0.89% / 后半 +1.37%。
+    // t=1.36 未过判决阈值（t≥2），前后半不一致 → 信号降级为「观察」，不进买入段。
+    backtest: { samples: 1115, avgPct: 0.24, winRate: 51.0, afterCostPct: 0.24, t: 1.36, firstHalf: -0.89, secondHalf: 1.37 },
+    verified: false,
+    passed: false, // 判决闸门：t<2 不通过，daily-order 据此拒绝生成买单
+    disclaimer: "信号未通过判决（t=1.36<2，前后半不一致），仅供观察，不下注。",
     matched: rows.length,
     rows: rows.slice(0, 10),
   };

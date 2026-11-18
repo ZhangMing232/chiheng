@@ -829,6 +829,32 @@ function runMainlineDipScan() {
 runMainlineDipScan();
 const mainlineDipTimer = setInterval(runMainlineDipScan, 60_000);
 
+// ── 明日执行单（2026-11-19）：把候选 + 止血卖出合成可执行下单指令，推微信。
+// 依赖主线抄底候选（15:10 后落盘），故 15:15 后跑；stamp 防重。
+let dailyOrderRunning = false;
+function runDailyOrder() {
+  if (dailyOrderRunning) return;
+  const hour = new Date().getHours();
+  const min = new Date().getMinutes();
+  if (hour < 15 || (hour === 15 && min < 15)) return; // 等 15:10 的主线扫描先落盘
+  const stampPath = `data/.daily-order-${new Date().toLocaleDateString("sv-SE")}.stamp`;
+  if (existsSync(stampPath)) return;
+  dailyOrderRunning = true;
+  const child = spawn(
+    process.execPath,
+    ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/daily-order.ts"],
+    { stdio: "inherit" },
+  );
+  child.on("error", (err) => { console.error(`明日执行单拉起失败:`, err.message); dailyOrderRunning = false; });
+  child.on("close", (code) => {
+    dailyOrderRunning = false;
+    if (code === 0) writeFileSync(stampPath, String(Date.now()));
+    else console.error(`明日执行单失败（exit ${code}），下个 tick 重试`);
+  });
+}
+runDailyOrder();
+const dailyOrderTimer = setInterval(runDailyOrder, 60_000);
+
 // ── 游资追踪扫描（2026-11-18）：龙虎榜公布后（17:30 后）每天跑一次，stamp 防重。
 // 回测次日超额 +0.975pp、胜率 63.3%（scripts/seat-signal-backtest.ts，237 天）。
 let seatSignalRunning = false;
