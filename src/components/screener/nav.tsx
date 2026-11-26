@@ -167,7 +167,6 @@ const SIDEBAR: {
     label: "策略",
     items: [
       { to: "/strategies/screener", label: "策略选股", icon: LayoutList },
-      { to: "/strategies/positions", label: "策略跟踪", icon: Star },
       { to: "/factors", label: "因子实验室", icon: FlaskConical },
     ],
   },
