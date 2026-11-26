@@ -18,7 +18,6 @@ import {
   Activity,
   Bell,
   CalendarRange,
-  CheckCircle2,
   Compass,
   ChevronDown,
   Coins,
@@ -127,7 +126,7 @@ function AccountChip() {
  */
 const SIDEBAR: {
   label: string;
-  items: { to: "/" | "/today" | "/decision" | "/huiyan" | "/watch" | "/watch/history" | "/review" | "/flow" | "/youzi" | "/themes" | "/cycle" | "/interval" | "/rs" | "/my-stocks" | "/news" | "/overseas" | "/strategies/screener" | "/strategies/positions" | "/factors" | "/ai" | "/settings"; label: string; icon: LucideIcon }[];
+  items: { to: "/" | "/today" | "/decision" | "/watch" | "/watch/history" | "/review" | "/flow" | "/youzi" | "/themes" | "/cycle" | "/interval" | "/rs" | "/my-stocks" | "/news" | "/overseas" | "/strategies/screener" | "/strategies/positions" | "/factors" | "/ai" | "/settings"; label: string; icon: LucideIcon }[];
 }[] = [
   // 2026-11-13 按设计稿重排：五组，和 design/redesign-2026-11 的侧栏一致。
   //   今天 → 干什么（决策）
@@ -141,7 +140,6 @@ const SIDEBAR: {
     label: "今天",
     items: [
       { to: "/today", label: "今天该干什么", icon: Compass },
-      { to: "/huiyan", label: "前瞻回验", icon: CheckCircle2 },
     ],
   },
   {
@@ -494,7 +492,7 @@ const COMMANDS: { label: string; keywords: string; to: string; search?: Record<s
   { label: "情绪周期", keywords: "cycle 周期 阶段 冰点 高潮 转移", to: "/cycle" },
   { label: "题材", keywords: "themes 题材 催化 前瞻 简报 brief 轮动 rotation 情报 intel", to: "/themes" },
   { label: "游资与席位", keywords: "youzi hotmoney seats 游资 席位 龙虎榜 营业部", to: "/youzi" },
-  { label: "前瞻回验", keywords: "huiyan forecast 前瞻 落档 回验 命中", to: "/huiyan" },
+  { label: "今天该干什么(含前瞻自证)", keywords: "today huiyan forecast 前瞻 落档 回验 命中 今天 怎么做", to: "/today" },
   { label: "趋势中军", keywords: "rs 相对强度 趋势 中军 排名", to: "/rs" },
   { label: "区间统计", keywords: "interval 区间 涨幅 统计 板块", to: "/interval" },
   { label: "因子实验室", keywords: "factors 因子", to: "/factors" },

@@ -27,6 +27,7 @@ import { splitMatrixRows } from "@/lib/market/matrix-split";
 import { FILL_STATUS_LABEL, fillStatusTone, type FilledStatus } from "@/lib/market/fill-status";
 import { reconcileDay, reconcileSummary, sixDigitCode, type ReconcileDay, type ReconcileSignal } from "@/lib/market/daily-reconcile";
 import { StockName } from "@/components/screener/stock-name";
+import { idFromSixDigit } from "@/lib/market/markets";
 
 
 export const Route = createFileRoute("/today")({
@@ -327,6 +328,11 @@ function DecisionPage() {
   const rows: Row[] = [];
 
   const fp = forecast.locked[0];
+  // 前瞻自证汇总：落档结算的命中率（只保留核心，口径回算等次要块已砍）
+  const settledPeriods = forecast.locked.filter((p) => p.summary && p.summary.n > 0);
+  const proofPicks = settledPeriods.reduce((s, p) => s + (p.summary?.n ?? 0), 0);
+  const proofHits = settledPeriods.reduce((s, p) => s + (p.summary?.hits ?? 0), 0);
+  const proofRate = proofPicks > 0 ? Math.round((proofHits / proofPicks) * 100) : null;
   const liveByCode = new Map((fp?.live?.rows ?? []).map((r) => [r.code, r]));
   for (const k of fp?.picks ?? []) {
     const lr = liveByCode.get(k.code);
@@ -536,6 +542,51 @@ function DecisionPage() {
           </div>
           <div className="mt-2 text-[12px] leading-relaxed text-muted">
             // 打板是当前唯一 t≥2 的进攻策略，故推荐它；其余策略多为负期望，只留作研究。战绩按账本已平仓口径，扣费后计算。
+          </div>
+        </div>
+
+        {/* ── ③ 前瞻自证：当时说了什么 → 次日真涨没涨（只留核心落档对照+命中率）── */}
+        <div id="proof" className="px-mod4 border border-line bg-surface px-4 py-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div>
+              <span className="px-num text-[12px] tracking-widest text-brand">PROOF // 前瞻自证</span>
+              <span className="ml-2 text-[13px] text-muted">收盘后落档、落档不改；次日开盘买、收盘结算，不含未来函数</span>
+            </div>
+            <span className="px-num text-[12px] text-muted">
+              累计落档 {proofPicks} 只 · 命中 {proofHits} · 命中率 <b className={proofRate != null && proofRate >= 50 ? "text-up" : "text-down"}>{proofRate ?? "—"}%</b>
+            </span>
+          </div>
+          {fp ? (
+            <div className="mt-2 grid gap-px overflow-hidden border border-line bg-line sm:grid-cols-3">
+              {fp.picks.map((k) => {
+                const lr = (fp.live?.rows ?? []).find((x) => x.code === k.code);
+                const noBuy = lr?.buyFilled === false;
+                const gain = lr?.pctFromBuy;
+                return (
+                  <div key={k.code} className="bg-surface px-3 py-2.5">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <StockName id={idFromSixDigit(k.code)} name={k.name} source={null} className={"truncate text-[13px] font-semibold " + (noBuy ? "text-muted line-through" : "")} />
+                      <span className="px-num text-[12px] text-muted">{k.code}</span>
+                    </div>
+                    <div className="px-num mt-1.5 text-[12px] leading-relaxed text-muted">
+                      选股 {k.basis.close} → 今开 {lr?.buyPrice ?? "—"} → 现价
+                    </div>
+                    <div className="px-num mt-1 text-sm font-bold">
+                      {gain != null ? (
+                        <span className={gain >= 0 ? "text-up" : "text-down"}>{gain >= 0 ? "+" : ""}{(gain * 100).toFixed(2)}%</span>
+                      ) : (
+                        <span className="text-muted">{noBuy ? "一字板·买不进" : "待结算"}</span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="mt-2 text-[13px] text-muted">还没有落档记录，收盘后会生成。</div>
+          )}
+          <div className="mt-2 text-[12px] leading-relaxed text-muted">
+            // 最近一期落档 {fp?.date ?? "—"} · 命中率须与全市场基准比才有意义；这里只展示自证，不构成推荐。
           </div>
         </div>
 
