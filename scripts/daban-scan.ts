@@ -43,11 +43,11 @@ async function main() {
   const { sendPushPlus } = await import("../src/lib/market/push.ts");
   const today = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
 
-  // 防重复：今天已推过的票
-  const pushedPath = join("data", "signals", `daban-pushed-${today}.json`);
-  let pushed = new Set<string>();
-  if (existsSync(pushedPath)) {
-    try { pushed = new Set(JSON.parse(readFileSync(pushedPath, "utf8")) as string[]); } catch {}
+  // 一天只推一条：推过就当天不再推（用户要的是「一个答案」，不是全天轰炸）。
+  const sentFlag = join("data", "signals", `daban-sent-${today}.flag`);
+  if (existsSync(sentFlag)) {
+    console.log("[daban-scan] 今天已推过打板信号，跳过（一天一条）");
+    return;
   }
 
   // 源1：涨停池（封死无炸板 + 封单≥0.3亿）→ 已经封板的，最可靠
@@ -78,12 +78,12 @@ async function main() {
 
   if (sealed.length) {
     sealed.sort((a, b) => b.sealFund - a.sealFund);
-    const top = sealed[0];
-    if (!pushed.has(top.id)) { pick = top; pickKind = "封板"; }
+    pick = sealed[0];
+    pickKind = "封板";
   }
   if (!pick && rushing.length) {
-    const top = rushing[0];
-    if (!pushed.has(top.id)) { pick = top; pickKind = "冲板"; }
+    pick = rushing[0];
+    pickKind = "冲板";
   }
   if (!pick) return;
 
@@ -119,10 +119,9 @@ async function main() {
     return;
   }
 
-  pushed.add(pick.id);
-  writeFileSync(pushedPath, JSON.stringify([...pushed], null, 2));
-
   const sent = await sendPushPlus(`打板 ${name}`, lines.join("\n"), "txt");
+  // 推送成功才写当天标记——一天就这一条，绝不轰炸
+  if (sent) writeFileSync(sentFlag, new Date().toISOString());
   console.log(`[daban-scan] 推唯一 ${name}(${pickKind})，${sent ? "已推送" : "推送未发出"}`);
 }
 
