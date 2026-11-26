@@ -102,9 +102,9 @@ async function main() {
     if (t) {
       lines.push("──────────────────");
       lines.push(`🌡 大盘温度计 ${t.date}：${t.regime}（沪深300 ${t.close}，MA20 ${t.ma20.toFixed(0)}，偏离 ${t.aboveMa20Pct.toFixed(1)}%，MA20斜率 ${t.ma20SlopePct.toFixed(2)}%）`);
-      if (t.regime === "空仓") lines.push("  → 今日不买任何新票，持仓票按止损纪律执行");
-      else if (t.regime === "观察") lines.push("  → 可能筑底，只允许已持仓票企稳加仓，不开新仓");
-      else lines.push("  → 转牛信号，可以分批进攻");
+      if (t.regime === "空仓") lines.push("  → 熊市/震荡：打板进攻窗口（冰点期打板胜率73.4%），广发小仓≤1800/笔、止损-5%、盘中一条唯一信号；主力6.8万不动");
+      else if (t.regime === "观察") lines.push("  → 筑底期：继续广发小仓打板练手，主力等站上MA20再动");
+      else lines.push("  → 牛市区：切换拿住不动——主力分批买宽基ETF持有，停掉打板");
       // 刷新 index-closes（用最新数据，明天回测也用）
       await writeFile(join(process.cwd(), "data", "index-closes.json"), JSON.stringify(idxCloses));
     }

@@ -434,17 +434,17 @@ function DecisionPage() {
         <div className="px-hazard" aria-hidden="true" />
 
         {regime?.regime === "空仓" ? (
-          <div className="rounded border border-warn/60 bg-warn-soft px-4 py-3 text-[13px] leading-relaxed">
-            <b>🌡 大盘温度计：空仓区</b>（沪深300 {regime.close} 在 MA20 {regime.ma20.toFixed(0)} 之下，MA20 下行 {Math.abs(regime.ma20SlopePct).toFixed(2)}%）
-            ——回测 121 天：跟着温度计少亏 12.26pp。今日<b>不买任何新票</b>，持仓票按止损纪律执行（昭衍 38.5 减半/36.86 清，震安 15.5 减/14 清，生益 57.7 走）。
+          <div className="rounded border border-up/50 bg-up-soft px-4 py-3 text-[13px] leading-relaxed">
+            <b>🌡 大盘温度计：熊市/震荡区</b>（沪深300 {regime.close} 在 MA20 {regime.ma20.toFixed(0)} 之下）——这是<b>打板进攻窗口</b>：回测冰点期打板 +4.09%/笔、胜率73.4%（比高潮期还强）。
+            日内只做广发小仓打板（≤1800元、止损-5%、次日开盘卖），盘中一条唯一信号；<b>主力资金（东莞6.8万）不动</b>，等趋势转牛再重仓拿住指数。
           </div>
         ) : regime?.regime === "观察" ? (
           <div className="rounded border border-line bg-surface2 px-4 py-3 text-[13px] leading-relaxed">
-            🌡 大盘温度计：<b>观察区</b>（MA20 走平/上行，可能筑底）——只允许已持仓票企稳加仓，不开新仓。
+            🌡 大盘温度计：<b>筑底/观察区</b>（MA20 走平/上行）——继续广发小仓打板练手，主力资金等站上 MA20 再动。
           </div>
         ) : regime?.regime === "进攻" ? (
           <div className="rounded border border-up/40 bg-up-soft px-4 py-3 text-[13px] leading-relaxed">
-            🌡 大盘温度计：<b className="text-up">进攻区</b>（站上 MA20，MA20 上行）——可以分批进攻，现金分批进场。
+            🌡 大盘温度计：<b className="text-up">牛市区</b>（站上 MA20，MA20 上行）——切换到「拿住不动」模式：主力资金（东莞6.8万）分批买入宽基ETF后持有，不追涨停、不做打板，让趋势替你赚钱。
           </div>
         ) : null}
 

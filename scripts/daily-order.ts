@@ -95,24 +95,12 @@ async function main() {
     lines.push("卖：今日无待清仓止血票。");
     lines.push("");
   }
-  if (buyLines.length) {
-    lines.push(`买（主线抄底 · ${BUY_ACCOUNT}小额试信号 · 单笔≤20%）：`);
-    lines.push(`  回测 ${backtest.samples ?? "?"}笔 均+${backtest.avgPct ?? "?"}% 胜率${backtest.winRate ?? "?"}% 扣成本+${backtest.afterCostPct ?? "?"}%`);
-    for (const b of buyLines) lines.push(`  ${b}`);
-    lines.push("  弃买条件：开盘一字跌停 / 低开>-3% / 停牌 → 放弃");
-    lines.push("  卖出：再次日开盘全卖（信号天然持有1天，T+1 合法）");
-  } else if (!signalPassed) {
-    lines.push(`买：信号未通过判决（t=${backtest.t?.toFixed(2) ?? "?"}<2），不下注。`);
-    lines.push("  当前熊市 + 短线次日买入基准胜率 42.8%，追进去大概率亏，空仓等信号转强。");
-  } else {
-    lines.push("买：今日无候选（或全部被三关过滤）。");
-    if (skipped.length) {
-      lines.push("  被过滤：");
-      for (const s of skipped.slice(0, 6)) lines.push(`    ${s}`);
-    }
-  }
+  lines.push("买（盘中打板信号，独立于本执行单）：");
+  lines.push("  熊市/震荡=打板窗口，盘中微信只推1条唯一信号（封死无炸板+封单≥0.3亿）。");
+  lines.push("  广发小仓≤1800元/笔，涨停价买、止损-5%、次日开盘卖；主力6.8万不动。");
+  lines.push("  牛市区切换到「拿住不动」：停打板，主力分批买宽基ETF持有。");
   lines.push("");
-  lines.push("执行后回报成交价，我记账对账。");
+  lines.push("卖出成交后回报成交价，我记账对账。");
 
   const out = {
     at: new Date().toISOString(),
