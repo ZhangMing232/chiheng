@@ -1574,24 +1574,26 @@ export const getRegimeThermometer = createServerFn({ method: "GET" }).handler(as
   }
 });
 
-/** 打板信号（scripts/daban-scan.ts 盘中每3分钟落盘）。 */
-export type DabanHit = {
+/** 打板信号（scripts/daban-scan.ts 盘中每天推 1 条唯一信号）。 */
+export type DabanPick = {
   name: string;
   code: string;
+  price: number;
   stat: string;
-  sealFund: number;
+  sealFund: number | null;
   industry: string;
 };
 export const getDabanSignals = createServerFn({ method: "GET" }).handler(async (): Promise<{
   at: string;
   date: string;
-  hits: DabanHit[];
+  kind: string | null;
+  pick: DabanPick | null;
 } | null> => {
   try {
     const { readFile } = await import("node:fs/promises");
     const raw = await readFile(dataPath("data", "signals", "daban-signals.json"), "utf8");
-    const parsed = JSON.parse(raw) as { at: string; date: string; hits: DabanHit[] };
-    return { at: parsed.at, date: parsed.date, hits: parsed.hits ?? [] };
+    const parsed = JSON.parse(raw) as { at: string; date: string; kind?: string; pick?: DabanPick };
+    return { at: parsed.at, date: parsed.date, kind: parsed.kind ?? null, pick: parsed.pick ?? null };
   } catch {
     return null;
   }

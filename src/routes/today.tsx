@@ -19,7 +19,7 @@ import { Panel, Tag, thClass, tdClass } from "@/components/terminal";
 import { StateBlock } from "@/components/state-block";
 import { getMarketSnapshot } from "@/lib/market/limit-up.functions";
 import { getRegulatoryRadar, getLadder3Day, type RegulatoryRow, type LadderRow } from "@/lib/market/quotes.functions";
-import { getThemeHeat, getLimitUpReasons, getSignalReviewed, getServerJournal, getRegimeThermometer, getDabanSignals, type ThemeHeatItem, type SignalReviewed, type LimitUpReasonsPayload, type DabanHit } from "@/lib/market/quotes.functions";
+import { getThemeHeat, getLimitUpReasons, getSignalReviewed, getServerJournal, getRegimeThermometer, getDabanSignals, type ThemeHeatItem, type SignalReviewed, type LimitUpReasonsPayload } from "@/lib/market/quotes.functions";
 import { getForecast, type ForecastPeriod } from "@/lib/market/archive.functions";
 import { getFlow } from "@/lib/market/quotes.functions";
 import { ScopeNote, scopeNoteLinkClass } from "@/components/scope-note";
@@ -220,6 +220,31 @@ function DecisionPage() {
   const brokenCount = pool?.broken?.length ?? 0;
   const sealRate = limitUpCount + brokenCount > 0 ? limitUpCount / (limitUpCount + brokenCount) : null;
   const mood = moodOf({ breakRate, maxStreak, ladderCount });
+  // 双模式：温度计三态 → 当前打法。空仓/震荡=打板窗口，进攻=牛市区拿住。
+  const mode = (() => {
+    if (regime?.regime === "进攻") {
+      return {
+        key: "hold" as const,
+        title: "牛市区 · 拿住不动",
+        basis: `沪深300 ${regime.close} 站上 MA20 ${regime.ma20.toFixed(0)}，MA20 上行`,
+        action: "趋势成立，切换到拿住模式：主力分批买宽基 ETF 后持有，不做打板、不追涨停。打板是熊市的进攻工具，牛市里频繁进出会踏空主升浪。",
+      };
+    }
+    if (regime?.regime === "观察") {
+      return {
+        key: "transition" as const,
+        title: "筑底期 · 打板练手",
+        basis: `沪深300 ${regime.close} 贴近 MA20 ${regime.ma20.toFixed(0)}，MA20 走平`,
+        action: "市场在筑底，方向未明。继续用广发小仓打板练手，主力资金等站上 MA20 再动。冰点期打板回测 +4.09%/笔、胜率 73.4%，是熊市里最强的进攻窗口。",
+      };
+    }
+    return {
+      key: "daban" as const,
+      title: "熊市/震荡 · 打板进攻窗口",
+      basis: regime ? `沪深300 ${regime.close} 在 MA20 ${regime.ma20.toFixed(0)} 之下，MA20 下行` : "温度计数据不足，按熊市保守处理",
+      action: "恐慌刚过、卖压枯竭时封板票次日溢价最厚——冰点期打板回测 +4.09%/笔、胜率 73.4%（全样本 958 笔 +1.52%、t=11.5）。日内只做广发小仓打板，主力 6.8 万不动，等趋势转牛再重仓拿住。",
+    };
+  })();
   // 较前值：用 3 日梯队的昨天 vs 今天（对标连板网 KPI 条的「较前值」）
   const prev = (() => {
     const ds = ladder3.dates;
@@ -402,81 +427,70 @@ function DecisionPage() {
     <>
     <Frame wide>
       <div className="px-noise flex flex-col gap-3">
-        {/* ── 顶栏：阶段 + 三个徽标 ── */}
+        {/* ── 顶栏：阶段 + 当前模式（口径统一：熊市=打板 / 牛市=拿住）── */}
         <div className="px-mod4 flex flex-wrap items-center justify-between gap-3 border border-line bg-surface px-4 py-3">
           <div className="flex flex-wrap items-baseline gap-3">
             <span className="px-num text-xs tracking-widest text-muted">SYS//TODAY</span>
-            <span className="text-xl font-bold tracking-tight">今天<b className="text-brand">·</b>买什么</span>
+            <span className="text-xl font-bold tracking-tight">今天<b className="text-brand">·</b>怎么做</span>
             <span className="px-num text-xs text-muted">
               {pool?.date ?? "—"} · {pool?.sealed ? "收盘封印" : "盘中未定"}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {regime ? (
-              <span
-                className={
-                  "px-st " +
-                  (regime.regime === "进攻" ? "ok" : regime.regime === "观察" ? "wait" : "no")
-                }
-                title={`沪深300 ${regime.close} vs MA20 ${regime.ma20.toFixed(0)}（偏离 ${regime.aboveMa20Pct.toFixed(1)}%），MA20 斜率 ${regime.ma20SlopePct.toFixed(2)}%`}
-              >
-                🌡 {regime.regime}
-              </span>
-            ) : null}
-            <span className="px-st no">今日情绪档 · {mood.band}</span>
-            {daban?.hits?.length ? <span className="px-st ok">打板 {daban.hits.length}</span> : null}
-            <span className="px-st ok">候选 {buyable}</span>
-            <span className="px-st wait">放弃 {givenUp}</span>
-            {observing > 0 ? <span className="px-num text-[12px] text-muted">观察 {observing}（不建仓）</span> : null}
+            <span className={"px-st " + (mode.key === "hold" ? "ok" : mode.key === "daban" ? "wait" : "no")}>
+              {mode.key === "hold" ? "🐂 牛市区 · 拿住不动" : mode.key === "daban" ? "🐻 熊市/震荡 · 打板窗口" : "🌗 筑底期 · 打板练手"}
+            </span>
+            <span className="px-num text-[12px] text-muted">情绪 {mood.band}</span>
+            {daban?.pick ? <span className="px-st wait">今日打板信号 {daban.pick.name}</span> : null}
             <span className="px-num text-[12px] text-muted">账本成交 {reconcile.bookTradeCount} 笔</span>
           </div>
         </div>
         <div className="px-hazard" aria-hidden="true" />
 
-        {regime?.regime === "空仓" ? (
-          <div className="rounded border border-up/50 bg-up-soft px-4 py-3 text-[13px] leading-relaxed">
-            <b>🌡 大盘温度计：熊市/震荡区</b>（沪深300 {regime.close} 在 MA20 {regime.ma20.toFixed(0)} 之下）——这是<b>打板进攻窗口</b>：回测冰点期打板 +4.09%/笔、胜率73.4%（比高潮期还强）。
-            日内只做广发小仓打板（≤1800元、止损-5%、次日开盘卖），盘中一条唯一信号；<b>主力资金（东莞6.8万）不动</b>，等趋势转牛再重仓拿住指数。
-          </div>
-        ) : regime?.regime === "观察" ? (
-          <div className="rounded border border-line bg-surface2 px-4 py-3 text-[13px] leading-relaxed">
-            🌡 大盘温度计：<b>筑底/观察区</b>（MA20 走平/上行）——继续广发小仓打板练手，主力资金等站上 MA20 再动。
-          </div>
-        ) : regime?.regime === "进攻" ? (
-          <div className="rounded border border-up/40 bg-up-soft px-4 py-3 text-[13px] leading-relaxed">
-            🌡 大盘温度计：<b className="text-up">牛市区</b>（站上 MA20，MA20 上行）——切换到「拿住不动」模式：主力资金（东莞6.8万）分批买入宽基ETF后持有，不追涨停、不做打板，让趋势替你赚钱。
-          </div>
-        ) : null}
-
-        {/* ── 打板信号（盘中每3分钟更新，回测958笔 +1.52%/笔 胜率57.9% t=11.5）── */}
-        {daban?.hits?.length ? (
-          <div className="rounded border border-up/50 bg-up-soft px-4 py-3">
-            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-              <span className="px-num text-[12px] tracking-widest text-up">打板信号</span>
-              <span className="text-[15px] font-bold tracking-tight">封死无炸板 · 封单≥0.3亿</span>
-              <span className="px-num text-[12px] text-muted">
-                {daban.date} · 盘中实时（每3分钟）· 回测胜率57.9% t=11.5
-              </span>
+        {/* ── ① 当前模式决策卡：整页第一焦点，一眼知道「现在该干什么」── */}
+        <div className={"px-mod4 border px-4 py-4 " + (mode.key === "hold" ? "border-up/50 bg-up-soft" : "border-brand/50 bg-surface")}>
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div>
+              <span className="px-num text-[12px] tracking-widest text-brand">MODE // 当前打法</span>
+              <div className="mt-1 text-2xl font-bold tracking-tight">{mode.title}</div>
             </div>
-            <div className="mt-2 grid grid-cols-1 gap-px overflow-hidden border border-line bg-line sm:grid-cols-2 lg:grid-cols-3">
-              {daban.hits.slice(0, 9).map((h: DabanHit) => (
-                <div key={h.code} className="bg-surface px-3 py-2">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="text-[13px] font-semibold">{h.name}</span>
-                    <span className="px-num text-[12px] text-up">封单 {(h.sealFund / 1e8).toFixed(2)}亿</span>
+            <span className="px-num text-[12px] text-muted">{mode.basis}</span>
+          </div>
+          <p className="mt-2 max-w-[70ch] text-[13px] leading-relaxed text-fg">{mode.action}</p>
+
+          {mode.key !== "hold" ? (
+            /* 打板窗口：唯一信号顶到最前，不给一堆选择 */
+            <div className="mt-3 border border-line bg-surface2 px-3 py-3">
+              {daban?.pick ? (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="px-num text-[12px] tracking-widest text-muted">今日唯一打板信号 · {daban.kind === "封板" ? "已封死" : "冲板中"}</div>
+                    <div className="mt-1 text-lg font-bold">
+                      {daban.pick.name} <span className="px-num text-brand">{(daban.pick.code ?? "").replace(/^(sh|sz|bj)/, "")}</span>
+                    </div>
+                    <div className="px-num mt-1 text-[12px] text-muted">
+                      {daban.pick.stat}{daban.pick.sealFund != null ? ` · 封单 ${(daban.pick.sealFund / 1e8).toFixed(2)} 亿` : ""}{daban.pick.industry ? ` · ${daban.pick.industry}` : ""}
+                    </div>
                   </div>
-                  <div className="mt-0.5 flex items-baseline justify-between gap-2">
-                    <span className="px-num text-[12px] text-muted">{h.code} · {h.stat}</span>
-                    <span className="px-num text-[12px] text-muted">{h.industry}</span>
+                  <div className="px-num text-right text-[13px] leading-relaxed">
+                    <div>买 <b className="text-brand">¥{daban.pick.price.toFixed(2)}</b> · 100 股（≈¥{(daban.pick.price * 100).toFixed(0)}）</div>
+                    <div>止损 <b className="text-warn">¥{(daban.pick.price * 0.95).toFixed(2)}</b>（−5%）</div>
+                    <div className="text-muted">次日开盘卖 · 广发小仓 · 主力不动</div>
                   </div>
                 </div>
-              ))}
+              ) : (
+                <div className="text-[13px] text-muted">今日暂无封死/冲板信号——盘中出现会推一条唯一答案到这里。没信号就不打。</div>
+              )}
+              <div className="mt-2 border-t border-line pt-2 text-[12px] leading-relaxed text-muted">
+                纪律：单笔 ≤ ¥1800（广发20%）· 涨停价买 · 止损 −5% · 次日开盘必卖 · 累计亏 −8% 熔断停手一周。
+              </div>
             </div>
-            <div className="mt-2 text-[12px] leading-relaxed text-muted">
-              操作：今天涨停价打板买入 → 明天开盘卖（吃次日高开溢价，T+1）。单笔≤广发20%（≤1800元），止损-5%。⚠ 打板是盘中动作+高风险，回测胜率57.9%不是100%。
+          ) : (
+            <div className="mt-3 border border-line bg-surface2 px-3 py-3 text-[13px] leading-relaxed">
+              牛市区切换到拿住模式：主力资金分批买入宽基 ETF（沪深300 / 中证500）后<b className="text-fg">拿住不动</b>，停掉打板、不追涨停，让趋势替你赚钱。只有温度计跌回空仓区（趋势破坏）才减仓。
             </div>
-          </div>
-        ) : null}
+          )}
+        </div>
 
         <StageBar now={`${pool?.date ?? "—"} ${pool?.sealed ? "收盘封印" : "盘中未定"}`} />
 
@@ -488,7 +502,7 @@ function DecisionPage() {
             { label: "最高板", value: String(maxStreak), delta: prev ? delta(maxStreak, prev.yTop) : null, tone: "text-brand" },
             { label: "炸板率", value: breakRate != null ? `${(breakRate * 100).toFixed(0)}%` : "—", delta: null, tone: "text-warn" },
             { label: "封板率", value: sealRate != null ? `${(sealRate * 100).toFixed(0)}%` : "—", delta: null, tone: "text-fg" },
-            { label: "今日情绪档", value: mood.band, delta: null, tone: "text-warn" },
+            { label: "涨停情绪(当日)", value: mood.band, delta: null, tone: "text-warn" },
           ].map((k) => (
             <div key={k.label} className="relative bg-surface px-3 pb-3 pt-4">
               <span className="px-ticks" aria-hidden="true" />
@@ -753,12 +767,12 @@ function DecisionPage() {
           </div>
         </div>
 
-        {/* 手机端固定结论条：一屏看完不用往上滚。窄屏才出现，桌面端隐藏。 */}
+        {/* 手机端固定结论条：跟双模式口径一致，一屏看完不用往上滚。 */}
         <div className="px-mobile-bar sm:hidden" aria-hidden="true">
           <div className="px-num text-[12px] text-muted">
-            今日情绪档 <b className="text-warn">{mood.band}</b> · 可买 <b className="text-brand">{buyable}</b> · 放弃 <b className="text-fg">{givenUp}</b>{observing > 0 ? <> · 观察 <b className="text-muted">{observing}</b></> : null}
+            {mode.key === "hold" ? <><b className="text-up">牛市区</b> · 拿住不动</> : <><b className="text-warn">{mode.key === "daban" ? "熊市打板窗口" : "筑底打板练手"}</b> · {daban?.pick ? <b className="text-brand">{daban.pick.name}</b> : "等信号"}</>}
           </div>
-          <div className="px-num whitespace-nowrap text-[12px] text-brand">看矩阵 ▾</div>
+          <div className="px-num whitespace-nowrap text-[12px] text-brand">看当前打法 ▴</div>
         </div>
 
         <div className="px-ticks-x" aria-hidden="true" />
