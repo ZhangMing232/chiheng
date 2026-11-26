@@ -1574,6 +1574,27 @@ export const getRegimeThermometer = createServerFn({ method: "GET" }).handler(as
   }
 });
 
+/** 策略战绩（data/daily-candidates.json 的 performance）——首屏「为什么推这只」的论据。 */
+export type StrategyPerf = { id: string; n: number; win: number; avg: number };
+export const getStrategyPerf = createServerFn({ method: "GET" }).handler(async (): Promise<{
+  date: string;
+  perfs: StrategyPerf[];
+} | null> => {
+  try {
+    const { readFile } = await import("node:fs/promises");
+    const d = JSON.parse(await readFile(dataPath("data", "daily-candidates.json"), "utf8")) as {
+      date?: string;
+      performance?: Record<string, { n: number; win: number; avg: number }>;
+    };
+    const perfs = Object.entries(d.performance ?? {}).map(([id, v]) => ({
+      id, n: v.n ?? 0, win: v.win ?? 0, avg: v.avg ?? 0,
+    }));
+    return { date: d.date ?? "", perfs };
+  } catch {
+    return null;
+  }
+});
+
 /** 打板信号（scripts/daban-scan.ts 盘中每天推 1 条唯一信号）。 */
 export type DabanPick = {
   name: string;

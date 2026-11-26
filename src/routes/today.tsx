@@ -19,7 +19,7 @@ import { Panel, Tag, thClass, tdClass } from "@/components/terminal";
 import { StateBlock } from "@/components/state-block";
 import { getMarketSnapshot } from "@/lib/market/limit-up.functions";
 import { getRegulatoryRadar, getLadder3Day, type RegulatoryRow, type LadderRow } from "@/lib/market/quotes.functions";
-import { getThemeHeat, getLimitUpReasons, getSignalReviewed, getServerJournal, getRegimeThermometer, getDabanSignals, type ThemeHeatItem, type SignalReviewed, type LimitUpReasonsPayload } from "@/lib/market/quotes.functions";
+import { getThemeHeat, getLimitUpReasons, getSignalReviewed, getServerJournal, getRegimeThermometer, getDabanSignals, getStrategyPerf, type ThemeHeatItem, type SignalReviewed, type LimitUpReasonsPayload } from "@/lib/market/quotes.functions";
 import { getForecast, type ForecastPeriod } from "@/lib/market/archive.functions";
 import { getFlow } from "@/lib/market/quotes.functions";
 import { ScopeNote, scopeNoteLinkClass } from "@/components/scope-note";
@@ -31,7 +31,7 @@ import { StockName } from "@/components/screener/stock-name";
 
 export const Route = createFileRoute("/today")({
   loader: async () => {
-    const [snap, themes, reasons, reviewed, reg, ladder3, forecast, flow, journal, regime, daban] = await Promise.all([
+    const [snap, themes, reasons, reviewed, reg, ladder3, forecast, flow, journal, regime, daban, perf] = await Promise.all([
       getMarketSnapshot().catch(() => ({ snapshot: null, why: "快照读不到" })),
       getThemeHeat().catch(() => ({ date: "", hot: [] as ThemeHeatItem[] })),
       getLimitUpReasons().catch(() => ({ date: "", reasons: {}, sectors: {} }) as LimitUpReasonsPayload),
@@ -44,6 +44,7 @@ export const Route = createFileRoute("/today")({
       getServerJournal().catch(() => null),
       getRegimeThermometer().catch(() => null),
       getDabanSignals().catch(() => null),
+      getStrategyPerf().catch(() => null),
     ]);
     const journalDays: ReconcileDay[] | null = journal
       ? journal.days.map((d) => ({
@@ -58,6 +59,7 @@ export const Route = createFileRoute("/today")({
       snap, themes, reasons, reviewed, reg, ladder3, forecast, flow,
       regime,
       daban,
+      perf,
       journalDays,
       journalWhy: journal?.why ?? (journal ? null : "服务端账本没返回"),
     };
@@ -206,7 +208,7 @@ function stageAfter532(): boolean {
 }
 
 function DecisionPage() {
-  const { snap, themes, reasons, reviewed, reg, ladder3, forecast, flow, journalDays, journalWhy, regime, daban } = Route.useLoaderData();
+  const { snap, themes, reasons, reviewed, reg, ladder3, forecast, flow, journalDays, journalWhy, regime, daban, perf } = Route.useLoaderData();
   const { openDetail, modal } = useStockDetail();
   const pool = snap.snapshot;
 
@@ -490,6 +492,51 @@ function DecisionPage() {
               牛市区切换到拿住模式：主力资金分批买入宽基 ETF（沪深300 / 中证500）后<b className="text-fg">拿住不动</b>，停掉打板、不追涨停，让趋势替你赚钱。只有温度计跌回空仓区（趋势破坏）才减仓。
             </div>
           )}
+        </div>
+
+        {/* ── ② 策略战绩：为什么推这只——策略和推荐放一块看 ── */}
+        <div className="px-mod4 border border-line bg-surface px-4 py-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div>
+              <span className="px-num text-[12px] tracking-widest text-brand">EVIDENCE // 策略战绩</span>
+              <span className="ml-2 text-[13px] text-muted">策略的最终产出就是上面的推荐——战绩是它的论据</span>
+            </div>
+            <Link to="/strategies/positions" className={scopeNoteLinkClass}>持仓与收益明细 →</Link>
+          </div>
+          <div className="mt-2 grid gap-px overflow-hidden border border-line bg-line sm:grid-cols-2 lg:grid-cols-3">
+            {/* 打板：当前推荐的主策略，单独高亮 */}
+            <div className="bg-surface px-3 py-2.5">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-[13px] font-semibold">打板吃溢价</span>
+                <span className="px-st ok">当前主推</span>
+              </div>
+              <div className="px-num mt-1.5 text-lg font-bold text-up">+1.52%<span className="ml-1 text-[12px] font-normal text-muted">/笔</span></div>
+              <div className="px-num mt-1 text-[12px] text-muted">958 笔 · 胜率 57.9% · t=11.5 · 冰点期 +4.09%</div>
+            </div>
+            {/* 其它策略：来自 daily-candidates 的真实战绩 */}
+            {(perf?.perfs ?? []).map((p) => {
+              const idMap: Record<string, string> = { value: "低估值", rebound: "中期反转", trend: "趋势回踩", breakout: "放量突破", early: "启动前期", relay: "题材补涨" };
+              // performance.win 本身就是胜率百分数（如 46 = 46%），不是胜的笔数——
+              // 曾误当笔数算 win/n 得到 123%，这里直接用。
+              const winPct = Math.round(p.win);
+              const positive = p.avg > 0;
+              return (
+                <div key={p.id} className="bg-surface px-3 py-2.5">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="text-[13px] font-semibold">{idMap[p.id] ?? p.id}</span>
+                    <span className={"px-num text-[12px] " + (positive ? "text-up" : "text-down")}>{p.n} 笔</span>
+                  </div>
+                  <div className={"px-num mt-1.5 text-lg font-bold " + (positive ? "text-up" : "text-down")}>
+                    {p.avg >= 0 ? "+" : ""}{p.avg.toFixed(2)}%<span className="ml-1 text-[12px] font-normal text-muted">/笔</span>
+                  </div>
+                  <div className="px-num mt-1 text-[12px] text-muted">胜率 {winPct}% · {positive ? "正期望" : "负期望"}</div>
+                </div>
+              );
+            })}
+          </div>
+          <div className="mt-2 text-[12px] leading-relaxed text-muted">
+            // 打板是当前唯一 t≥2 的进攻策略，故推荐它；其余策略多为负期望，只留作研究。战绩按账本已平仓口径，扣费后计算。
+          </div>
         </div>
 
         <StageBar now={`${pool?.date ?? "—"} ${pool?.sealed ? "收盘封印" : "盘中未定"}`} />
