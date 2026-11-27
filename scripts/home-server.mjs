@@ -304,6 +304,32 @@ function runSignalReview() {
   });
 }
 
+// ── 竞价买单推送（2026-11-27）：9:26 后把「今天能真实挂单成交的票」推微信。
+// 与竞价审核解耦——只读 reviewed.json + 独立 stamp，审核因去重跳过也能补推，
+// 避免「信号落盘了、用户微信一条没收到」（11-27 事故）。
+let pushBuysRunning = false;
+function runPushBuys() {
+  if (pushBuysRunning) return;
+  const day = new Date().toLocaleDateString("sv-SE");
+  if (!isMarketOpen(day)) return;
+  const now = new Date();
+  const hour = now.getHours();
+  const min = now.getMinutes();
+  if (hour < 9 || (hour === 9 && min < 26) || hour >= 12) return; // 9:26~12:00
+  pushBuysRunning = true;
+  const child = spawn(
+    process.execPath,
+    ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/push-buys.ts"],
+    { stdio: "inherit" },
+  );
+  child.on("error", (err) => { console.error(`买单推送拉起失败:`, err.message); pushBuysRunning = false; });
+  child.on("close", (code) => {
+    pushBuysRunning = false;
+    if (code) console.error(`买单推送失败（exit ${code}），下个 tick 重试`);
+  });
+}
+const pushBuysTimer = setInterval(runPushBuys, 60_000);
+
 // ── 信号跟踪：每天收盘后（15:10）跑，拉昨日信号的次日涨跌
 let signalTrackRanDay = "";
 function runSignalTrack() {
