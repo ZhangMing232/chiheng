@@ -1,0 +1,175 @@
+/**
+ * A 股交易规则——单一事实源（2026-11-28 立）。
+ *
+ * 为什么要有这个文件：
+ *   目标和血的教训都指向同一件事——「策略必须严格按 A 股交易规则」。
+ *   此前规则散落在 model.ts(涨跌幅)、fill-model.ts(费用)、journal-book.ts(T+1/封死)、
+ *   quotes.functions.ts(时段) 等处，口径分裂过（ST 判不出、费用写错），
+ *   还出过「盘后买入」这种 A 股根本不存在的假设。
+ *   本文件把所有「下单时间 / 成交价 / 涨跌停 / 费用 / T+1 / 手数」硬规则集中写死，
+ *   供所有策略、回测、推送引用——不许各自再写一份。
+ *
+ * 规则来源与复核状态（见 docs/A-SHARE-RULES.md 的详细出处）：
+ *   - 上交所/深交所《交易规则》、证监会印花税公告（2023-08-28 减半）
+ *   - 动态官网页 web_fetch 抓不到完整文本（搜索接口余额不足），
+ *     已按现行公开规则写入，标注需联网复核项。
+ *
+ * 硬纪律：回测/推送里任何「买入」「卖出」都必须能回答：
+ *   ① 这一刻能不能下单（开盘/竞价窗口）？
+ *   ② 这个价能不能成交（不是盘后理想价、不是一字板）？
+ *   ③ 涨跌幅对不对（板块+ST）？成本扣没扣？
+ */
+
+/** 交易日内的时段（上海时间，分钟数 = 时*60+分）。 */
+export const SESSIONS = {
+  /** 集合竞价：9:15-9:25（9:20-9:25 不可撤单）；9:25 出清价。 */
+  CALL_AUCTION_OPEN: { start: 9 * 60 + 15, end: 9 * 60 + 25 },
+  /** 早盘连续竞价：9:30-11:30。 */
+  MORNING: { start: 9 * 60 + 30, end: 11 * 60 + 30 },
+  /** 午盘连续竞价：13:00-15:00（14:57-15:00 为收盘集合竞价）。 */
+  AFTERNOON: { start: 13 * 60, end: 15 * 60 },
+  /** 收盘集合竞价：14:57-15:00（深市；沪市 14:57-15:00 也是）。 */
+  CALL_AUCTION_CLOSE: { start: 14 * 60 + 57, end: 15 * 60 },
+} as const;
+
+/** 上海时间与 UTC 的差（毫秒）。 */
+export const SHANGHAI_OFFSET_MS = 8 * 3600_000;
+
+/** 取当前上海时间的「时*60+分」。 */
+export function shanghaiMinutes(now = new Date()): number {
+  const s = new Date(now.getTime() + SHANGHAI_OFFSET_MS);
+  return s.getUTCHours() * 60 + s.getUTCMinutes();
+}
+
+/** 当前是否处于可以下单的连续竞价时段（9:30-11:30 / 13:00-14:57）。 */
+export function inContinuousTrading(now = new Date()): boolean {
+  const m = shanghaiMinutes(now);
+  return (m >= SESSIONS.MORNING.start && m <= SESSIONS.MORNING.end)
+    || (m >= SESSIONS.AFTERNOON.start && m < SESSIONS.CALL_AUCTION_CLOSE.start);
+}
+
+/** 当前是否处于集合竞价窗口（9:15-9:25 / 14:57-15:00）。 */
+export function inCallAuction(now = new Date()): boolean {
+  const m = shanghaiMinutes(now);
+  return (m >= SESSIONS.CALL_AUCTION_OPEN.start && m < SESSIONS.CALL_AUCTION_OPEN.end)
+    || (m >= SESSIONS.CALL_AUCTION_CLOSE.start && m <= SESSIONS.CALL_AUCTION_CLOSE.end);
+}
+
+/** 收盘后（15:00 起）——普通账户无法下单；夜市委托是次日，不等于当日成交。 */
+export function isAfterClose(now = new Date()): boolean {
+  return shanghaiMinutes(now) >= SESSIONS.AFTERNOON.end;
+}
+
+/**
+ * 涨跌停幅度（百分数）。与 model.ts 的 boardLimit 同口径，收拢到这里做权威。
+ *   - 主板（沪 60x / 深 00x）：10%
+ *   - 创业板（300/301）、科创板（688/689）：20%
+ *   - 北交所（8/4/92 开头 bj）：30%
+ *   - ST / *ST / 退市整理：5%（按名字识别）
+ *   - 新股上市前 5 个交易日不设涨跌幅——见 `newStockNoLimit`（数据侧需上市日期）
+ */
+export type Board = "main" | "chinext" | "star" | "bse" | "other";
+export function boardOf(id: string): Board {
+  const bare = id.replace(/^(sh|sz|bj)/i, "");
+  if (id.startsWith("bj") || bare.startsWith("8") || bare.startsWith("4") || bare.startsWith("92")) return "bse";
+  if (id.startsWith("sh688") || id.startsWith("sh689")) return "star";
+  if (bare.startsWith("300") || bare.startsWith("301")) return "chinext";
+  if (bare.startsWith("60") || bare.startsWith("00")) return "main";
+  return "other";
+}
+export function limitPctOf(id: string, name: string): number | null {
+  const n = name.toUpperCase();
+  if (n.includes("ST") || name.includes("退")) return 5;
+  switch (boardOf(id)) {
+    case "main": return 10;
+    case "chinext":
+    case "star": return 20;
+    case "bse": return 30;
+    default: return null;
+  }
+}
+
+/**
+ * 价格笼子（沪深主板/创业/科创连续竞价有效申报范围，2023-02 全面注册制后）：
+ *   买入申报价 ≤ 买入基准价 × 102%（或基准价+0.10 元孰低）
+ *   卖出申报价 ≥ 卖出基准价 × 98%（或基准价-0.10 元孰高）
+ * 基准价 = 即时揭示的最低卖价（买）/最高买价（卖），无则昨收。
+ * 收盘集合竞价阶段不适用价格笼子。
+ */
+export const PRICE_CAGE = {
+  buyUpPct: 1.02,
+  sellDownPct: 0.98,
+  priceBandYuan: 0.10,
+  appliesInCallAuction: false,
+} as const;
+
+/** 交易成本（费率，非百分数；每一个都写死口径）。 */
+export const COSTS = {
+  /** 佣金：万 2.5，最低 5 元，买卖双向。券商可调，这里是保守默认。 */
+  commissionRate: 0.00025,
+  commissionMinYuan: 5,
+  /** 印花税：0.05%（2023-08-28 起减半），仅卖出单边。 */
+  stampTaxRate: 0.0005,
+  /** 过户费：万 0.1（0.001%），沪深双向（2022-04 起）。 */
+  transferFeeRate: 0.00001,
+  /** 滑点：单边万 10（估值假设，非实测）。 */
+  slippageRate: 0.001,
+} as const;
+
+/** 一手 = 100 股；买入必须整手，卖出零股须一次性卖完。 */
+export const LOT_SIZE = 100;
+
+/** T+1：当日买入次日才能卖（自然日无关，按交易日计）。 */
+export const T_PLUS_1 = true;
+
+/** 计算一笔买卖的往返成本率（占成交额比例，含双边佣金+印花税+过户费+双边滑点）。 */
+export function roundTripCostRate(notional: number): number {
+  if (!(notional > 0)) return COSTS.commissionRate * 2 + COSTS.transferFeeRate * 2 + COSTS.stampTaxRate + COSTS.slippageRate * 2;
+  const commission = Math.max(notional * COSTS.commissionRate, COSTS.commissionMinYuan) / notional;
+  return commission * 2 + COSTS.transferFeeRate * 2 + COSTS.stampTaxRate + COSTS.slippageRate * 2;
+}
+
+/**
+ * 校验一次「拟下单」是否在 A 股规则上可执行。
+ * 这是防「盘后买入」「涨停价买不进」「零股买入」的硬闸门。
+ */
+export type OrderCheck = {
+  ok: boolean;
+  reasons: string[];
+};
+export function checkOrder(input: {
+  side: "buy" | "sell";
+  now: Date;
+  price: number;
+  qty: number;
+  id: string;
+  name: string;
+  prevClose: number;
+  openPrice?: number;
+  highPrice?: number;
+  lowPrice?: number;
+}): OrderCheck {
+  const reasons: string[] = [];
+  const inAuction = inCallAuction(input.now);
+  const inCont = inContinuousTrading(input.now);
+  if (!inAuction && !inCont) {
+    reasons.push("非交易时段（竞价9:15-9:25/连续9:30-11:30,13:00-14:57/收盘竞价14:57-15:00），普通账户下不了单");
+  }
+  if (input.side === "buy" && input.qty % LOT_SIZE !== 0) {
+    reasons.push(`买入 ${input.qty} 股不是 ${LOT_SIZE} 股整数倍`);
+  }
+  if (!(input.price > 0)) reasons.push("价格不合法");
+  const limit = limitPctOf(input.id, input.name);
+  if (limit != null && input.prevClose > 0) {
+    const up = Math.round(input.prevClose * (1 + limit / 100) * 100) / 100;
+    const down = Math.round(input.prevClose * (1 - limit / 100) * 100) / 100;
+    if (input.side === "buy" && input.price > up + 0.001) reasons.push(`买价 ${input.price} 超涨停 ${up}`);
+    if (input.side === "sell" && input.price < down - 0.001) reasons.push(`卖价 ${input.price} 低于跌停 ${down}`);
+    // 一字板：开盘=最高=最低=涨停，买不进也卖不出
+    if (input.openPrice != null && input.highPrice != null && input.lowPrice != null) {
+      const yiziUp = input.openPrice >= up - 0.005 && input.highPrice <= up + 0.005 && input.lowPrice >= up - 0.005;
+      if (input.side === "buy" && yiziUp) reasons.push("开盘一字涨停，买不进");
+    }
+  }
+  return { ok: reasons.length === 0, reasons };
+}

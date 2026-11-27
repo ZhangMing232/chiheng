@@ -1,0 +1,106 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  SESSIONS, COSTS, LOT_SIZE, T_PLUS_1, PRICE_CAGE,
+  shanghaiMinutes, inContinuousTrading, inCallAuction, isAfterClose,
+  boardOf, limitPctOf, roundTripCostRate, checkOrder,
+} from "./a-share-rules.ts";
+
+const shanghai = (h: number, m: number) => new Date(Date.UTC(2026, 10, 27, h - 8, m));
+
+test("时段：竞价/连续/收盘竞价/盘后 边界正确", () => {
+  assert.equal(inCallAuction(shanghai(9, 20)), true, "9:20 开盘竞价");
+  assert.equal(inCallAuction(shanghai(9, 26)), false, "9:26 已出清，不是竞价");
+  assert.equal(inContinuousTrading(shanghai(9, 30)), true, "9:30 开盘可交易");
+  assert.equal(inContinuousTrading(shanghai(11, 30)), true, "11:30 仍算早盘");
+  assert.equal(inContinuousTrading(shanghai(11, 31)), false, "11:31 午休");
+  assert.equal(inContinuousTrading(shanghai(13, 0)), true, "13:00 午盘");
+  assert.equal(inCallAuction(shanghai(14, 58)), true, "14:58 收盘竞价");
+  assert.equal(inContinuousTrading(shanghai(14, 58)), false, "收盘竞价不算连续竞价");
+  assert.equal(isAfterClose(shanghai(15, 1)), true, "15:01 盘后无法下单");
+});
+
+test("时段：上海时间从 UTC 正确换算", () => {
+  assert.equal(shanghaiMinutes(new Date("2026-11-27T01:30:00Z")), 9 * 60 + 30, "UTC 1:30 = 上海 9:30");
+});
+
+test("涨跌幅：主板10/创业科创20/北交30/ST5", () => {
+  assert.equal(limitPctOf("sh600519", "贵州茅台"), 10);
+  assert.equal(limitPctOf("sz000001", "平安银行"), 10);
+  assert.equal(limitPctOf("sz300750", "宁德时代"), 20);
+  assert.equal(limitPctOf("sh688981", "中芯国际"), 20);
+  assert.equal(limitPctOf("sh689009", "九号公司"), 20, "科创CDR 20%");
+  assert.equal(limitPctOf("bj920000", "某北交股"), 30);
+  assert.equal(limitPctOf("sh600123", "*ST测试"), 5);
+  assert.equal(limitPctOf("sz000456", "退市测试"), 5);
+  assert.equal(limitPctOf("usAAPL", "Apple"), null, "非A股无涨跌幅");
+});
+
+test("板块识别：主板/创业/科创/北交", () => {
+  assert.equal(boardOf("sh600519"), "main");
+  assert.equal(boardOf("sz002594"), "main");
+  assert.equal(boardOf("sz301001"), "chinext");
+  assert.equal(boardOf("sh688001"), "star");
+  assert.equal(boardOf("bj430047"), "bse");
+});
+
+test("费用：印花税仅卖出0.05%、佣金万2.5、过户费万0.1", () => {
+  assert.equal(COSTS.stampTaxRate, 0.0005, "2023-08-28 减半后 0.05% 单边");
+  assert.equal(COSTS.commissionRate, 0.00025, "万2.5");
+  assert.equal(COSTS.commissionMinYuan, 5);
+  assert.equal(COSTS.transferFeeRate, 0.00001, "万0.1");
+  const big = roundTripCostRate(100_000);
+  // 佣金双边0.05% + 印花0.05% + 过户双边0.002% + 滑点双边0.2% = 0.302%
+  assert.ok(Math.abs(big - 0.00302) < 1e-6, `10万往返成本 ${(big * 100).toFixed(3)}%`);
+});
+
+test("一手=100股、T+1、价格笼子常量", () => {
+  assert.equal(LOT_SIZE, 100);
+  assert.equal(T_PLUS_1, true);
+  assert.equal(PRICE_CAGE.buyUpPct, 1.02);
+  assert.equal(PRICE_CAGE.sellDownPct, 0.98);
+  assert.equal(PRICE_CAGE.appliesInCallAuction, false);
+});
+
+const baseOrder = {
+  side: "buy" as const, now: shanghai(9, 35), price: 10,
+  qty: 100, id: "sh600000", name: "测试股", prevClose: 10,
+};
+
+test("checkOrder：正常单可执行", () => {
+  const r = checkOrder(baseOrder);
+  assert.equal(r.ok, true, r.reasons.join(";"));
+});
+
+test("checkOrder：盘后下单被拒（防盘后买入假回测）", () => {
+  const r = checkOrder({ ...baseOrder, now: shanghai(15, 30) });
+  assert.equal(r.ok, false);
+  assert.ok(r.reasons.some((x) => x.includes("非交易时段")));
+});
+
+test("checkOrder：买入非整手被拒", () => {
+  const r = checkOrder({ ...baseOrder, qty: 101 });
+  assert.equal(r.ok, false);
+  assert.ok(r.reasons.some((x) => x.includes("整数倍")));
+});
+
+test("checkOrder：超涨停价被拒", () => {
+  // prevClose 10，涨停 11（主板10%）；买价 11.5 超限
+  const r = checkOrder({ ...baseOrder, price: 11.5 });
+  assert.equal(r.ok, false);
+  assert.ok(r.reasons.some((x) => x.includes("超涨停")));
+});
+
+test("checkOrder：一字涨停买不进被拒", () => {
+  const r = checkOrder({
+    ...baseOrder, price: 11,
+    openPrice: 11, highPrice: 11, lowPrice: 11, // 一字板
+  });
+  assert.equal(r.ok, false);
+  assert.ok(r.reasons.some((x) => x.includes("一字涨停")));
+});
+
+test("checkOrder：集合竞价时段可挂单", () => {
+  const r = checkOrder({ ...baseOrder, now: shanghai(9, 24) });
+  assert.equal(r.ok, true, r.reasons.join(";"));
+});
