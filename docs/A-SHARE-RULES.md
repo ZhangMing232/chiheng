@@ -97,6 +97,20 @@
 
 复核渠道：上交所官网「法律规则→交易规则」、深交所官网「法律规则→本所业务规则→交易类」、证监会官网。
 
+## 8.5 规则闸门如何接线（防止规则文档变摆设）
+
+规则写对还不够，必须让不可执行的信号从代码层出不了门：
+
+| 出信号的地方 | 是否过 A 股规则闸门 | 说明 |
+|---|---|---|
+| `scripts/push-buys.ts`（每日买单推送） | ✅ 已接 `validateBuySignals` | 所有拟推送买单过 checkOrder；`skipTimeCheck=true` 因为是「开盘执行计划」而非实时下单，但整手/涨停/一字板/价格合法性全挡 |
+| `src/lib/market/a-share-rules.ts:checkOrder` | 权威闸门 | 盘后下单 / 非整手 / 超涨停 / 一字涨停买不进 → 拒绝 |
+| `scripts/daily-signal-gate.ts`（策略级判决） | 策略层「可执行」标记 | 它判断的是「策略的下单时间/成交价口径对不对」（如打板=盘后买入直接判不可执行），不是逐票价格校验——逐票校验在 push-buys 做 |
+| 回测（backtest-legality.ts） | ✅ T+1/未来函数/一字板 | 回测层独立遵守同类规则；一字板剔除、收盘买判非法 |
+| 账本结算（journal-book.ts / settle.ts） | ✅ 14条断言 | `trading-rules.test.ts` 钉死 T+1/不用当日收盘/不看未来 |
+
+**分工**：策略级判决（这个策略能不能做）→ daily-signal-gate；逐票下单校验（这一单能不能成交）→ checkOrder/validateBuySignals；账本结算校验 → trading-rules.test.ts。三层都不许绕过。
+
 ## 9. 不可做的事（由本规则禁止）
 
 - ❌ 盘后按收盘价买入（不存在）

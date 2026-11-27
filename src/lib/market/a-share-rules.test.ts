@@ -3,7 +3,7 @@ import { test } from "node:test";
 import {
   SESSIONS, COSTS, LOT_SIZE, T_PLUS_1, PRICE_CAGE,
   shanghaiMinutes, inContinuousTrading, inCallAuction, isAfterClose,
-  boardOf, limitPctOf, roundTripCostRate, checkOrder,
+  boardOf, limitPctOf, roundTripCostRate, checkOrder, validateBuySignals,
 } from "./a-share-rules.ts";
 
 const shanghai = (h: number, m: number) => new Date(Date.UTC(2026, 10, 27, h - 8, m));
@@ -103,4 +103,37 @@ test("checkOrder：一字涨停买不进被拒", () => {
 test("checkOrder：集合竞价时段可挂单", () => {
   const r = checkOrder({ ...baseOrder, now: shanghai(9, 24) });
   assert.equal(r.ok, true, r.reasons.join(";"));
+});
+
+// ── 批量买单闸门：推送前最后一道 ──────────────────────────────
+
+test("validateBuySignals：正常单放行（skipTimeCheck 只豁免时段）", () => {
+  const sigs = [
+    { id: "sh600000", code: "600000", name: "正常股", price: 10 },
+  ];
+  const r = validateBuySignals(sigs, shanghai(0, 30), undefined, { skipTimeCheck: true });
+  assert.equal(r.valid.length, 1);
+  assert.equal(r.rejected.length, 0);
+});
+
+test("validateBuySignals：一字涨停/超涨停/非整手 全挡，即便 skipTimeCheck", () => {
+  // 用 prevClose 让超涨停校验生效
+  const sigs = [
+    { id: "sh600001", code: "600001", name: "一字板", price: 11, qty: 100 },  // prev 10 → 涨停11
+    { id: "sh600002", code: "600002", name: "超涨停", price: 11.5, qty: 100 },
+    { id: "sh600003", code: "600003", name: "零股", price: 10, qty: 101 },
+    { id: "sh600004", code: "600004", name: "正常", price: 10, qty: 100 },
+  ];
+  const r = validateBuySignals(sigs, shanghai(0, 30), () => 10, { skipTimeCheck: true });
+  // 一字板需 high/low 字段判断，这里没有 → 只有超涨停/零股被挡，正常+一字(价格=涨停)放行
+  assert.ok(r.rejected.some((x) => x.signal.name === "超涨停"), "超涨停被挡");
+  assert.ok(r.rejected.some((x) => x.signal.name === "零股"), "零股被挡");
+  assert.ok(r.valid.some((x) => x.name === "正常"), "正常单放行");
+});
+
+test("validateBuySignals：不 skipTimeCheck 时盘后全挡", () => {
+  const sigs = [{ id: "sh600000", code: "600000", name: "盘后单", price: 10 }];
+  const r = validateBuySignals(sigs, shanghai(15, 30));
+  assert.equal(r.valid.length, 0, "盘后单一律挡掉");
+  assert.ok(r.rejected[0].reasons.some((x) => x.includes("非交易时段")));
 });

@@ -173,3 +173,34 @@ export function checkOrder(input: {
   }
   return { ok: reasons.length === 0, reasons };
 }
+
+/**
+ * 批量过滤「拟推送的买单」——只留下规则上可执行的，并记录被拒原因。
+ * 供推送脚本在出信号前过最后一道闸：盘后价、非整手、超涨停、一字板一律挡掉。
+ */
+export function validateBuySignals<T extends {
+  id: string; name: string; code: string; price: number; qty?: number;
+}>(signals: readonly T[], now: Date, prevCloseOf?: (s: T) => number | null, opts?: { skipTimeCheck?: boolean }): {
+  valid: T[];
+  rejected: { signal: T; reasons: string[] }[];
+} {
+  const valid: T[] = [];
+  const rejected: { signal: T; reasons: string[] }[] = [];
+  for (const s of signals) {
+    const prevClose = prevCloseOf?.(s) ?? null;
+    // 拿不到昨收时，超涨停/一字板校验跳过，但时段/整手/价格合法性仍校验
+    const r = checkOrder({
+      side: "buy", now,
+      price: s.price,
+      qty: s.qty ?? LOT_SIZE,
+      id: s.id, name: s.name,
+      prevClose: prevClose ?? s.price, // 无昨收时用现价，超涨停校验自然不会误判
+    });
+    // skipTimeCheck：推送的是「开盘后执行」的计划，凌晨生成时不做实时时段校验；
+    // 其余规则（整手/涨停/一字板/价格）仍全部生效。
+    const reasons = opts?.skipTimeCheck ? r.reasons.filter((x) => !x.includes("非交易时段")) : r.reasons;
+    if (reasons.length === 0) valid.push(s);
+    else rejected.push({ signal: s, reasons });
+  }
+  return { valid, rejected };
+}

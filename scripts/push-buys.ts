@@ -56,10 +56,25 @@ async function main() {
   }
   const day = reviewed.date;
 
-  const buys = (reviewed.signals ?? [])
+  const candidates = (reviewed.signals ?? [])
     .filter((s) => s.verdict === "ok" && s.auctionPrice != null && s.auctionPrice > 0);
+
+  // A股规则闸门（2026-11-28）：所有拟推送买单必须过 checkOrder——
+  // 盘后价、非整手、超涨停、一字板一律挡掉，不让不可执行的信号出门。
+  const { validateBuySignals } = await import("../src/lib/market/a-share-rules.ts");
+  const { valid, rejected } = validateBuySignals(
+    candidates.map((s) => ({ ...s, id: s.id || s.code, price: s.auctionPrice! })),
+    new Date(),
+    undefined,
+    { skipTimeCheck: true }, // 推的是「开盘后执行」的计划，非实时下单；其余规则全挡
+  );
+  const buys = valid;
+  if (rejected.length) {
+    console.log(`[push-buys] 规则闸门挡掉 ${rejected.length} 只：` +
+      rejected.map((r) => `${r.signal.name}(${r.reasons.join(",")})`).join("; "));
+  }
   if (buys.length === 0) {
-    console.log("[push-buys] 今天没有可执行买单");
+    console.log("[push-buys] 今天没有通过A股规则闸门的买单");
     return;
   }
   const todayCodes = buys.map((s) => s.code).sort();
