@@ -243,16 +243,16 @@ function DecisionPage() {
     if (regime?.regime === "观察") {
       return {
         key: "buy" as const,
-        title: "筑底期 · 竞价买单",
+        title: "筑底期 · 底仓 LISTEN",
         basis: `沪深300 ${regime.close} 贴近 MA20 ${regime.ma20.toFixed(0)}，MA20 走平`,
-        action: "市场筑底，用低估值竞价买单小仓参与：9:25 竞价出清价落盘、9:26 审核通过，9:30 前按竞价价挂单就能成交——这是唯一下单时间和成交价都能对上的策略。",
+        action: "市场筑底，低估值固定池只作周频底仓（不是每日新机会）。9:25 竞价出清、9:26 审核，名单变化时才提醒。当前无 t≥2 日频进攻信号，不硬凑。",
       };
     }
     return {
       key: "buy" as const,
-      title: "熊市/震荡 · 竞价买单",
+      title: "熊市/震荡 · 底仓 LISTEN",
       basis: regime ? `沪深300 ${regime.close} 在 MA20 ${regime.ma20.toFixed(0)} 之下，MA20 下行` : "温度计数据不足，按熊市保守处理",
-      action: "熊市里只做能真实成交的：低估值竞价买单。9:25 竞价结束拿到出清价、9:26 审核通过，你赶在 9:30 前按竞价价挂单即可成交。低估值线上 20 笔实盘 +3.33pp（唯一实盘为正的策略）。",
+      action: "低估值（PE≤18/PB≤2/市值≥100亿）是长期固定股票池，本质银行beta——名单天天几乎一样，不是每日新机会，只能当周频底仓持有。9:25 竞价出清价落盘、9:26 审核，9:30 前按竞价价挂单能成交。后面这批票只在名单变化时提醒，不再天天推。当前没有 t≥2 的日频进攻信号，空仓等真机会比反复买卖固定池更对。",
     };
   })();
   // 较前值：用 3 日梯队的昨天 vs 今天（对标连板网 KPI 条的「较前值」）
@@ -453,7 +453,7 @@ function DecisionPage() {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <span className={"px-st " + (mode.key === "hold" ? "ok" : "wait")}>
-              {mode.key === "hold" ? "🐂 牛市区 · 拿住不动" : "🐻 熊市/震荡 · 竞价买单"}
+              {mode.key === "hold" ? "🐂 牛市区 · 拿住不动" : "🐻 熊市/震荡 · 底仓观望"}
             </span>
             <span className="px-num text-[12px] text-muted">情绪 {mood.band}</span>
             <span className="px-num text-[12px] text-muted">今日可挂单 {actionableBuys.length} 只</span>
@@ -504,7 +504,7 @@ function DecisionPage() {
                 <div className="mt-2 text-[13px] text-muted">今天没有竞价审核通过的买单——不硬凑。</div>
               )}
               <div className="mt-2 border-t border-line pt-2 text-[12px] leading-relaxed text-muted">
-                这些是今天 9:25 竞价出清价落盘、9:26 审核通过的 {actionableBuys.length} 只可挂单真实信号。挂单价=竞价价（能成交），不是盘后理想价。
+                这 {actionableBuys.length} 只是低估值固定池（PE≤18/PB≤2/市值≥100亿），天天几乎一样——当周频底仓看，不是每天的新机会。挂单价=竞价出清价（能成交），名单变化时才提醒。当前无 t≥2 的日频进攻信号，别为了「每天有票买」反复交易这个固定池。
               </div>
             </div>
           ) : (

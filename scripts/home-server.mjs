@@ -883,31 +883,31 @@ function runMainlineDipScan() {
 runMainlineDipScan();
 const mainlineDipTimer = setInterval(runMainlineDipScan, 60_000);
 
-// ── 打板前向模拟盘（2026-11-18）：真钱进场前第一道闸门，收盘后每天滚一遍。
-// 判决：样本≥15 且累计>0 且胜率≥55% 才通过，否则真钱不进场（防「亏完」）。
-let dabanPaperRunning = false;
-function runDabanPaper() {
-  if (dabanPaperRunning) return;
+// ── 日频信号判决闸门（2026-11-27）：每天收盘后扫所有候选信号，只认 t≥2 的。
+// 打板模拟盘（daban-paper）已随打板废弃停掉——「盘后买入」在A股不存在。
+let dailySignalGateRunning = false;
+function runDailySignalGate() {
+  if (dailySignalGateRunning) return;
   const hour = new Date().getHours();
   const min = new Date().getMinutes();
   if (hour < 15 || (hour === 15 && min < 20)) return; // 等 15:12 收盘归档涨停池先落盘
-  const stampPath = `data/.daban-paper-${new Date().toLocaleDateString("sv-SE")}.stamp`;
+  const stampPath = `data/.daily-signal-${new Date().toLocaleDateString("sv-SE")}.stamp`;
   if (existsSync(stampPath)) return;
-  dabanPaperRunning = true;
+  dailySignalGateRunning = true;
   const child = spawn(
     process.execPath,
-    ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/daban-paper.ts"],
+    ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/daily-signal-gate.ts"],
     { stdio: "inherit" },
   );
-  child.on("error", (err) => { console.error(`打板模拟盘拉起失败:`, err.message); dabanPaperRunning = false; });
+  child.on("error", (err) => { console.error(`日频判决闸门拉起失败:`, err.message); dailySignalGateRunning = false; });
   child.on("close", (code) => {
-    dabanPaperRunning = false;
+    dailySignalGateRunning = false;
     if (code === 0) writeFileSync(stampPath, String(Date.now()));
-    else console.error(`打板模拟盘失败（exit ${code}），下个 tick 重试`);
+    else console.error(`日频判决闸门失败（exit ${code}），下个 tick 重试`);
   });
 }
-runDabanPaper();
-const dabanPaperTimer = setInterval(runDabanPaper, 60_000);
+runDailySignalGate();
+const dailySignalGateTimer = setInterval(runDailySignalGate, 60_000);
 
 // ── 明日执行单（2026-11-19）：把候选 + 止血卖出合成可执行下单指令，推微信。
 // 依赖主线抄底候选（15:10 后落盘），故 15:15 后跑；stamp 防重。

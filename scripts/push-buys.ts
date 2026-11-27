@@ -1,18 +1,21 @@
 /**
- * 竞价买单推送（2026-11-27）——每天 9:26 竞价审核落盘后，把「今天能真实挂单成交的票」
- * 推到微信。这是把信号送到用户手上的最后一步，必须每天必达。
+ * 竞价买单推送（2026-11-27 改 v2）——名单变化才推，不再天天推同样几只。
  *
- * 为什么单独写一个（而不是修 push-decision / review-auction）：
- * - 那两个脚本推送逻辑埋在审核流程里，一旦审核因去重跳过，推送也跟着没了——
- *   2026-11-27 就出现「reviewed.json 有 20 只信号、用户微信一条没收到」的事故。
- * - 本脚本只读已落盘的 reviewed.json，独立判断「今天推没推过」，与审核解耦：
- *   哪怕审核跳过，只要 reviewed.json 是今天的、且今天没推过买单，就补推。
+ * 用户反馈：低估值选股是静态筛选（PE≤18/PB≤2），全市场长期就那几十只银行/资源股，
+ * 名单天天一样（上峰材料/华夏银行/贵阳银行…），当成每日信号推没意义。
  *
- * 推送内容只含可执行信息：竞价挂单价（能成交）、止损、竞价格、市盈率/题材。
- * 不推盘后理想价、不推封板买不进的票。
+ * v2 推送规则：
+ *   1. 名单实质变化（有新票进入 / 有票移出）→ 推「变化」：新增票的完整挂单价 + 移除提示
+ *   2. 名单不变 + 周一 → 推「本周底仓」简报（周频提醒，不当每日信号）
+ *   3. 名单不变 + 非周一 → 静默，不推（不烦用户）
+ *   4. 首推（无历史快照）→ 推完整名单
  *
- * 用法：node --experimental-strip-types --import ./scripts/alias.mjs scripts/push-buys.ts [--force]
- * 调度：home-server 9:26 后每分钟拉起一次，stamp 防重（每天一条）。
+ * 昨日自证：有推送时附带「昨天推的今天赚了多少」，建立信任。
+ *
+ * 与竞价审核解耦：只读 reviewed.json + 独立快照，审核跳过也能补推。
+ *
+ * 用法：node ... scripts/push-buys.ts [--force]
+ * 调度：home-server 9:26~12:00 每分钟拉起，推送成功才写快照。
  */
 
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
@@ -32,6 +35,16 @@ type Reviewed = {
     stop?: number | null; target?: number | null; reason?: string;
   }[];
 };
+type LastList = { date: string; codes: string[] };
+
+const LAST_LIST = join("data", "signals", "buys-last-list.json");
+
+/** 上海时间周一（1）~周日（7）。UTC+8。 */
+function shanghaiWeekday(): number {
+  const d = new Date(Date.now() + 8 * 3600_000);
+  const wd = d.getUTCDay(); // 0=周日
+  return wd === 0 ? 7 : wd;
+}
 
 async function main() {
   let reviewed: Reviewed;
@@ -43,25 +56,51 @@ async function main() {
   }
   const day = reviewed.date;
 
-  // 独立去重标记：只看「今天买单推没推过」，不看审核跑没跑——审核跳过也要能补推。
-  const stamp = join("data", "signals", `buys-pushed-${day}.stamp`);
-  if (existsSync(stamp) && !FORCE) {
-    console.log("[push-buys] 今天的买单已推过，跳过");
-    return;
-  }
-
-  // 只有 verdict=ok 且有竞价价 = 9:30 前能真实挂单成交的
   const buys = (reviewed.signals ?? [])
     .filter((s) => s.verdict === "ok" && s.auctionPrice != null && s.auctionPrice > 0);
   if (buys.length === 0) {
     console.log("[push-buys] 今天没有可执行买单");
     return;
   }
+  const todayCodes = buys.map((s) => s.code).sort();
+
+  // 读上次名单快照
+  let last: LastList | null = null;
+  if (existsSync(LAST_LIST)) {
+    try { last = JSON.parse(readFileSync(LAST_LIST, "utf8")) as LastList; } catch {}
+  }
+
+  // 判断推送类型
+  const prevCodes = new Set(last?.codes ?? []);
+  const todaySet = new Set(todayCodes);
+  const added = buys.filter((s) => !prevCodes.has(s.code));
+  const removed = [...prevCodes].filter((c) => !todaySet.has(c));
+  const isMonday = shanghaiWeekday() === 1;
+
+  let pushType: "first" | "change" | "weekly" | "silent";
+  if (!last) pushType = "first";
+  else if (added.length > 0 || removed.length > 0) pushType = "change";
+  else if (isMonday) pushType = "weekly";
+  else pushType = "silent";
+
+  if (pushType === "silent") {
+    console.log(`[push-buys] 名单未变（${todayCodes.length}只）且非周一，静默不推`);
+    // 更新快照日期（名单不变，但记录今天检查过）
+    writeFileSync(LAST_LIST, JSON.stringify({ date: day, codes: todayCodes }, null, 2));
+    return;
+  }
+
+  const codeToBuy = new Map(buys.map((s) => [s.code, s]));
+  const fmt = (s: typeof buys[number]) => {
+    const price = s.auctionPrice!;
+    const stop = s.stop ?? +(price * 0.95).toFixed(2);
+    const gap = s.auctionGap != null ? `${s.auctionGap > 0 ? "+" : ""}${s.auctionGap.toFixed(2)}%` : "—";
+    return `🟢 ${s.name} ${s.code} | 挂 ${price} | 止损 ${stop} | 竞价 ${gap}`;
+  };
 
   const lines: string[] = [];
 
-  // 昨日自证：读上一交易日的 auction 落档，用今天实时价算表现——
-  // 用户最想看到的就是「昨天推的今天赚了多少」，这是建立信任的唯一方式。
+  // 昨日自证（有推送时附带）
   try {
     const { readdirSync } = await import("node:fs");
     const auctionDir = join("data", "signals", "auction");
@@ -85,32 +124,50 @@ async function main() {
         const win = rets.filter((r) => r.ret > 0).length;
         const best = [...rets].sort((a, b) => b.ret - a.ret).slice(0, 2);
         lines.push(`【昨日自证 · ${y.date} → 今天】`);
-        lines.push(`${rets.length} 只竞价买单：平均 ${avg >= 0 ? "+" : ""}${avg.toFixed(2)}% · 胜率 ${Math.round((win / rets.length) * 100)}%`);
-        lines.push(`  领涨：${best.map((b) => `${b.name} ${b.ret >= 0 ? "+" : ""}${b.ret.toFixed(1)}%`).join("、")}`);
+        lines.push(`${rets.length} 只：平均 ${avg >= 0 ? "+" : ""}${avg.toFixed(2)}% · 胜率 ${Math.round((win / rets.length) * 100)}% · 领涨 ${best.map((b) => `${b.name} ${b.ret >= 0 ? "+" : ""}${b.ret.toFixed(1)}%`).join("、")}`);
         lines.push("");
       }
     }
-  } catch { /* 自证失败不影响今日买单推送 */ }
+  } catch { /* 自证失败不影响推送 */ }
 
-  lines.push(`【今日竞价买单 · ${day}】`);
-  lines.push(`9:25 竞价出清价落盘、9:26 审核通过——${buys.length} 只可挂单：`);
-  lines.push("");
-  for (const s of buys.slice(0, 10)) {
-    const price = s.auctionPrice!;
-    const stop = s.stop ?? +(price * 0.95).toFixed(2);
-    const gap = s.auctionGap != null ? `${s.auctionGap > 0 ? "+" : ""}${s.auctionGap.toFixed(2)}%` : "—";
-    lines.push(`🟢 ${s.name} ${s.code}`);
-    lines.push(`   挂 ${price} | 止损 ${stop} | 竞价 ${gap}`);
+  // 主体内容
+  if (pushType === "change") {
+    lines.push(`【买单变化 · ${day}】低估值底仓名单有更新`);
+    if (added.length) {
+      lines.push(`新增 ${added.length} 只（可挂单）：`);
+      for (const s of added) lines.push(`  ${fmt(s)}`);
+    }
+    if (removed.length) lines.push(`移出 ${removed.length} 只：${removed.join("、")}`);
+    lines.push(` unchanged：${todayCodes.length - added.length} 只保持不变`);
+  } else if (pushType === "weekly") {
+    lines.push(`【本周底仓 · ${day} 周一】名单未变，仅周频提醒`);
+    lines.push(`低估值固定池 ${buys.length} 只（PE≤18/PB≤2/市值≥100亿）：`);
+    for (const s of buys.slice(0, 6)) lines.push(`  ${fmt(s)}`);
+  } else {
+    lines.push(`【首次买单 · ${day}】低估值固定池 ${buys.length} 只`);
+    for (const s of buys.slice(0, 8)) lines.push(`  ${fmt(s)}`);
   }
-  lines.push("");
-  lines.push("挂单价=竞价出清价（能成交），不是盘后理想价。9:30 前挂单。");
-  lines.push("低估值竞价买单：唯一实盘为正（20笔+3.33pp），但本质银行beta，不承诺超额。");
-  lines.push("单笔按自己仓位纪律；跌破止损走。");
 
+  lines.push("");
+  // 日频判决：把闸门结论接进推送——有 t≥2 信号就说，没有就明确空仓
+  try {
+    const gate = JSON.parse(readFileSync("data/daily-signal.json", "utf8")) as { verdict: string; passed: { name: string }[] };
+    lines.push(`【今日判决】${gate.verdict}`);
+    if (gate.passed?.length) lines.push(`  过闸信号：${gate.passed.map((p) => p.name).join("、")}`);
+  } catch {
+    lines.push("【今日判决】日频判决闸门未就绪，低估值仅作底仓，不追高。");
+  }
+  lines.push("注：低估值是长期固定股票池（本质银行beta），不是每日新机会——名单不变就不推。挂单价=竞价出清价（能成交）。");
+
+  const title = pushType === "change" ? `🔄 买单变化 ${day} +${added.length}` :
+    pushType === "weekly" ? `📅 本周底仓 ${day}` : `🟢 今日买单 ${day}`;
   const { sendPushPlus } = await import("../src/lib/market/push.ts");
-  const sent = await sendPushPlus(`🟢 今日买单 ${day} · ${buys.length}只`, lines.join("\n"), "txt");
-  if (sent) writeFileSync(stamp, new Date().toISOString());
-  console.log(`[push-buys] ${buys.length} 只，${sent ? "已推送" : "推送失败"}`);
+  const sent = await sendPushPlus(title, lines.join("\n"), "txt");
+  if (sent) {
+    writeFileSync(LAST_LIST, JSON.stringify({ date: day, codes: todayCodes }, null, 2));
+    writeFileSync(join("data", "signals", `buys-pushed-${day}.stamp`), new Date().toISOString());
+  }
+  console.log(`[push-buys] ${pushType}｜新增${added.length}移出${removed.length}｜${sent ? "已推送" : "推送失败"}`);
 }
 
 await main();
