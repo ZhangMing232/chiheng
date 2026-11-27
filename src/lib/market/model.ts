@@ -10,6 +10,7 @@
 import type { Board, Quote } from "@/lib/market/types";
 import { marketOf } from "@/lib/market/markets";
 import { DEFAULT_RULES, type EarlyRules } from "@/lib/market/rules";
+import { limitPctOf } from "@/lib/market/a-share-rules";
 
 export type Scored = { score: number; reasons: string[] };
 
@@ -96,12 +97,10 @@ export function limitPct(quote: { id: string; name: string }): number | null {
 /** 不看行情、只看代码和名字，算出涨跌停百分比。给还没有 Quote 的地方用。 */
 export function boardLimit(id: string, name: string): number | null {
   if (marketOf(id) !== "a") return null;
-  if (name.toUpperCase().includes("ST") || name.includes("退")) return 5;
-  // sh689 是科创板存托凭证（实测只有九号公司 689009），同样 20%。
-  // 上面的 boardOf 已把它归到 kcb；这里漏掉就会出现「板块是科创、涨跌停按 10%」的错位。
-  if (id.startsWith("sh688") || id.startsWith("sh689") || id.startsWith("sz300") || id.startsWith("sz301")) return 20;
-  if (id.startsWith("bj")) return 30;
-  return 10;
+  // 2026-11-28 收拢到 A股规则单一事实源（a-share-rules.ts）。
+  // 此前这里有一份实现，和新模块口径一致（9 种代码逐一对过），但两处并存迟早分裂。
+  // 保留 marketOf 前置判断（非A股返回 null），A股规则全部委托给 limitPctOf。
+  return limitPctOf(id, name);
 }
 
 /**
