@@ -814,7 +814,10 @@ const tdxDailyTimer = setInterval(runTdxDaily, 60_000);
 const marketSnapshotTimer = setInterval(() => {
   runMarketSnapshot();
   runIntradayPools();
-  runDabanScan();
+  // 2026-11-27 停用打板推送：其回测假设「涨停日收盘价买入」在A股不存在（盘后无法下单），
+  // 且9:30抓的涨停池是隔夜残留，推的是买不进的一字板假信号。推荐区已切到真实可成交的
+  // 竞价买单（reviewed.json 9:26审核+竞价价挂单）。函数保留备查，不再调用。
+  // runDabanScan();
 }, 60_000);
 const limitUpReasonTimer = setInterval(runLimitUpReason, 60_000);
 const regulatoryTimer = setInterval(runRegulatoryRadar, 60_000);
