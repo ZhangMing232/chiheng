@@ -909,6 +909,33 @@ function runDailySignalGate() {
 runDailySignalGate();
 const dailySignalGateTimer = setInterval(runDailySignalGate, 60_000);
 
+// ── 可转债快照抓取（2026-11-28）：每天收盘后抓全市场可转债，攒 T+0 研究数据。
+// 只落盘真实数据，东财抓失败记 why 不拿旧值冒充。stamp 防重。
+let captureCBRunning = false;
+function runCaptureConvertible() {
+  if (captureCBRunning) return;
+  const hour = new Date().getHours();
+  const min = new Date().getMinutes();
+  if (hour < 15 || (hour === 15 && min < 20)) return;
+  const day = new Date().toLocaleDateString("sv-SE");
+  const stampPath = `data/.cb-capture-${day}.stamp`;
+  if (existsSync(stampPath)) return;
+  captureCBRunning = true;
+  const child = spawn(
+    process.execPath,
+    ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/capture-convertible.ts"],
+    { stdio: "inherit" },
+  );
+  child.on("error", (err) => { console.error(`可转债抓取拉起失败:`, err.message); captureCBRunning = false; });
+  child.on("close", (code) => {
+    captureCBRunning = false;
+    if (code === 0) writeFileSync(stampPath, String(Date.now()));
+    else console.error(`可转债抓取失败（exit ${code}），下个 tick 重试`);
+  });
+}
+runCaptureConvertible();
+const captureCBTimer = setInterval(runCaptureConvertible, 60_000);
+
 // ── 明日执行单（2026-11-19）：把候选 + 止血卖出合成可执行下单指令，推微信。
 // 依赖主线抄底候选（15:10 后落盘），故 15:15 后跑；stamp 防重。
 let dailyOrderRunning = false;
