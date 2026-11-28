@@ -1611,6 +1611,27 @@ export const setHorizonPref = createServerFn({ method: "POST" })
     return { ok: true, horizon: data.horizon };
   });
 
+/** 定投计划（scripts/dca-plan.ts，不复权口径IRR年化+回撤+滚动3年）。 */
+export type DcaPlanRow = {
+  code: string; name: string; years: number;
+  annualPct: number | null; maxDrawdownPct: number;
+  rolling3yWorstPct: number | null; rolling3yBestPct: number | null;
+  invested: number; finalValue: number;
+};
+export const getDcaPlan = createServerFn({ method: "GET" }).handler(async (): Promise<{
+  method: string; warning: string; plans: DcaPlanRow[];
+} | null> => {
+  try {
+    const { readFile } = await import("node:fs/promises");
+    const d = JSON.parse(await readFile(dataPath("data", "dca-plan.json"), "utf8")) as {
+      method?: string; warning?: string; plans?: DcaPlanRow[];
+    };
+    return { method: d.method ?? "", warning: d.warning ?? "", plans: d.plans ?? [] };
+  } catch {
+    return null;
+  }
+});
+
 /** 日频判决闸门结果（scripts/daily-signal-gate.ts，t≥2 才过）。 */
 export type DailySignal = {
   date: string;

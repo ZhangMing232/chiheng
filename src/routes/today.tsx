@@ -19,7 +19,7 @@ import { Panel, Tag, thClass, tdClass } from "@/components/terminal";
 import { StateBlock } from "@/components/state-block";
 import { getMarketSnapshot } from "@/lib/market/limit-up.functions";
 import { getRegulatoryRadar, getLadder3Day, type RegulatoryRow, type LadderRow } from "@/lib/market/quotes.functions";
-import { getThemeHeat, getLimitUpReasons, getSignalReviewed, getServerJournal, getRegimeThermometer, getDabanSignals, getStrategyPerf, getDailySignal, setHorizonPref, type ThemeHeatItem, type SignalReviewed, type LimitUpReasonsPayload } from "@/lib/market/quotes.functions";
+import { getThemeHeat, getLimitUpReasons, getSignalReviewed, getServerJournal, getRegimeThermometer, getDabanSignals, getStrategyPerf, getDailySignal, getDcaPlan, setHorizonPref, type ThemeHeatItem, type SignalReviewed, type LimitUpReasonsPayload } from "@/lib/market/quotes.functions";
 import { routeStrategy, describeEnvironment } from "@/lib/market/strategy-router";
 import { getForecast, type ForecastPeriod } from "@/lib/market/archive.functions";
 import { getFlow } from "@/lib/market/quotes.functions";
@@ -36,7 +36,7 @@ export const Route = createFileRoute("/today")({
     horizon: search.horizon === "long" || search.horizon === "short" ? search.horizon : undefined,
   }),
   loader: async () => {
-    const [snap, themes, reasons, reviewed, reg, ladder3, forecast, flow, journal, regime, daban, perf, dailySignal] = await Promise.all([
+    const [snap, themes, reasons, reviewed, reg, ladder3, forecast, flow, journal, regime, daban, perf, dailySignal, dcaPlan] = await Promise.all([
       getMarketSnapshot().catch(() => ({ snapshot: null, why: "快照读不到" })),
       getThemeHeat().catch(() => ({ date: "", hot: [] as ThemeHeatItem[] })),
       getLimitUpReasons().catch(() => ({ date: "", reasons: {}, sectors: {} }) as LimitUpReasonsPayload),
@@ -51,6 +51,7 @@ export const Route = createFileRoute("/today")({
       getDabanSignals().catch(() => null),
       getStrategyPerf().catch(() => null),
       getDailySignal().catch(() => null),
+      getDcaPlan().catch(() => null),
     ]);
     const journalDays: ReconcileDay[] | null = journal
       ? journal.days.map((d) => ({
@@ -67,6 +68,7 @@ export const Route = createFileRoute("/today")({
       daban,
       perf,
       dailySignal,
+      dcaPlan,
       journalDays,
       journalWhy: journal?.why ?? (journal ? null : "服务端账本没返回"),
     };
@@ -215,7 +217,7 @@ function stageAfter532(): boolean {
 }
 
 function DecisionPage() {
-  const { snap, themes, reasons, reviewed, reg, ladder3, forecast, flow, journalDays, journalWhy, regime, daban, perf, dailySignal } = Route.useLoaderData();
+  const { snap, themes, reasons, reviewed, reg, ladder3, forecast, flow, journalDays, journalWhy, regime, daban, perf, dailySignal, dcaPlan } = Route.useLoaderData();
   const search = useSearch({ from: "/today" });
   const horizon: "long" | "short" = search.horizon ?? "short";
   const { openDetail, modal } = useStockDetail();
@@ -519,6 +521,38 @@ function DecisionPage() {
           ) : mode.key === "hold_etf" ? (
             <div className="mt-3 border border-line bg-surface2 px-3 py-3 text-[13px] leading-relaxed">
               拿住模式：主力分批买入宽基 ETF（沪深300 / 中证500）后<b className="text-fg">拿住不动</b>，让趋势替你赚钱。温度计跌回空仓区（趋势破坏）才减仓。
+            </div>
+          ) : mode.key === "dca_bear" ? (
+            /* 长期资金定投：不复权口径的全历史回测数据，具体到每只ETF */
+            <div className="mt-3 border border-line bg-surface2 px-3 py-3">
+              <div className="px-num text-[12px] tracking-widest text-muted">DCA PLAN // 定投计划 · 月投1000元 · 不复权口径IRR · 全历史</div>
+              {dcaPlan?.plans?.length ? (
+                <table className="px-tbl mt-2">
+                  <thead>
+                    <tr><th>标的</th><th style={{ textAlign: "right" }}>年限</th><th style={{ textAlign: "right" }}>年化IRR</th><th style={{ textAlign: "right" }}>最大回撤</th><th style={{ textAlign: "right" }}>3年最差</th><th style={{ textAlign: "right" }}>3年最好</th></tr>
+                  </thead>
+                  <tbody>
+                    {dcaPlan.plans.map((p) => (
+                      <tr key={p.code}>
+                        <td>
+                          <button type="button" onClick={() => void openDetail(p.code.startsWith("5") ? "sh" + p.code : "sz" + p.code, p.name)} className="px-name hover:underline">{p.name}</button>
+                          <span className="px-code">{p.code}</span>
+                        </td>
+                        <td className="px-num" style={{ textAlign: "right" }}>{p.years}</td>
+                        <td className={"px-num " + ((p.annualPct ?? 0) >= 10 ? "text-up font-bold" : (p.annualPct ?? 0) >= 5 ? "text-up" : "text-muted")} style={{ textAlign: "right" }}>{p.annualPct != null ? `${p.annualPct.toFixed(2)}%` : "—"}</td>
+                        <td className="px-num text-down" style={{ textAlign: "right" }}>{p.maxDrawdownPct.toFixed(1)}%</td>
+                        <td className={"px-num " + ((p.rolling3yWorstPct ?? 0) >= 0 ? "text-up" : "text-warn")} style={{ textAlign: "right" }}>{p.rolling3yWorstPct != null ? `${p.rolling3yWorstPct.toFixed(1)}%` : "—"}</td>
+                        <td className="px-num text-up" style={{ textAlign: "right" }}>{p.rolling3yBestPct != null ? `${p.rolling3yBestPct.toFixed(1)}%` : "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <div className="mt-2 text-[13px] text-muted">定投计划数据还没生成（收盘后 dca-plan 跑）。</div>
+              )}
+              <div className="mt-2 border-t border-line pt-2 text-[12px] leading-relaxed text-muted">
+                {dcaPlan?.warning ?? "历史回测不代表未来"} · 3年最差为负=定投短期会亏，必须熬3年+；最大回撤-36%~-67%是真实的心理考验。
+              </div>
             </div>
           ) : (
             /* 空仓 / 筑底：固定池买单降级为「参考底仓」，不是主推 */
