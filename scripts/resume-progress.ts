@@ -94,17 +94,21 @@ async function main() {
   } catch {
     // 名单生成失败不阻断主推送
   }
-  // 大盘温度计（2026-11-18）：回测 121 天超额 +12.26pp，熊市里跟着它少亏一半。
+  // 环境→策略（2026-11-28 统一走决策引擎）：不再宣传已被证伪的「温度计+12.26pp」和已废弃的打板。
   try {
     const idxCloses = JSON.parse(await readFile(join(process.cwd(), "data", "index-closes.json"), "utf8")) as { date: string; close: number }[];
     const { todayRegime } = await import("../src/lib/market/regime-thermometer.ts");
+    const { routeStrategy } = await import("../src/lib/market/strategy-router.ts");
+    const dsig = JSON.parse(await readFile(join(process.cwd(), "data", "daily-signal.json"), "utf8").catch(() => "{}")) as { passed?: { name: string; t: number; meanPct: number; n: number }[] };
     const t = todayRegime(idxCloses);
     if (t) {
+      const mode = routeStrategy({
+        regime: (t.regime === "进攻" || t.regime === "观察" || t.regime === "空仓" ? t.regime : null) as "进攻" | "观察" | "空仓" | null,
+        signals: dsig.passed ?? [],
+      });
       lines.push("──────────────────");
-      lines.push(`🌡 大盘温度计 ${t.date}：${t.regime}（沪深300 ${t.close}，MA20 ${t.ma20.toFixed(0)}，偏离 ${t.aboveMa20Pct.toFixed(1)}%，MA20斜率 ${t.ma20SlopePct.toFixed(2)}%）`);
-      if (t.regime === "空仓") lines.push("  → 熊市/震荡：打板进攻窗口（冰点期打板胜率73.4%），广发小仓≤1800/笔、止损-5%、盘中一条唯一信号；主力6.8万不动");
-      else if (t.regime === "观察") lines.push("  → 筑底期：继续广发小仓打板练手，主力等站上MA20再动");
-      else lines.push("  → 牛市区：切换拿住不动——主力分批买宽基ETF持有，停掉打板");
+      lines.push(`🌡 大盘 ${t.date}：${t.regime}（沪深300 ${t.close}，MA20 ${t.ma20.toFixed(0)}）`);
+      lines.push(`📌 ${mode.title}：${mode.action}`);
       // 刷新 index-closes（用最新数据，明天回测也用）
       await writeFile(join(process.cwd(), "data", "index-closes.json"), JSON.stringify(idxCloses));
     }
