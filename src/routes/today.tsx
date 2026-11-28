@@ -577,6 +577,9 @@ function DecisionPage() {
                       <div className="px-num mt-1 text-[12px] text-muted">
                         小仓≤总资金20% · 一次性建仓即可（名单几乎不变，不用天天换）· 跌破 {best.stop?.toFixed(2) ?? (best.auctionPrice! * 0.9).toFixed(2)} 走
                       </div>
+                      <div className="mt-1 text-[12px] leading-relaxed text-warn">
+                        ⚠ 个股底仓 vs 宽基ETF（历史实测）：PE最低个股长期年化可跑赢宽基（上峰材料11.9年+7.73%/年 vs 沪深300ETF +3.29%），但最大回撤 -71.8% 远深于 ETF 的 -46.3%——高收益伴随深回撤，且近5年alpha已衰减(+2.21%)，不保证延续。怕深回撤就用定投宽基。
+                      </div>
                     </>
                   ) : (
                     <>
