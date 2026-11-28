@@ -936,6 +936,34 @@ function runCaptureConvertible() {
 runCaptureConvertible();
 const captureCBTimer = setInterval(runCaptureConvertible, 60_000);
 
+// ── 指数收盘刷新（2026-11-28）：修 index-closes 停更10天的假新鲜——
+// 它是温度计→决策引擎→判决闸门的输入源头，停更=全链路决策建立在过期行情上。
+// 15:05 跑（收盘后），在 dca-plan(15:25)/daily-signal-gate(15:20)/resume(15:45) 之前。
+let idxClosesRunning = false;
+function runIdxCloses() {
+  if (idxClosesRunning) return;
+  const hour = new Date().getHours();
+  const min = new Date().getMinutes();
+  if (hour < 15 || (hour === 15 && min < 5)) return;
+  const day = new Date().toLocaleDateString("sv-SE");
+  const stampPath = `data/.idx-closes-${day}.stamp`;
+  if (existsSync(stampPath)) return;
+  idxClosesRunning = true;
+  const child = spawn(
+    process.execPath,
+    ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/refresh-index-closes.ts"],
+    { stdio: "inherit" },
+  );
+  child.on("error", (err) => { console.error(`指数收盘刷新拉起失败:`, err.message); idxClosesRunning = false; });
+  child.on("close", (code) => {
+    idxClosesRunning = false;
+    if (code === 0) writeFileSync(stampPath, String(Date.now()));
+    else console.error(`指数收盘刷新失败（exit ${code}），下个 tick 重试`);
+  });
+}
+runIdxCloses();
+const idxClosesTimer = setInterval(runIdxCloses, 60_000);
+
 // ── 定投计划刷新（2026-11-28）：两步链式——先抓不复权ETF全历史更新数据，
 // 再重算 dca-plan（IRR/回撤）。只重算不抓数据 = 拿旧数据重算 = 假新鲜。
 let dcaPlanRunning = false;
