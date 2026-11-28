@@ -30,7 +30,19 @@ export const SESSIONS = {
   AFTERNOON: { start: 13 * 60, end: 15 * 60 },
   /** 收盘集合竞价：14:57-15:00（深市；沪市 14:57-15:00 也是）。 */
   CALL_AUCTION_CLOSE: { start: 14 * 60 + 57, end: 15 * 60 },
+  /**
+   * 盘后固定价格交易：15:05-15:30（科创板/创业板/主板/ETF 都有）。
+   * 按收盘价成交，不计入当日行情成交额。来源：a-stock-data SKILL §2 实测。
+   */
+  AFTER_HOURS_FIXED_PRICE: { start: 15 * 60 + 5, end: 15 * 60 + 30 },
 } as const;
+
+/** 是否处于盘后固定价格交易时段（此期间可按收盘价成交，普通账户需单独委托）。 */
+export function inAfterHoursFixedPrice(now = new Date()): boolean {
+  const m = shanghaiMinutes(now);
+  const s = SESSIONS.AFTER_HOURS_FIXED_PRICE;
+  return m >= s.start && m <= s.end;
+}
 
 /** 上海时间与 UTC 的差（毫秒）。 */
 export const SHANGHAI_OFFSET_MS = 8 * 3600_000;
@@ -55,7 +67,11 @@ export function inCallAuction(now = new Date()): boolean {
     || (m >= SESSIONS.CALL_AUCTION_CLOSE.start && m <= SESSIONS.CALL_AUCTION_CLOSE.end);
 }
 
-/** 收盘后（15:00 起）——普通账户无法下单；夜市委托是次日，不等于当日成交。 */
+/**
+ * 连续竞价收盘后（15:00 起）——普通账户无法再做连续竞价下单。
+ * 例外：15:05-15:30 有盘后固定价格交易（inAfterHoursFixedPrice），但按收盘价成交、
+ * 需单独委托，不等于普通的实时下单；夜市委托则是次日，不等于当日成交。
+ */
 export function isAfterClose(now = new Date()): boolean {
   return shanghaiMinutes(now) >= SESSIONS.AFTERNOON.end;
 }

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import {
   SESSIONS, COSTS, LOT_SIZE, T_PLUS_1, PRICE_CAGE,
   shanghaiMinutes, inContinuousTrading, inCallAuction, isAfterClose,
-  boardOf, limitPctOf, roundTripCostRate, checkOrder, validateBuySignals, isYiziLimitUp, isExRightGap, FILL_STATUS_RULES, isNewStockNoLimitPeriod, NEW_STOCK_RULES, volumeToShares, VOLUME_UNITS,
+  boardOf, limitPctOf, roundTripCostRate, checkOrder, validateBuySignals, isYiziLimitUp, isExRightGap, FILL_STATUS_RULES, isNewStockNoLimitPeriod, NEW_STOCK_RULES, volumeToShares, VOLUME_UNITS, inAfterHoursFixedPrice,
 } from "./a-share-rules.ts";
 
 const shanghai = (h: number, m: number) => new Date(Date.UTC(2026, 10, 27, h - 8, m));
@@ -193,4 +193,15 @@ test("成交量单位：科创板股票=股，主板/ETF=手×100，可转债=�
 
 test("成交量单位：非法值返回0", () => {
   assert.equal(volumeToShares(NaN, "sh600519"), 0);
+});
+
+// ── 盘后固定价格交易 ──────────────────────────────────────────
+
+test("盘后固定价格交易时段：15:05-15:30，按收盘价成交", () => {
+  assert.equal(inAfterHoursFixedPrice(shanghai(15, 4)), false, "15:04 还没开始");
+  assert.equal(inAfterHoursFixedPrice(shanghai(15, 10)), true, "15:10 在盘后定价窗口");
+  assert.equal(inAfterHoursFixedPrice(shanghai(15, 30)), true, "15:30 结束点");
+  assert.equal(inAfterHoursFixedPrice(shanghai(15, 31)), false, "15:31 已结束");
+  assert.equal(SESSIONS.AFTER_HOURS_FIXED_PRICE.start, 15 * 60 + 5);
+  assert.equal(SESSIONS.AFTER_HOURS_FIXED_PRICE.end, 15 * 60 + 30);
 });
