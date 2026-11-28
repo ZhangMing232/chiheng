@@ -211,6 +211,19 @@ export const VOLUME_UNITS = {
   convertibleNotesPerLot: 10,  // 可转债：1手=10张
 } as const;
 
+/**
+ * 复权口径规则（数据可靠性，2026-11-28 实测确认）：
+ *   - 回测算份额/收益必须用「不复权」价格
+ *   - 前复权(fqt=1)是等差口径，会把老股多年前价格压到极小值（实测510050早期0.001元），
+ *     导致定投1000元算出上万份、最大回撤出现-97%假值；其收益率序列也因复权因子不可靠
+ *     而与不复权有1572/3525天差异>0.1%——绝对价格和收益率都不能用于回测
+ *   - 不复权会漏掉分红再投（收益保守），但口径真实；场内ETF分红数据接口取不到，接受保守
+ */
+export const ADJUSTMENT_RULE = {
+  backtestUse: "fqt=0" as const, // 不复权
+  reason: "前复权等差口径扭曲历史价格与收益率，不可用于份额/收益回测",
+} as const;
+
 /** 把某品种的 volume（行情字段原值）换算成实际股数/张数。 */
 export function volumeToShares(volume: number, id: string): number {
   if (!Number.isFinite(volume)) return 0;

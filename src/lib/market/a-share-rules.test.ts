@@ -3,7 +3,7 @@ import { test } from "node:test";
 import {
   SESSIONS, COSTS, LOT_SIZE, T_PLUS_1, PRICE_CAGE,
   shanghaiMinutes, inContinuousTrading, inCallAuction, isAfterClose,
-  boardOf, limitPctOf, roundTripCostRate, checkOrder, validateBuySignals, isYiziLimitUp, isExRightGap, FILL_STATUS_RULES, isNewStockNoLimitPeriod, NEW_STOCK_RULES, volumeToShares, VOLUME_UNITS, inAfterHoursFixedPrice,
+  boardOf, limitPctOf, roundTripCostRate, checkOrder, validateBuySignals, isYiziLimitUp, isExRightGap, FILL_STATUS_RULES, isNewStockNoLimitPeriod, NEW_STOCK_RULES, volumeToShares, VOLUME_UNITS, inAfterHoursFixedPrice, ADJUSTMENT_RULE,
 } from "./a-share-rules.ts";
 
 const shanghai = (h: number, m: number) => new Date(Date.UTC(2026, 10, 27, h - 8, m));
@@ -204,4 +204,11 @@ test("盘后固定价格交易时段：15:05-15:30，按收盘价成交", () => 
   assert.equal(inAfterHoursFixedPrice(shanghai(15, 31)), false, "15:31 已结束");
   assert.equal(SESSIONS.AFTER_HOURS_FIXED_PRICE.start, 15 * 60 + 5);
   assert.equal(SESSIONS.AFTER_HOURS_FIXED_PRICE.end, 15 * 60 + 30);
+});
+
+// ── 复权口径规则 ──────────────────────────────────────────────
+
+test("复权口径：回测必须用不复权，禁止前复权算份额/收益", () => {
+  assert.equal(ADJUSTMENT_RULE.backtestUse, "fqt=0");
+  assert.match(ADJUSTMENT_RULE.reason, /前复权.*不可/);
 });
