@@ -3,7 +3,7 @@ import { test } from "node:test";
 import {
   SESSIONS, COSTS, LOT_SIZE, T_PLUS_1, PRICE_CAGE,
   shanghaiMinutes, inContinuousTrading, inCallAuction, isAfterClose,
-  boardOf, limitPctOf, roundTripCostRate, checkOrder, validateBuySignals, isYiziLimitUp, isExRightGap, FILL_STATUS_RULES,
+  boardOf, limitPctOf, roundTripCostRate, checkOrder, validateBuySignals, isYiziLimitUp, isExRightGap, FILL_STATUS_RULES, isNewStockNoLimitPeriod, NEW_STOCK_RULES,
 } from "./a-share-rules.ts";
 
 const shanghai = (h: number, m: number) => new Date(Date.UTC(2026, 10, 27, h - 8, m));
@@ -157,4 +157,25 @@ test("交易状态规则常量：停牌成交量0、一字容差0.005", () => {
   assert.equal(FILL_STATUS_RULES.suspendedVolumeZero, true);
   assert.equal(FILL_STATUS_RULES.yiziToleranceYuan, 0.005);
   assert.equal(FILL_STATUS_RULES.exRightTolerancePct, 0.5);
+});
+
+// ── 新股 / 科创板申报规则 ──────────────────────────────────────
+
+test("新股无涨跌幅期：主板上市前5日，北交所仅首日", () => {
+  assert.equal(isNewStockNoLimitPeriod("2026-11-20", "2026-11-20", "main"), true, "上市首日无涨跌幅");
+  assert.equal(isNewStockNoLimitPeriod("2026-11-20", "2026-11-24", "main"), true, "第5天仍无");
+  assert.equal(isNewStockNoLimitPeriod("2026-11-20", "2026-11-25", "main"), false, "第6天恢复10%");
+  assert.equal(isNewStockNoLimitPeriod("2026-11-20", "2026-11-21", "bse"), false, "北交所次日恢复30%");
+  assert.equal(isNewStockNoLimitPeriod("2026-11-20", "2026-11-20", "bse"), true, "北交所首日无");
+});
+
+test("新股规则：无上市日期时保守返回false（不误判新股期）", () => {
+  assert.equal(isNewStockNoLimitPeriod("", "2026-11-20", "main"), false);
+  assert.equal(isNewStockNoLimitPeriod("2026-11-25", "2026-11-20", "main"), false, "上市日晚于交易日=无效");
+});
+
+test("科创板申报规则常量：200股起、1股递增", () => {
+  assert.equal(NEW_STOCK_RULES.starMinQty, 200);
+  assert.equal(NEW_STOCK_RULES.starIncrement, 1);
+  assert.equal(NEW_STOCK_RULES.noLimitFirstNDays, 5);
 });

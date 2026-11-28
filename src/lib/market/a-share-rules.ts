@@ -103,6 +103,40 @@ export const PRICE_CAGE = {
   appliesInCallAuction: false,
 } as const;
 
+/**
+ * 新股与科创板申报规则（写全，即便本系统数据侧暂未接上市日期）。
+ *   - 主板/创业/科创新股上市前 5 个交易日不设涨跌幅；北交所新股首日不设、次日起 30%。
+ *   - 科创板单笔申报 ≥200 股，可 1 股递增；主板/创业 100 股整数倍。
+ * 这些规则需「上市日期」数据才能精确判定；数据接入前，任何套用涨跌幅的行为都要显式确认非新股期。
+ */
+export const NEW_STOCK_RULES = {
+  /** 主板/创业/科创：上市前 5 个交易日不设涨跌幅。 */
+  noLimitFirstNDays: 5,
+  /** 北交所：仅上市首日不设涨跌幅（次日 30%）。 */
+  bseNoLimitFirstDayOnly: true,
+  /** 科创板单笔最小申报股数。 */
+  starMinQty: 200,
+  /** 科创板申报递增单位（可 1 股递增，区别于主板 100 股整手）。 */
+  starIncrement: 1,
+} as const;
+
+/**
+ * 判断某日是否处于「新股无涨跌幅期」（需上市日期）。
+ * @param listDate 上市日期 YYYY-MM-DD
+ * @param tradeDate 交易日期 YYYY-MM-DD
+ * @param board 板块
+ * @returns true = 无涨跌幅限制（不应套用 limitPctOf）
+ */
+export function isNewStockNoLimitPeriod(listDate: string, tradeDate: string, board: Board): boolean {
+  if (!listDate || !tradeDate || listDate > tradeDate) return false;
+  const d0 = new Date(listDate + "T00:00:00Z").getTime();
+  const d1 = new Date(tradeDate + "T00:00:00Z").getTime();
+  if (!Number.isFinite(d0) || !Number.isFinite(d1)) return false;
+  const elapsedDays = Math.floor((d1 - d0) / 86400_000); // 自然日近似；精确需交易日计数
+  if (board === "bse") return elapsedDays === 0; // 北交所仅首日
+  return elapsedDays < NEW_STOCK_RULES.noLimitFirstNDays;
+}
+
 /** 交易成本（费率，非百分数；每一个都写死口径）。 */
 export const COSTS = {
   /** 佣金：万 2.5，最低 5 元，买卖双向。券商可调，这里是保守默认。 */
