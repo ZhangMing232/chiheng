@@ -116,6 +116,34 @@ export const COSTS = {
   slippageRate: 0.001,
 } as const;
 
+/**
+ * 交易状态判定规则（收拢自 fill-status.ts / journal-book.ts 的既有正确实现）。
+ * 这些都是「这个价能不能成交」的关键边界，写错就会记假账。
+ */
+export const FILL_STATUS_RULES = {
+  /** 一字板判定容差（元）：开盘价/最低价贴涨停价 ±0.005 内即视为一字。 */
+  yiziToleranceYuan: 0.005,
+  /** 停牌判定：有快照但全天成交量为 0 → 停牌，买不进也卖不出。 */
+  suspendedVolumeZero: true,
+  /** 除权除息日跳空容差（百分点）：跌幅超过涨跌停幅度+0.5pp 必是除权，不是跌停。 */
+  exRightTolerancePct: 0.5,
+  /** 一字涨停买不进；开盘涨停后开板（最低<涨停）可按开盘价成交。 */
+  yiziBuyUnfillable: true,
+} as const;
+
+/** 判定一字涨停（买不进）：开盘价与最低价都贴在涨停价上。 */
+export function isYiziLimitUp(open: number, low: number, limitUpPrice: number): boolean {
+  const tol = FILL_STATUS_RULES.yiziToleranceYuan;
+  return open >= limitUpPrice - tol && low >= limitUpPrice - tol;
+}
+
+/** 判定除权除息跳空（非真实跌停）：跌幅超过跌停幅度+容差。 */
+export function isExRightGap(prevClose: number, close: number, limitPctNum: number): boolean {
+  if (!(prevClose > 0)) return false;
+  const drop = (prevClose - close) / prevClose * 100;
+  return drop > limitPctNum + FILL_STATUS_RULES.exRightTolerancePct;
+}
+
 /** 一手 = 100 股；买入必须整手，卖出零股须一次性卖完。 */
 export const LOT_SIZE = 100;
 
@@ -165,10 +193,9 @@ export function checkOrder(input: {
     const down = Math.round(input.prevClose * (1 - limit / 100) * 100) / 100;
     if (input.side === "buy" && input.price > up + 0.001) reasons.push(`买价 ${input.price} 超涨停 ${up}`);
     if (input.side === "sell" && input.price < down - 0.001) reasons.push(`卖价 ${input.price} 低于跌停 ${down}`);
-    // 一字板：开盘=最高=最低=涨停，买不进也卖不出
-    if (input.openPrice != null && input.highPrice != null && input.lowPrice != null) {
-      const yiziUp = input.openPrice >= up - 0.005 && input.highPrice <= up + 0.005 && input.lowPrice >= up - 0.005;
-      if (input.side === "buy" && yiziUp) reasons.push("开盘一字涨停，买不进");
+    // 一字板：开盘=最低=涨停，买不进（统一用权威判定函数）
+    if (input.openPrice != null && input.lowPrice != null && isYiziLimitUp(input.openPrice, input.lowPrice, up)) {
+      if (input.side === "buy") reasons.push("开盘一字涨停，买不进");
     }
   }
   return { ok: reasons.length === 0, reasons };

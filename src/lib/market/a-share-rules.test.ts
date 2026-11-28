@@ -3,7 +3,7 @@ import { test } from "node:test";
 import {
   SESSIONS, COSTS, LOT_SIZE, T_PLUS_1, PRICE_CAGE,
   shanghaiMinutes, inContinuousTrading, inCallAuction, isAfterClose,
-  boardOf, limitPctOf, roundTripCostRate, checkOrder, validateBuySignals,
+  boardOf, limitPctOf, roundTripCostRate, checkOrder, validateBuySignals, isYiziLimitUp, isExRightGap, FILL_STATUS_RULES,
 } from "./a-share-rules.ts";
 
 const shanghai = (h: number, m: number) => new Date(Date.UTC(2026, 10, 27, h - 8, m));
@@ -136,4 +136,25 @@ test("validateBuySignals：不 skipTimeCheck 时盘后全挡", () => {
   const r = validateBuySignals(sigs, shanghai(15, 30));
   assert.equal(r.valid.length, 0, "盘后单一律挡掉");
   assert.ok(r.rejected[0].reasons.some((x) => x.includes("非交易时段")));
+});
+
+// ── 交易状态规则：一字板 / 停牌 / 除权 ─────────────────────────
+
+test("一字涨停判定：开盘=最低=涨停 → 买不进", () => {
+  assert.equal(isYiziLimitUp(11, 11, 11), true, "开盘最低都贴涨停=一字");
+  assert.equal(isYiziLimitUp(11, 10.5, 11), false, "最低低于涨停=开板，能成交");
+  assert.equal(isYiziLimitUp(10.997, 10.997, 11), true, "容差内(0.003)算一字");
+  assert.equal(isYiziLimitUp(10.99, 10.99, 11), false, "超出容差(0.01>0.005)不算一字");
+});
+
+test("除权跳空判定：跌幅超跌停幅度+0.5pp 才是除权，不是真跌停", () => {
+  assert.equal(isExRightGap(10, 8.9, 10), true, "跌11%>10.5pp=除权");
+  assert.equal(isExRightGap(10, 9, 10), false, "跌10%=正常跌停");
+  assert.equal(isExRightGap(10, 8.96, 10), false, "跌10.4% 在容差内，仍算跌停");
+});
+
+test("交易状态规则常量：停牌成交量0、一字容差0.005", () => {
+  assert.equal(FILL_STATUS_RULES.suspendedVolumeZero, true);
+  assert.equal(FILL_STATUS_RULES.yiziToleranceYuan, 0.005);
+  assert.equal(FILL_STATUS_RULES.exRightTolerancePct, 0.5);
 });
