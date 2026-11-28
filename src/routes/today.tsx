@@ -19,7 +19,7 @@ import { Panel, Tag, thClass, tdClass } from "@/components/terminal";
 import { StateBlock } from "@/components/state-block";
 import { getMarketSnapshot } from "@/lib/market/limit-up.functions";
 import { getRegulatoryRadar, getLadder3Day, type RegulatoryRow, type LadderRow } from "@/lib/market/quotes.functions";
-import { getThemeHeat, getLimitUpReasons, getSignalReviewed, getServerJournal, getRegimeThermometer, getDabanSignals, getStrategyPerf, getDailySignal, type ThemeHeatItem, type SignalReviewed, type LimitUpReasonsPayload } from "@/lib/market/quotes.functions";
+import { getThemeHeat, getLimitUpReasons, getSignalReviewed, getServerJournal, getRegimeThermometer, getDabanSignals, getStrategyPerf, getDailySignal, setHorizonPref, type ThemeHeatItem, type SignalReviewed, type LimitUpReasonsPayload } from "@/lib/market/quotes.functions";
 import { routeStrategy, describeEnvironment } from "@/lib/market/strategy-router";
 import { getForecast, type ForecastPeriod } from "@/lib/market/archive.functions";
 import { getFlow } from "@/lib/market/quotes.functions";
@@ -469,10 +469,18 @@ function DecisionPage() {
             </div>
             <div className="flex flex-col items-end gap-1">
               <span className="px-num text-[12px] text-muted">{modeBasis}</span>
-              {/* 资金性质切换：同一环境，短线资金空仓 vs 长期资金定投，策略不同 */}
+              {/* 资金性质切换：写入持久化偏好（推送也读它），同时改URL */}
               <div className="flex items-center gap-1 border border-line px-1 py-0.5">
-                <Link to="/today" search={{ horizon: "short" }} className={"px-num px-2 py-0.5 text-[12px] " + (horizon === "short" ? "bg-brand text-bg" : "text-muted hover:text-fg")}>短线资金</Link>
-                <Link to="/today" search={{ horizon: "long" }} className={"px-num px-2 py-0.5 text-[12px] " + (horizon === "long" ? "bg-brand text-bg" : "text-muted hover:text-fg")}>长期资金</Link>
+                <Link
+                  to="/today" search={{ horizon: "short" }}
+                  onClick={() => void setHorizonPref({ data: { horizon: "short" } })}
+                  className={"px-num px-2 py-0.5 text-[12px] " + (horizon === "short" ? "bg-brand text-bg" : "text-muted hover:text-fg")}
+                >短线资金</Link>
+                <Link
+                  to="/today" search={{ horizon: "long" }}
+                  onClick={() => void setHorizonPref({ data: { horizon: "long" } })}
+                  className={"px-num px-2 py-0.5 text-[12px] " + (horizon === "long" ? "bg-brand text-bg" : "text-muted hover:text-fg")}
+                >长期资金</Link>
               </div>
             </div>
           </div>

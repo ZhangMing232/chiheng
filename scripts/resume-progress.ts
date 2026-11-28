@@ -99,12 +99,14 @@ async function main() {
     const idxCloses = JSON.parse(await readFile(join(process.cwd(), "data", "index-closes.json"), "utf8")) as { date: string; close: number }[];
     const { todayRegime } = await import("../src/lib/market/regime-thermometer.ts");
     const { routeStrategy } = await import("../src/lib/market/strategy-router.ts");
+    const { readHorizonPref } = await import("../src/lib/market/horizon-pref.ts");
     const dsig = JSON.parse(await readFile(join(process.cwd(), "data", "daily-signal.json"), "utf8").catch(() => "{}")) as { passed?: { name: string; t: number; meanPct: number; n: number }[] };
     const t = todayRegime(idxCloses);
     if (t) {
       const mode = routeStrategy({
         regime: (t.regime === "进攻" || t.regime === "观察" || t.regime === "空仓" ? t.regime : null) as "进攻" | "观察" | "空仓" | null,
         signals: dsig.passed ?? [],
+        horizon: readHorizonPref(),
       });
       lines.push("──────────────────");
       lines.push(`🌡 大盘 ${t.date}：${t.regime}（沪深300 ${t.close}，MA20 ${t.ma20.toFixed(0)}）`);

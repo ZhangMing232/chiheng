@@ -150,14 +150,17 @@ async function main() {
   try {
     const { routeStrategy } = await import("../src/lib/market/strategy-router.ts");
     const { todayRegime } = await import("../src/lib/market/regime-thermometer.ts");
+    const { readHorizonPref } = await import("../src/lib/market/horizon-pref.ts");
     const closes = JSON.parse(readFileSync("data/index-closes.json", "utf8")) as { date: string; close: number }[];
     const reg = todayRegime(closes);
     const dsig = JSON.parse(readFileSync("data/daily-signal.json", "utf8")) as {
       passed?: { name: string; t: number; meanPct: number; n: number }[];
     };
+    const horizon = readHorizonPref(); // 读用户在页面选择的资金性质，口径统一
     const mode = routeStrategy({
       regime: (reg?.regime === "进攻" || reg?.regime === "观察" || reg?.regime === "空仓" ? reg.regime : null) as "进攻" | "观察" | "空仓" | null,
       signals: dsig.passed ?? [],
+      horizon,
     });
     lines.push(`【今日策略 · ${mode.title}】`);
     lines.push(mode.action);

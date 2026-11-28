@@ -1595,6 +1595,22 @@ export const getStrategyPerf = createServerFn({ method: "GET" }).handler(async (
   }
 });
 
+/** 资金性质偏好（短线/长期）——页面切换写入，推送读取，口径统一。 */
+export const getHorizonPref = createServerFn({ method: "GET" }).handler(async (): Promise<"short" | "long"> => {
+  const { readHorizonPref } = await import("./horizon-pref.ts");
+  return readHorizonPref();
+});
+export const setHorizonPref = createServerFn({ method: "POST" })
+  .validator((d: unknown): { horizon: "short" | "long" } => {
+    const h = (d as { horizon?: unknown })?.horizon;
+    return { horizon: h === "long" ? "long" : "short" };
+  })
+  .handler(async ({ data }) => {
+    const { writeHorizonPref } = await import("./horizon-pref.ts");
+    writeHorizonPref(data.horizon);
+    return { ok: true, horizon: data.horizon };
+  });
+
 /** 日频判决闸门结果（scripts/daily-signal-gate.ts，t≥2 才过）。 */
 export type DailySignal = {
   date: string;
