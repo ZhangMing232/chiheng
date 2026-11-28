@@ -555,26 +555,53 @@ function DecisionPage() {
               </div>
             </div>
           ) : (
-            /* 空仓 / 筑底：固定池买单降级为「参考底仓」，不是主推 */
-            <div className="mt-3 border border-line bg-surface2 px-3 py-3">
-              <div className="px-num text-[12px] tracking-widest text-muted">参考底仓 · 低估值固定池（非每日新机会）</div>
-              <div className="mt-1 text-[12px] leading-relaxed text-muted">
-                这 {actionableBuys.length} 只名单天天几乎一样（PE≤18/PB≤2/市值≥100亿），本质银行beta。只在名单变化时提醒，别为了「每天有票买」反复交易。
-              </div>
-              {actionableBuys.length ? (
-                <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-[12px]">
-                  {actionableBuys.slice(0, 6).map((s) => (
-                    <span key={s.id} className="px-num">
-                      <button type="button" onClick={() => void openDetail(s.id, s.name)} className="hover:underline">{s.name}</button>
-                      <span className="text-muted"> ¥{s.auctionPrice!.toFixed(2)}</span>
-                    </span>
-                  ))}
+            /* 空仓 / 筑底：固定池买单降级为「参考底仓」，筑底期给唯一最优单 */
+            (() => {
+              // 唯一最优：市盈率最低（估值保护最强）且竞价可成交的那只——
+              // 又回到"一个答案"原则，不把11只甩给用户自己选。
+              const best = [...actionableBuys].sort((a, b) => {
+                const peA = parseFloat(a.reason?.match(/市盈率 ([\d.]+)/)?.[1] ?? "999");
+                const peB = parseFloat(b.reason?.match(/市盈率 ([\d.]+)/)?.[1] ?? "999");
+                return peA - peB;
+              })[0];
+              return (
+                <div className="mt-3 border border-line bg-surface2 px-3 py-3">
+                  {mode.key === "bottom_hold" && best ? (
+                    <>
+                      <div className="px-num text-[12px] tracking-widest text-muted">筑底底仓 · 若要开始建仓，只选这只（PE最低=估值保护最强）</div>
+                      <div className="mt-1.5 flex flex-wrap items-baseline gap-x-4 gap-y-1">
+                        <button type="button" onClick={() => void openDetail(best.id, best.name)} className="text-[15px] font-bold hover:underline">{best.name} <span className="px-code">{best.code}</span></button>
+                        <span className="px-num text-[13px]">挂 <b className="text-brand">¥{best.auctionPrice!.toFixed(2)}</b></span>
+                        <span className="px-num text-[12px] text-muted">{best.reason?.slice(0, 24)}</span>
+                      </div>
+                      <div className="px-num mt-1 text-[12px] text-muted">
+                        小仓≤总资金20% · 一次性建仓即可（名单几乎不变，不用天天换）· 跌破 {best.stop?.toFixed(2) ?? (best.auctionPrice! * 0.9).toFixed(2)} 走
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="px-num text-[12px] tracking-widest text-muted">参考底仓 · 低估值固定池（非每日新机会）</div>
+                      <div className="mt-1 text-[12px] leading-relaxed text-muted">
+                        这 {actionableBuys.length} 只名单天天几乎一样（PE≤18/PB≤2/市值≥100亿），本质银行beta。只在名单变化时提醒，别为了「每天有票买」反复交易。
+                      </div>
+                    </>
+                  )}
+                  {actionableBuys.length > 1 ? (
+                    <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-[12px]">
+                      {actionableBuys.slice(0, 6).map((s) => (
+                        <span key={s.id} className="px-num">
+                          <button type="button" onClick={() => void openDetail(s.id, s.name)} className="hover:underline">{s.name}</button>
+                          <span className="text-muted"> ¥{s.auctionPrice!.toFixed(2)}</span>
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                  <div className="mt-2 border-t border-line pt-2 text-[12px] leading-relaxed text-muted">
+                    {dailySignal?.verdict ?? "判决读取中"}
+                  </div>
                 </div>
-              ) : null}
-              <div className="mt-2 border-t border-line pt-2 text-[12px] leading-relaxed text-muted">
-                {dailySignal?.verdict ?? "判决读取中"}
-              </div>
-            </div>
+              );
+            })()
           )}
         </div>
 
