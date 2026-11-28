@@ -936,8 +936,8 @@ function runCaptureConvertible() {
 runCaptureConvertible();
 const captureCBTimer = setInterval(runCaptureConvertible, 60_000);
 
-// ── 定投计划刷新（2026-11-28）：每天收盘后重算各宽基ETF的定投IRR/回撤，
-// 更新 data/dca-plan.json——长期资金视图读它，不刷新就是假新鲜数据。
+// ── 定投计划刷新（2026-11-28）：两步链式——先抓不复权ETF全历史更新数据，
+// 再重算 dca-plan（IRR/回撤）。只重算不抓数据 = 拿旧数据重算 = 假新鲜。
 let dcaPlanRunning = false;
 function runDcaPlan() {
   if (dcaPlanRunning) return;
@@ -948,17 +948,26 @@ function runDcaPlan() {
   const stampPath = `data/.dca-plan-${day}.stamp`;
   if (existsSync(stampPath)) return;
   dcaPlanRunning = true;
-  const child = spawn(
-    process.execPath,
-    ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/dca-plan.ts"],
-    { stdio: "inherit" },
-  );
-  child.on("error", (err) => { console.error(`定投计划拉起失败:`, err.message); dcaPlanRunning = false; });
-  child.on("close", (code) => {
+  const spawnStep = (script, args = []) =>
+    new Promise<number>((resolve) => {
+      const child = spawn(
+        process.execPath,
+        ["--experimental-strip-types", "--import", "./scripts/alias.mjs", script, ...args],
+        { stdio: "inherit" },
+      );
+      child.on("error", (err) => { console.error(`${script} 拉起失败:`, err.message); resolve(1); });
+      child.on("close", (code) => resolve(code));
+    });
+  (async () => {
+    // 第一步：刷新不复权数据（--force 全量重抓，数据源才真更新）
+    const code1 = await spawnStep("scripts/capture-etf-raw.ts", ["--force"]);
+    if (code1 !== 0) { console.error(`etf-raw 抓取失败（exit ${code1}），dca-plan 本日不重算，下个 tick 重试`); dcaPlanRunning = false; return; }
+    // 第二步：用新数据重算定投计划
+    const code2 = await spawnStep("scripts/dca-plan.ts");
     dcaPlanRunning = false;
-    if (code === 0) writeFileSync(stampPath, String(Date.now()));
-    else console.error(`定投计划失败（exit ${code}），下个 tick 重试`);
-  });
+    if (code2 === 0) writeFileSync(stampPath, String(Date.now()));
+    else console.error(`dca-plan 失败（exit ${code2}），下个 tick 重试`);
+  })();
 }
 runDcaPlan();
 const dcaPlanTimer = setInterval(runDcaPlan, 60_000);
