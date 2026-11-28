@@ -328,6 +328,27 @@ async function main() {
     skip: skip.length,
     signals: reviewed,
   }, null, 2));
+  // PE 最低快照（2026-11-28）：验证固定池"PE最低那只"的稳定性——
+  // 每天追加一行，攒历史后才能回答"明天PE最低的会不会换票"。
+  // append-only jsonl，一行一日本来就幂等（同日重跑会有两行，分析时按日期取最后）。
+  {
+    const peOf = (s: Reviewed) => {
+      const m = /市盈率 ([\d.]+)/.exec(s.reason ?? "");
+      return m ? parseFloat(m[1]) : null;
+    };
+    const withPe = reviewed
+      .filter((s) => s.verdict === "ok" && s.auctionPrice != null)
+      .map((s) => ({ name: s.name, code: s.code, pe: peOf(s), auctionPrice: s.auctionPrice }))
+      .filter((s) => s.pe != null)
+      .sort((a, b) => (a.pe ?? 0) - (b.pe ?? 0));
+    if (withPe.length) {
+      await writeFile(
+        `${DATA}/signals/pe-low-history.jsonl`,
+        `${JSON.stringify({ date: new Date().toISOString().slice(0, 10), top: withPe.slice(0, 3) })}\n`,
+        { flag: "a" },
+      );
+    }
+  }
   // 竞价价落盘攒历史（2026-11-10）：以前 9:26 拉到的开盘价只用来判一次 verdict 就丢，
   // 攒不出「竞价强弱」的时间序列。现在每天存一份；拉不到的留痕写缺失，不补 0。
   // 非竞价窗口跑属预演，开盘价只是代用，必须在文件里说清，不许冒充当日真实竞价。
