@@ -125,6 +125,9 @@
 | `curl` 深交所 `articleList.js` | 带版本号路径 404；CMS API 需特定参数，探测不出 |
 | `curl` Bing | 302 跳转 cn.bing.com |
 | `curl` 搜狗 | HTTP 200，但正文被反爬隐藏，只拿到「证券交易印花税减半征收」方向性词，取不到 0.05% 的权威出处 |
+| `python urllib` 证监会 content.shtml | 抓到 207KB 但是首页壳，正文无印花税（URL 非公告页） |
+| `python urllib` 证监会站内搜索 API | 返回 226 字节空壳 / search.html 4204 字节无结果，搜索接口需鉴权参数 |
+| `python urllib` 财政部/税务总局公告页 | 404（URL 变更） |
 
 **交叉验证到的方向性事实**：多个渠道一致显示「证券交易印花税减半征收」——与代码 `STAMP_TAX=0.0005`（0.05%）方向一致。
 
