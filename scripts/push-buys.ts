@@ -145,6 +145,27 @@ async function main() {
     }
   } catch { /* 自证失败不影响推送 */ }
 
+  // 今日策略模式：和 /today 页共用同一个决策引擎（strategy-router），
+  // 让微信推送和页面口径完全一致——不再各说各的。
+  try {
+    const { routeStrategy } = await import("../src/lib/market/strategy-router.ts");
+    const { todayRegime } = await import("../src/lib/market/regime-thermometer.ts");
+    const closes = JSON.parse(readFileSync("data/index-closes.json", "utf8")) as { date: string; close: number }[];
+    const reg = todayRegime(closes);
+    const dsig = JSON.parse(readFileSync("data/daily-signal.json", "utf8")) as {
+      passed?: { name: string; t: number; meanPct: number; n: number }[];
+    };
+    const mode = routeStrategy({
+      regime: (reg?.regime === "进攻" || reg?.regime === "观察" || reg?.regime === "空仓" ? reg.regime : null) as "进攻" | "观察" | "空仓" | null,
+      signals: dsig.passed ?? [],
+    });
+    lines.push(`【今日策略 · ${mode.title}】`);
+    lines.push(mode.action);
+    lines.push(`  该做：${mode.do.join(" / ")}`);
+    lines.push(`  不做：${mode.dont.join(" / ")}`);
+    lines.push("");
+  } catch { /* 策略模式读取失败不影响买单推送 */ }
+
   // 主体内容
   if (pushType === "change") {
     lines.push(`【买单变化 · ${day}】低估值底仓名单有更新`);
