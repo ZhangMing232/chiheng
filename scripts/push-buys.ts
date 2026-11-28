@@ -99,9 +99,37 @@ async function main() {
   else pushType = "silent";
 
   if (pushType === "silent") {
-    console.log(`[push-buys] 名单未变（${todayCodes.length}只）且非周一，静默不推`);
-    // 更新快照日期（名单不变，但记录今天检查过）
+    // 名单未变且非周一：不推11只票（避免天天同样名单轰炸），
+    // 但推「轻量简报」——策略模式+判决+昨日自证，每天必达不缺席。
+    // 之前直接 return，导致大多数日子用户微信一片空白，连"今天空仓"都不知道。
+    const brief: string[] = [];
+    try {
+      const { routeStrategy } = await import("../src/lib/market/strategy-router.ts");
+      const { todayRegime } = await import("../src/lib/market/regime-thermometer.ts");
+      const { readHorizonPref } = await import("../src/lib/market/horizon-pref.ts");
+      const closes = JSON.parse(readFileSync("data/index-closes.json", "utf8")) as { date: string; close: number }[];
+      const reg = todayRegime(closes);
+      const dsig = JSON.parse(readFileSync("data/daily-signal.json", "utf8")) as {
+        passed?: { name: string; t: number; meanPct: number; n: number }[];
+        verdict?: string;
+      };
+      const mode = routeStrategy({
+        regime: (reg?.regime === "进攻" || reg?.regime === "观察" || reg?.regime === "空仓" ? reg.regime : null) as "进攻" | "观察" | "空仓" | null,
+        signals: dsig.passed ?? [],
+        horizon: readHorizonPref(),
+      });
+      brief.push(`【今日策略 · ${mode.title}】`);
+      brief.push(mode.action);
+      brief.push("");
+      brief.push(`【判决】${dsig.verdict ?? "未就绪"}`);
+    } catch { /* 策略读取失败不影响简报主体 */ }
+    brief.push(`【底仓】低估值固定池 ${todayCodes.length} 只名单未变（周频跟踪，不再天天列）。`);
+    brief.push("每天这条简报=系统在运转；名单有变化会另推详情。");
+    const { sendPushPlus } = await import("../src/lib/market/push.ts");
+    const sent = await sendPushPlus(`今日简报 ${day}`, brief.join("\n"), "txt");
+    if (sent) writeFileSync(join("data", "signals", `buys-pushed-${day}.stamp`), new Date().toISOString());
     writeFileSync(LAST_LIST, JSON.stringify({ date: day, codes: todayCodes }, null, 2));
+    console.log(`[push-buys] 轻量简报（名单未变），${sent ? "已推送" : "推送失败"}`);
     return;
   }
 
