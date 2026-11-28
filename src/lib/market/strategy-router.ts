@@ -40,7 +40,7 @@ export type VerifiedSignal = {
 
 export type StrategyMode = {
   /** 模式标识，页面/推送据此显示。 */
-  key: "hold_etf" | "attack_signal" | "wait_empty" | "bottom_hold";
+  key: "hold_etf" | "attack_signal" | "wait_empty" | "dca_bear" | "bottom_hold";
   /** 一句话打法名。 */
   title: string;
   /** 主力资金仓位上限（占总资产比例）。 */
@@ -61,18 +61,26 @@ export type RouterInput = {
   phase?: Phase | null;
   /** 今日通过 t≥2 判决的日频信号（无则空数组）。 */
   signals: readonly VerifiedSignal[];
+  /**
+   * 资金性质：long=长期资金（数年以上，数据支持定投/拿住）；short=短线资金（要快进快出）。
+   * 同一熊市环境下，两种资金的最优动作不同——这是「不同环境不同策略」的另一维。
+   */
+  horizon?: "long" | "short";
 };
 
 /**
  * 核心决策：环境 → 策略。纯函数，无副作用、无 IO，可直接单测。
- * 优先级：有 t≥2 信号 > 牛市区拿住 > 熊市空仓等 > 筑底底仓。
+ * 优先级：有 t≥2 信号 > 牛市区拿住 > 熊市(按资金性质分) > 筑底底仓。
  */
 export function routeStrategy(input: RouterInput): StrategyMode {
   const { regime, phase, signals } = input;
+  const horizon = input.horizon ?? "short"; // 默认短线资金（保守）
   const hasSignal = signals.length > 0;
 
-  // ① 牛市区/拿住模式：依据是「长期持有跑赢反复择时」（长周期回测 +43.78% vs 择时 +22.32%）。
-  //    注意这不是因为择时有效——恰恰相反，择时长期是负作用。拿住=买宽基持有不动。
+  // ① 牛市区/拿住模式：依据是「长期持有跑赢反复择时」。
+  //    （原引用的 +43.78% vs +22.32% 是 open→close 累乘错误口径，已作废——
+  //     真实持有=期末/期初收盘；见 docs/FAST-MONEY-RESEARCH.md §5/§6）
+  //    拿住=买宽基持有不动，不因择时信号反复进出。
   if (regime === "进攻") {
     return {
       key: "hold_etf",
@@ -101,10 +109,24 @@ export function routeStrategy(input: RouterInput): StrategyMode {
     };
   }
 
-  // ③ 熊市/震荡/null（数据缺失也按熊市保守）+ 无信号：默认空仓等。
-  //    regime=null 绝不能落到下面的「筑底小仓」——没数据就猜筑底去试水 = 拿钱赌。
+  // ③ 熊市/震荡/null + 无信号：按资金性质分——
+  //    长期资金：定投宽基ETF（14-21年回测略占优、下跌震荡市更抗跌，data/etf-dca-robust.json）
+  //    短线资金：空仓等待（377万笔证明短线无alpha、今日0信号）
+  //    regime=null 按熊市保守，绝不猜筑底去试水。
   if (regime === "空仓" || regime == null) {
-    // 情绪冰点：更明确地不抄底
+    if (horizon === "long") {
+      return {
+        key: "dca_bear",
+        title: "熊市 · 长期资金定投",
+        maxMainPosition: 0.5,
+        maxTrialPct: 0.1,
+        action: "你是长期资金：熊市正是定投宽基ETF的窗口。每月固定金额买入沪深300/上证50 ETF，跌得多可适度加仓，坚持3年以上。全历史回测定投在下跌震荡市略占优（12窗口赢8次），但这不是快钱——年化多数5-8%，需长期坚持。",
+        reason: "14-21年全历史回测：定投在熊市/震荡市抗跌性略好、滚动12窗口赢8次(data/etf-dca-robust.json)；但不稳定碾压，且是'稳不是快'。判据：短期资金别用这招，长期资金才适配",
+        do: ["每月固定日定投宽基ETF", "坚持3年以上不中断", "大跌时可适度加仓", "不管短期涨跌"],
+        dont: ["不因为一天涨跌停止定投", "不追个股短线", "不指望快速翻倍"],
+      };
+    }
+    // 短线资金：空仓等待
     const phaseNote = phase === "冰点"
       ? "情绪冰点，历史次日等权 -0.04%，抄底无胜算。"
       : phase === "高潮"
@@ -115,8 +137,8 @@ export function routeStrategy(input: RouterInput): StrategyMode {
       title: "熊市/震荡 · 空仓等待",
       maxMainPosition: 0,
       maxTrialPct: 0,
-      action: `今日无 t≥2 信号，主力资金空仓等待，一分不动。${phaseNote}低估值固定池只作周频底仓（名单天天一样，本质银行beta），不为了「每天有票买」反复交易。等温度计转牛或出现真信号再动手。`,
-      reason: "377万笔大样本证明个股短线无 alpha、今日判决闸门 0 个通过，所以不做个股进攻。但注意：长周期看空仓跑输持有，空仓只是在下跌段避险、且要付出上涨段踏空代价——若你是长期资金，买宽基拿住比反复空仓更稳妥",
+      action: `你是短线资金：今日无 t≥2 信号，主力空仓等待，一分不动。${phaseNote}没有稳定快钱可抓，等温度计转牛或出现真信号再动手。若是长期资金，请切换视角看「定投」方案。`,
+      reason: "377万笔大样本证明个股短线无 alpha、今日判决闸门 0 个通过——短线资金空仓是唯一不被数据否定的动作。但长期资金不该空仓：定投/拿住更稳，见 long 模式",
       do: ["保持空仓", "攒现金等转牛", "每天看判决闸门有没有真信号"],
       dont: ["不买固定池当每日信号", "不抄冰点", "不追高潮", "不为了操作而操作"],
     };

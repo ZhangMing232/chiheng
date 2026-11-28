@@ -75,3 +75,27 @@ test("describeEnvironment 包含状态与信号数", () => {
   assert.match(s, /升温/);
   assert.match(s, /1个过判决信号/);
 });
+
+// ── 资金性质分流：同一熊市，长期资金定投 vs 短线资金空仓 ────
+
+test("熊市 + 长期资金 → 定投宽基，主力仓位>0", () => {
+  const r = routeStrategy({ regime: "空仓", signals: [], horizon: "long" });
+  assert.equal(r.key, "dca_bear");
+  assert.ok(r.maxMainPosition > 0, "长期资金熊市该定投，不是空仓");
+  assert.ok(r.dont.some((x) => x.includes("快速翻倍")), "明说不是快钱");
+});
+
+test("熊市 + 短线资金(默认) → 空仓等待，主力仓位0", () => {
+  const r = routeStrategy({ regime: "空仓", signals: [] });
+  assert.equal(r.key, "wait_empty");
+  assert.equal(r.maxMainPosition, 0);
+  assert.ok(r.action.includes("短线资金"));
+});
+
+test("熊市 + 有t≥2信号 → 无论资金性质都进攻（信号优先）", () => {
+  const sig = [{ name: "真信号", t: 3, meanPct: 1, n: 200 }];
+  for (const horizon of ["long", "short"] as const) {
+    const r = routeStrategy({ regime: "空仓", signals: sig, horizon });
+    assert.equal(r.key, "attack_signal", `${horizon}资金有信号都该进攻`);
+  }
+});

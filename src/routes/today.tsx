@@ -12,7 +12,7 @@
  * 4. 每个判断都标数据来源，不编。
  */
 
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useSearch } from "@tanstack/react-router";
 import { useStockDetail } from "@/components/stock-detail-modal";
 import { Frame } from "@/components/screener/nav";
 import { Panel, Tag, thClass, tdClass } from "@/components/terminal";
@@ -32,6 +32,9 @@ import { idFromSixDigit } from "@/lib/market/markets";
 
 
 export const Route = createFileRoute("/today")({
+  validateSearch: (search: Record<string, unknown>): { horizon?: "long" | "short" } => ({
+    horizon: search.horizon === "long" || search.horizon === "short" ? search.horizon : undefined,
+  }),
   loader: async () => {
     const [snap, themes, reasons, reviewed, reg, ladder3, forecast, flow, journal, regime, daban, perf, dailySignal] = await Promise.all([
       getMarketSnapshot().catch(() => ({ snapshot: null, why: "快照读不到" })),
@@ -213,6 +216,8 @@ function stageAfter532(): boolean {
 
 function DecisionPage() {
   const { snap, themes, reasons, reviewed, reg, ladder3, forecast, flow, journalDays, journalWhy, regime, daban, perf, dailySignal } = Route.useLoaderData();
+  const search = useSearch({ from: "/today" });
+  const horizon: "long" | "short" = search.horizon ?? "short";
   const { openDetail, modal } = useStockDetail();
   const pool = snap.snapshot;
 
@@ -242,6 +247,7 @@ function DecisionPage() {
     regime: (regime?.regime === "进攻" || regime?.regime === "观察" || regime?.regime === "空仓" ? regime.regime : null) as "进攻" | "观察" | "空仓" | null,
     phase: phaseMap[mood.band] ?? null,
     signals: dailySignal?.passed ?? [],
+    horizon,
   };
   const mode = routeStrategy(routerInput);
   const modeBasis = regime
@@ -461,7 +467,14 @@ function DecisionPage() {
               <span className="px-num text-[12px] tracking-widest text-brand">MODE // 当前打法</span>
               <div className="mt-1 text-2xl font-bold tracking-tight">{mode.title}</div>
             </div>
-            <span className="px-num text-[12px] text-muted">{modeBasis}</span>
+            <div className="flex flex-col items-end gap-1">
+              <span className="px-num text-[12px] text-muted">{modeBasis}</span>
+              {/* 资金性质切换：同一环境，短线资金空仓 vs 长期资金定投，策略不同 */}
+              <div className="flex items-center gap-1 border border-line px-1 py-0.5">
+                <Link to="/today" search={{ horizon: "short" }} className={"px-num px-2 py-0.5 text-[12px] " + (horizon === "short" ? "bg-brand text-bg" : "text-muted hover:text-fg")}>短线资金</Link>
+                <Link to="/today" search={{ horizon: "long" }} className={"px-num px-2 py-0.5 text-[12px] " + (horizon === "long" ? "bg-brand text-bg" : "text-muted hover:text-fg")}>长期资金</Link>
+              </div>
+            </div>
           </div>
           <p className="mt-2 max-w-[70ch] text-[13px] leading-relaxed text-fg">{mode.action}</p>
 
