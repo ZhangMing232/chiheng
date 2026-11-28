@@ -3,7 +3,7 @@ import { test } from "node:test";
 import {
   SESSIONS, COSTS, LOT_SIZE, T_PLUS_1, PRICE_CAGE,
   shanghaiMinutes, inContinuousTrading, inCallAuction, isAfterClose,
-  boardOf, limitPctOf, roundTripCostRate, checkOrder, validateBuySignals, isYiziLimitUp, isExRightGap, FILL_STATUS_RULES, isNewStockNoLimitPeriod, NEW_STOCK_RULES,
+  boardOf, limitPctOf, roundTripCostRate, checkOrder, validateBuySignals, isYiziLimitUp, isExRightGap, FILL_STATUS_RULES, isNewStockNoLimitPeriod, NEW_STOCK_RULES, volumeToShares, VOLUME_UNITS,
 } from "./a-share-rules.ts";
 
 const shanghai = (h: number, m: number) => new Date(Date.UTC(2026, 10, 27, h - 8, m));
@@ -178,4 +178,19 @@ test("科创板申报规则常量：200股起、1股递增", () => {
   assert.equal(NEW_STOCK_RULES.starMinQty, 200);
   assert.equal(NEW_STOCK_RULES.starIncrement, 1);
   assert.equal(NEW_STOCK_RULES.noLimitFirstNDays, 5);
+});
+
+// ── 成交量单位规则（数据口径）────────────────────────────────
+
+test("成交量单位：科创板股票=股，主板/ETF=手×100，可转债=手×10", () => {
+  assert.equal(volumeToShares(100, "sh688981"), 100, "科创板股票 volume 已是个股数");
+  assert.equal(volumeToShares(100, "sh600519"), 10000, "主板1手=100股");
+  assert.equal(volumeToShares(100, "sz300750"), 10000, "创业板1手=100股");
+  assert.equal(volumeToShares(100, "sh588000"), 10000, "科创ETF不是科创股票，1手=100份");
+  assert.equal(volumeToShares(100, "sh113537"), 1000, "可转债1手=10张");
+  assert.equal(volumeToShares(100, "sz123138"), 1000, "深市可转债1手=10张");
+});
+
+test("成交量单位：非法值返回0", () => {
+  assert.equal(volumeToShares(NaN, "sh600519"), 0);
 });

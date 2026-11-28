@@ -181,6 +181,30 @@ export function isExRightGap(prevClose: number, close: number, limitPctNum: numb
 /** 一手 = 100 股；买入必须整手，卖出零股须一次性卖完。 */
 export const LOT_SIZE = 100;
 
+/**
+ * 成交量单位换算规则（数据口径，来自 a-stock-data SKILL.md §1.2 实测 2026-09）。
+ * 腾讯/东财日线、分钟线的 volume 字段单位因品种而异，算成交额必须按此换算，
+ * 否则成交额会差 10~100 倍，导致以成交额/换手为条件的选股信号全错。
+ *   - 科创板股票（688/689）：volume 单位就是「股」（不乘）
+ *   - 主板/创业/B股/ETF(含科创ETF 588)/LOF/REITs/指数：1 手 = 100 股/份
+ *   - 可转债：1 手 = 10 张
+ */
+export const VOLUME_UNITS = {
+  starStockSharesPerUnit: 1,   // 科创板股票：volume 已是个股数
+  standardSharesPerLot: 100,   // 主板/创业/ETF/指数：1手=100
+  convertibleNotesPerLot: 10,  // 可转债：1手=10张
+} as const;
+
+/** 把某品种的 volume（行情字段原值）换算成实际股数/张数。 */
+export function volumeToShares(volume: number, id: string): number {
+  if (!Number.isFinite(volume)) return 0;
+  const bare = id.replace(/^(sh|sz|bj)/i, "");
+  // 科创板股票 688/689（注意：科创ETF 588 不是股票，走 100）
+  if (/^(sh688|sh689)/i.test(id)) return volume * VOLUME_UNITS.starStockSharesPerUnit;
+  if (/^(sh11|sz12)/i.test(id)) return volume * VOLUME_UNITS.convertibleNotesPerLot; // 可转债
+  return volume * VOLUME_UNITS.standardSharesPerLot;
+}
+
 /** T+1：当日买入次日才能卖（自然日无关，按交易日计）。 */
 export const T_PLUS_1 = true;
 
