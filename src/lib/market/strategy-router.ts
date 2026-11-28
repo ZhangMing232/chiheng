@@ -1,0 +1,142 @@
+/**
+ * 环境→策略决策引擎（2026-11-28）——目标「不同市场环境用不同策略」的单一事实源。
+ *
+ * 为什么要有它：
+ *   此前「该用什么策略」散落在 4 处且口径打架：
+ *     - today.tsx 的 mode()（页面写死一套）
+ *     - data/strategy-switch.md（文档还停留在已废弃的「熊市打板」）
+ *     - regime-thermometer.ts（趋势三态）、cycle.ts（情绪六态）
+ *     - daily-signal-gate.ts（t≥2 判决）
+ *   页面改了口径文档没改、打板废弃了文档还推打板——用户看到自相矛盾。
+ *   本引擎把「环境判断 → 策略选择 → 仓位 → 理由」收成一个纯函数，
+ *   页面/推送/判决闸门都引用它，改一处全局生效。
+ *
+ * 决策依据（全部来自本项目已跑过的证据，见 docs/A-SHARE-RULES.md、data/reflection-*.md）：
+ *   - 温度计择时超额 +12.26pp（121天回测）——牛市区重仓、熊市空仓是唯一被验证的择时
+ *   - 个股短线选股：377万笔大样本无 alpha；12 套策略仅 value 实盘为正(+0.32%/笔)且本质银行beta
+ *   - 日频信号判决闸门：t≥2 才下注，当前 0 个通过
+ *   - 情绪周期：冰点不抄（次日-0.04%）、高潮不追（追三连板-3.71%）
+ *   - 低估值固定池：名单静态、天天同几只，只作周频底仓，不作每日信号
+ *   - A股规则：盘后买不了、T+1、一字板买不进（见 a-share-rules.ts）
+ *
+ * 诚实立场：当前无任何 t≥2 的进攻信号，所以「熊市默认空仓等」不是逃避，
+ * 而是数据支持的唯一正期望动作。有 signal 时才进攻。
+ */
+
+/** 趋势状态（温度计三态）。 */
+export type Regime = "空仓" | "观察" | "进攻";
+/** 情绪相位（周期六态）。 */
+export type Phase = "冰点" | "修复" | "升温" | "高潮" | "降温" | "退潮";
+
+/** 一个过判决的日频信号（t≥2）。 */
+export type VerifiedSignal = {
+  name: string;
+  t: number;
+  meanPct: number;
+  n: number;
+};
+
+export type StrategyMode = {
+  /** 模式标识，页面/推送据此显示。 */
+  key: "hold_etf" | "attack_signal" | "wait_empty" | "bottom_hold";
+  /** 一句话打法名。 */
+  title: string;
+  /** 主力资金仓位上限（占总资产比例）。 */
+  maxMainPosition: number;
+  /** 单次试点仓位上限（小手账户）。 */
+  maxTrialPct: number;
+  /** 当前动作（给用户的指令）。 */
+  action: string;
+  /** 为什么（数据依据）。 */
+  reason: string;
+  /** 该做/不该做的清单。 */
+  do: string[];
+  dont: string[];
+};
+
+export type RouterInput = {
+  regime: Regime | null;
+  phase?: Phase | null;
+  /** 今日通过 t≥2 判决的日频信号（无则空数组）。 */
+  signals: readonly VerifiedSignal[];
+};
+
+/**
+ * 核心决策：环境 → 策略。纯函数，无副作用、无 IO，可直接单测。
+ * 优先级：有 t≥2 信号 > 牛市区拿住 > 熊市空仓等 > 筑底底仓。
+ */
+export function routeStrategy(input: RouterInput): StrategyMode {
+  const { regime, phase, signals } = input;
+  const hasSignal = signals.length > 0;
+
+  // ① 牛市区：唯一被验证的进攻是「拿住宽基吃趋势」——温度计 +12.26pp。
+  //    牛市区里频繁做短线会踏空主升浪，所以即使有信号也让位给拿住。
+  if (regime === "进攻") {
+    return {
+      key: "hold_etf",
+      title: "牛市区 · 拿住 ETF",
+      maxMainPosition: 0.8,
+      maxTrialPct: 0.1,
+      action: `主力分批买入沪深300/中证500 ETF，买入后拿住不动，让趋势替你赚钱。当前有 ${signals.length} 个过判决信号也先让位——牛市里频繁进出会踏空主升浪。`,
+      reason: "温度计择时 121 天回测超额 +12.26pp；牛市区是唯一被数据验证的进攻窗口",
+      do: ["分批买宽基 ETF", "拿住不动", "温度计跌回空仓区才减仓"],
+      dont: ["不追涨停", "不做短线打板", "不因小波动频繁进出"],
+    };
+  }
+
+  // ② 有 t≥2 信号：信号优先于「默认空仓」——这是系统存在的意义。
+  if (hasSignal) {
+    const best = [...signals].sort((a, b) => b.t - a.t)[0];
+    return {
+      key: "attack_signal",
+      title: `进攻 · ${best.name}`,
+      maxMainPosition: 0.4,
+      maxTrialPct: 0.2,
+      action: `今日有 ${signals.length} 个过判决信号（最强 ${best.name}：${best.meanPct >= 0 ? "+" : ""}${best.meanPct.toFixed(2)}%/笔、t=${best.t.toFixed(2)}、n=${best.n}）。按信号规则小额参与，单笔≤20%，止损写死。`,
+      reason: "过 t≥2 判决是项目铁律（回测没过线不许上实盘），这是系统等待的真机会",
+      do: ["按信号规则下单", "单笔≤20%", "止损写死", "次日按纪律卖出"],
+      dont: ["不加大仓位", "不临时换票", "不持有超期"],
+    };
+  }
+
+  // ③ 熊市/震荡/null（数据缺失也按熊市保守）+ 无信号：默认空仓等。
+  //    regime=null 绝不能落到下面的「筑底小仓」——没数据就猜筑底去试水 = 拿钱赌。
+  if (regime === "空仓" || regime == null) {
+    // 情绪冰点：更明确地不抄底
+    const phaseNote = phase === "冰点"
+      ? "情绪冰点，历史次日等权 -0.04%，抄底无胜算。"
+      : phase === "高潮"
+        ? "情绪高潮，追高三连板+ 次日 -3.71%（已证伪），不追。"
+        : "";
+    return {
+      key: "wait_empty",
+      title: "熊市/震荡 · 空仓等待",
+      maxMainPosition: 0,
+      maxTrialPct: 0,
+      action: `今日无 t≥2 信号，主力资金空仓等待，一分不动。${phaseNote}低估值固定池只作周频底仓（名单天天一样，本质银行beta），不为了「每天有票买」反复交易。等温度计转牛或出现真信号再动手。`,
+      reason: "377万笔大样本证明个股短线无 alpha；12 套策略仅 value 微正且是 beta；今日判决闸门 0 个通过——空仓是唯一被数据支持的动作",
+      do: ["保持空仓", "攒现金等转牛", "每天看判决闸门有没有真信号"],
+      dont: ["不买固定池当每日信号", "不抄冰点", "不追高潮", "不为了操作而操作"],
+    };
+  }
+
+  // ④ 筑底/观察：过渡期，小仓底仓试水，主力等确认
+  return {
+    key: "bottom_hold",
+    title: "筑底期 · 小仓底仓",
+    maxMainPosition: 0.2,
+    maxTrialPct: 0.1,
+    action: "市场在筑底、方向未明。低估值固定池只作小仓底仓拿着，主力等站上 MA20 确认趋势再加仓。无 t≥2 信号不做进攻。",
+    reason: "观察区 MA20 走平，是熊牛过渡；此时重仓赌方向胜率不明",
+    do: ["小仓持有低估值底仓", "等站上 MA20", "盯判决闸门"],
+    dont: ["不加仓主力", "不赌突破", "不做短线"],
+  };
+}
+
+/** 环境描述（给页面/推送显示当前处于什么状态）。 */
+export function describeEnvironment(input: RouterInput): string {
+  const regimeText = input.regime === "进攻" ? "牛市区" : input.regime === "观察" ? "筑底/观察区" : "熊市/震荡区";
+  const phaseText = input.phase ? ` · 情绪${input.phase}` : "";
+  const signalText = input.signals.length ? ` · ${input.signals.length}个过判决信号` : " · 无过判决信号";
+  return `${regimeText}${phaseText}${signalText}`;
+}

@@ -19,7 +19,8 @@ import { Panel, Tag, thClass, tdClass } from "@/components/terminal";
 import { StateBlock } from "@/components/state-block";
 import { getMarketSnapshot } from "@/lib/market/limit-up.functions";
 import { getRegulatoryRadar, getLadder3Day, type RegulatoryRow, type LadderRow } from "@/lib/market/quotes.functions";
-import { getThemeHeat, getLimitUpReasons, getSignalReviewed, getServerJournal, getRegimeThermometer, getDabanSignals, getStrategyPerf, type ThemeHeatItem, type SignalReviewed, type LimitUpReasonsPayload } from "@/lib/market/quotes.functions";
+import { getThemeHeat, getLimitUpReasons, getSignalReviewed, getServerJournal, getRegimeThermometer, getDabanSignals, getStrategyPerf, getDailySignal, type ThemeHeatItem, type SignalReviewed, type LimitUpReasonsPayload } from "@/lib/market/quotes.functions";
+import { routeStrategy, describeEnvironment } from "@/lib/market/strategy-router";
 import { getForecast, type ForecastPeriod } from "@/lib/market/archive.functions";
 import { getFlow } from "@/lib/market/quotes.functions";
 import { ScopeNote, scopeNoteLinkClass } from "@/components/scope-note";
@@ -32,7 +33,7 @@ import { idFromSixDigit } from "@/lib/market/markets";
 
 export const Route = createFileRoute("/today")({
   loader: async () => {
-    const [snap, themes, reasons, reviewed, reg, ladder3, forecast, flow, journal, regime, daban, perf] = await Promise.all([
+    const [snap, themes, reasons, reviewed, reg, ladder3, forecast, flow, journal, regime, daban, perf, dailySignal] = await Promise.all([
       getMarketSnapshot().catch(() => ({ snapshot: null, why: "快照读不到" })),
       getThemeHeat().catch(() => ({ date: "", hot: [] as ThemeHeatItem[] })),
       getLimitUpReasons().catch(() => ({ date: "", reasons: {}, sectors: {} }) as LimitUpReasonsPayload),
@@ -46,6 +47,7 @@ export const Route = createFileRoute("/today")({
       getRegimeThermometer().catch(() => null),
       getDabanSignals().catch(() => null),
       getStrategyPerf().catch(() => null),
+      getDailySignal().catch(() => null),
     ]);
     const journalDays: ReconcileDay[] | null = journal
       ? journal.days.map((d) => ({
@@ -61,6 +63,7 @@ export const Route = createFileRoute("/today")({
       regime,
       daban,
       perf,
+      dailySignal,
       journalDays,
       journalWhy: journal?.why ?? (journal ? null : "服务端账本没返回"),
     };
@@ -209,7 +212,7 @@ function stageAfter532(): boolean {
 }
 
 function DecisionPage() {
-  const { snap, themes, reasons, reviewed, reg, ladder3, forecast, flow, journalDays, journalWhy, regime, daban, perf } = Route.useLoaderData();
+  const { snap, themes, reasons, reviewed, reg, ladder3, forecast, flow, journalDays, journalWhy, regime, daban, perf, dailySignal } = Route.useLoaderData();
   const { openDetail, modal } = useStockDetail();
   const pool = snap.snapshot;
 
@@ -230,31 +233,20 @@ function DecisionPage() {
     .filter((s) => s.verdict === "ok" && s.auctionPrice != null && s.auctionPrice > 0)
     .sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
 
-  // 双模式：温度计三态 → 当前打法。
-  const mode = (() => {
-    if (regime?.regime === "进攻") {
-      return {
-        key: "hold" as const,
-        title: "牛市区 · 拿住不动",
-        basis: `沪深300 ${regime.close} 站上 MA20 ${regime.ma20.toFixed(0)}，MA20 上行`,
-        action: "趋势成立，切换到拿住模式：主力分批买宽基 ETF 后持有，不做短线进出，让趋势替你赚钱。",
-      };
-    }
-    if (regime?.regime === "观察") {
-      return {
-        key: "buy" as const,
-        title: "筑底期 · 底仓 LISTEN",
-        basis: `沪深300 ${regime.close} 贴近 MA20 ${regime.ma20.toFixed(0)}，MA20 走平`,
-        action: "市场筑底，低估值固定池只作周频底仓（不是每日新机会）。9:25 竞价出清、9:26 审核，名单变化时才提醒。当前无 t≥2 日频进攻信号，不硬凑。",
-      };
-    }
-    return {
-      key: "buy" as const,
-      title: "熊市/震荡 · 底仓 LISTEN",
-      basis: regime ? `沪深300 ${regime.close} 在 MA20 ${regime.ma20.toFixed(0)} 之下，MA20 下行` : "温度计数据不足，按熊市保守处理",
-      action: "低估值（PE≤18/PB≤2/市值≥100亿）是长期固定股票池，本质银行beta——名单天天几乎一样，不是每日新机会，只能当周频底仓持有。9:25 竞价出清价落盘、9:26 审核，9:30 前按竞价价挂单能成交。后面这批票只在名单变化时提醒，不再天天推。当前没有 t≥2 的日频进攻信号，空仓等真机会比反复买卖固定池更对。",
-    };
-  })();
+  // 环境→策略决策引擎（单一事实源）：温度计三态 + 情绪相位 + t≥2信号 → 当前打法。
+  // 页面/推送/判决闸门都走 strategy-router，口径不再各写各的。
+  const phaseMap: Record<string, "冰点" | "修复" | "升温" | "高潮" | "降温" | "退潮"> = {
+    "冰点": "冰点", "温和": "修复", "温和偏热": "升温", "沸点": "高潮", "退潮": "退潮",
+  };
+  const routerInput = {
+    regime: (regime?.regime === "进攻" || regime?.regime === "观察" || regime?.regime === "空仓" ? regime.regime : null) as "进攻" | "观察" | "空仓" | null,
+    phase: phaseMap[mood.band] ?? null,
+    signals: dailySignal?.passed ?? [],
+  };
+  const mode = routeStrategy(routerInput);
+  const modeBasis = regime
+    ? `沪深300 ${regime.close} · MA20 ${regime.ma20.toFixed(0)}`
+    : "温度计数据不足，按熊市保守处理";
   // 较前值：用 3 日梯队的昨天 vs 今天（对标连板网 KPI 条的「较前值」）
   const prev = (() => {
     const ds = ladder3.dates;
@@ -452,8 +444,8 @@ function DecisionPage() {
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <span className={"px-st " + (mode.key === "hold" ? "ok" : "wait")}>
-              {mode.key === "hold" ? "🐂 牛市区 · 拿住不动" : "🐻 熊市/震荡 · 底仓观望"}
+            <span className={"px-st " + (mode.key === "hold_etf" ? "ok" : mode.key === "attack_signal" ? "wait" : "no")}>
+              {describeEnvironment(routerInput)}
             </span>
             <span className="px-num text-[12px] text-muted">情绪 {mood.band}</span>
             <span className="px-num text-[12px] text-muted">今日可挂单 {actionableBuys.length} 只</span>
@@ -463,53 +455,70 @@ function DecisionPage() {
         <div className="px-hazard" aria-hidden="true" />
 
         {/* ── ① 当前模式决策卡：整页第一焦点，一眼知道「现在该干什么」── */}
-        <div className={"px-mod4 border px-4 py-4 " + (mode.key === "hold" ? "border-up/50 bg-up-soft" : "border-brand/50 bg-surface")}>
+        <div className={"px-mod4 border px-4 py-4 " + (mode.key === "hold_etf" ? "border-up/50 bg-up-soft" : mode.key === "attack_signal" ? "border-brand/50 bg-surface" : "border-line bg-surface")}>
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div>
               <span className="px-num text-[12px] tracking-widest text-brand">MODE // 当前打法</span>
               <div className="mt-1 text-2xl font-bold tracking-tight">{mode.title}</div>
             </div>
-            <span className="px-num text-[12px] text-muted">{mode.basis}</span>
+            <span className="px-num text-[12px] text-muted">{modeBasis}</span>
           </div>
           <p className="mt-2 max-w-[70ch] text-[13px] leading-relaxed text-fg">{mode.action}</p>
 
-          {mode.key !== "hold" ? (
-            /* 竞价买单：9:26 审核通过、9:30 前能真实挂单成交的信号 */
-            <div className="mt-3 border border-line bg-surface2 px-3 py-3">
-              <div className="px-num text-[12px] tracking-widest text-muted">
-                今日可挂单 · {reviewed.date} 09:26 竞价审核通过 · 9:30 前按竞价价挂单即可成交
+          {/* 该做 / 不该做：来自策略决策引擎，不再页面写死 */}
+          <div className="mt-3 grid gap-2 border border-line bg-surface2 px-3 py-2.5 sm:grid-cols-2">
+            <div className="text-[12px] leading-relaxed">
+              <span className="px-num tracking-widest text-up">DO // 该做</span>
+              <ul className="mt-1 list-inside list-disc text-fg">{mode.do.map((d, i) => <li key={i}>{d}</li>)}</ul>
+            </div>
+            <div className="text-[12px] leading-relaxed">
+              <span className="px-num tracking-widest text-down">DONT // 不做</span>
+              <ul className="mt-1 list-inside list-disc text-muted">{mode.dont.map((d, i) => <li key={i}>{d}</li>)}</ul>
+            </div>
+          </div>
+
+          {mode.key === "attack_signal" ? (
+            /* 有 t≥2 信号：过判决的真机会，顶到最前 */
+            <div className="mt-3 border border-brand/50 bg-surface2 px-3 py-3">
+              <div className="px-num text-[12px] tracking-widest text-brand">VERIFIED SIGNAL // 过判决信号</div>
+              <div className="mt-2 grid gap-px border border-line bg-line sm:grid-cols-2 lg:grid-cols-3">
+                {mode && (dailySignal?.passed ?? []).map((s) => (
+                  <div key={s.name} className="bg-surface px-3 py-2.5">
+                    <div className="text-[13px] font-semibold">{s.name}</div>
+                    <div className="px-num mt-1 text-[12px] text-muted">
+                      +{s.meanPct.toFixed(2)}%/笔 · t={s.t.toFixed(2)} · n={s.n}
+                    </div>
+                  </div>
+                ))}
               </div>
-              {actionableBuys.length ? (
-                <div className="mt-2 grid gap-px overflow-hidden border border-line bg-line sm:grid-cols-2 lg:grid-cols-3">
-                  {actionableBuys.slice(0, 6).map((s) => {
-                    const price = s.auctionPrice!;
-                    const stop = s.stop ?? +(price * 0.95).toFixed(2);
-                    return (
-                      <div key={s.id} className="bg-surface px-3 py-2.5">
-                        <div className="flex items-baseline justify-between gap-2">
-                          <button type="button" onClick={() => void openDetail(s.id, s.name)} className="px-name hover:underline">{s.name}</button>
-                          <span className="px-num text-[12px] text-muted">{s.code}</span>
-                        </div>
-                        <div className="px-num mt-1.5 text-[13px] leading-relaxed">
-                          挂 <b className="text-brand">¥{price.toFixed(2)}</b> · 止损 <b className="text-warn">¥{stop.toFixed(2)}</b>
-                        </div>
-                        <div className="px-num mt-1 text-[12px] text-muted">
-                          竞价 {s.auctionGap != null && s.auctionGap >= 0 ? "+" : ""}{s.auctionGap?.toFixed(2) ?? "0"}% · {s.reason?.slice(0, 18) ?? s.strategy}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="mt-2 text-[13px] text-muted">今天没有竞价审核通过的买单——不硬凑。</div>
-              )}
-              <div className="mt-2 border-t border-line pt-2 text-[12px] leading-relaxed text-muted">
-                这 {actionableBuys.length} 只是低估值固定池（PE≤18/PB≤2/市值≥100亿），天天几乎一样——当周频底仓看，不是每天的新机会。挂单价=竞价出清价（能成交），名单变化时才提醒。当前无 t≥2 的日频进攻信号，别为了「每天有票买」反复交易这个固定池。
+              <div className="mt-2 text-[12px] leading-relaxed text-muted">
+                {dailySignal?.verdict ?? "判决结果读取中"}。单笔≤20%、按信号规则下单、止损写死。
               </div>
             </div>
-          ) : (
+          ) : mode.key === "hold_etf" ? (
             <div className="mt-3 border border-line bg-surface2 px-3 py-3 text-[13px] leading-relaxed">
-              牛市区切换到拿住模式：主力资金分批买入宽基 ETF（沪深300 / 中证500）后<b className="text-fg">拿住不动</b>，不追涨停、不做短线，让趋势替你赚钱。只有温度计跌回空仓区（趋势破坏）才减仓。
+              拿住模式：主力分批买入宽基 ETF（沪深300 / 中证500）后<b className="text-fg">拿住不动</b>，让趋势替你赚钱。温度计跌回空仓区（趋势破坏）才减仓。
+            </div>
+          ) : (
+            /* 空仓 / 筑底：固定池买单降级为「参考底仓」，不是主推 */
+            <div className="mt-3 border border-line bg-surface2 px-3 py-3">
+              <div className="px-num text-[12px] tracking-widest text-muted">参考底仓 · 低估值固定池（非每日新机会）</div>
+              <div className="mt-1 text-[12px] leading-relaxed text-muted">
+                这 {actionableBuys.length} 只名单天天几乎一样（PE≤18/PB≤2/市值≥100亿），本质银行beta。只在名单变化时提醒，别为了「每天有票买」反复交易。
+              </div>
+              {actionableBuys.length ? (
+                <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-[12px]">
+                  {actionableBuys.slice(0, 6).map((s) => (
+                    <span key={s.id} className="px-num">
+                      <button type="button" onClick={() => void openDetail(s.id, s.name)} className="hover:underline">{s.name}</button>
+                      <span className="text-muted"> ¥{s.auctionPrice!.toFixed(2)}</span>
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+              <div className="mt-2 border-t border-line pt-2 text-[12px] leading-relaxed text-muted">
+                {dailySignal?.verdict ?? "判决读取中"}
+              </div>
             </div>
           )}
         </div>
@@ -882,7 +891,7 @@ function DecisionPage() {
         {/* 手机端固定结论条：跟双模式口径一致，一屏看完不用往上滚。 */}
         <div className="px-mobile-bar sm:hidden" aria-hidden="true">
           <div className="px-num text-[12px] text-muted">
-            {mode.key === "hold" ? <><b className="text-up">牛市区</b> · 拿住不动</> : <><b className="text-warn">竞价买单</b> · 可挂单 <b className="text-brand">{actionableBuys.length}</b> 只</>}
+            <b className={mode.key === "hold_etf" ? "text-up" : mode.key === "attack_signal" ? "text-brand" : "text-warn"}>{mode.title}</b>
           </div>
           <div className="px-num whitespace-nowrap text-[12px] text-brand">看当前打法 ▴</div>
         </div>

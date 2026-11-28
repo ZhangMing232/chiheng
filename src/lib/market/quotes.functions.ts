@@ -1595,6 +1595,24 @@ export const getStrategyPerf = createServerFn({ method: "GET" }).handler(async (
   }
 });
 
+/** 日频判决闸门结果（scripts/daily-signal-gate.ts，t≥2 才过）。 */
+export type DailySignal = {
+  date: string;
+  verdict: string;
+  passed: { name: string; t: number; meanPct: number; n: number }[];
+};
+export const getDailySignal = createServerFn({ method: "GET" }).handler(async (): Promise<DailySignal | null> => {
+  try {
+    const { readFile } = await import("node:fs/promises");
+    const d = JSON.parse(await readFile(dataPath("data", "daily-signal.json"), "utf8")) as {
+      date?: string; verdict?: string; passed?: { name: string; t: number; meanPct: number; n: number }[];
+    };
+    return { date: d.date ?? "", verdict: d.verdict ?? "", passed: d.passed ?? [] };
+  } catch {
+    return null;
+  }
+});
+
 /** 打板信号（scripts/daban-scan.ts 盘中每天推 1 条唯一信号）。 */
 export type DabanPick = {
   name: string;
