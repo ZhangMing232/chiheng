@@ -936,6 +936,33 @@ function runCaptureConvertible() {
 runCaptureConvertible();
 const captureCBTimer = setInterval(runCaptureConvertible, 60_000);
 
+// ── 定投计划刷新（2026-11-28）：每天收盘后重算各宽基ETF的定投IRR/回撤，
+// 更新 data/dca-plan.json——长期资金视图读它，不刷新就是假新鲜数据。
+let dcaPlanRunning = false;
+function runDcaPlan() {
+  if (dcaPlanRunning) return;
+  const hour = new Date().getHours();
+  const min = new Date().getMinutes();
+  if (hour < 15 || (hour === 15 && min < 25)) return; // 等 ETF 日K 先刷新
+  const day = new Date().toLocaleDateString("sv-SE");
+  const stampPath = `data/.dca-plan-${day}.stamp`;
+  if (existsSync(stampPath)) return;
+  dcaPlanRunning = true;
+  const child = spawn(
+    process.execPath,
+    ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/dca-plan.ts"],
+    { stdio: "inherit" },
+  );
+  child.on("error", (err) => { console.error(`定投计划拉起失败:`, err.message); dcaPlanRunning = false; });
+  child.on("close", (code) => {
+    dcaPlanRunning = false;
+    if (code === 0) writeFileSync(stampPath, String(Date.now()));
+    else console.error(`定投计划失败（exit ${code}），下个 tick 重试`);
+  });
+}
+runDcaPlan();
+const dcaPlanTimer = setInterval(runDcaPlan, 60_000);
+
 // ── 明日执行单（2026-11-19）：把候选 + 止血卖出合成可执行下单指令，推微信。
 // 依赖主线抄底候选（15:10 后落盘），故 15:15 后跑；stamp 防重。
 let dailyOrderRunning = false;
