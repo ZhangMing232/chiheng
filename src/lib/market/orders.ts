@@ -4,8 +4,8 @@
  * 是两回事，这个文件只管前者。
  *
  * 为什么不改现有的 Trade：
- * Trade 有四份手抄的重复定义（scripts/record-journal.ts、src/lib/paper.ts、
- * 以及 mp/ 下的两份编译产物），而且它被 lab/positions/journal-book 三个模块
+ * Trade 有三份手抄的重复定义（scripts/record-journal.ts、src/lib/paper.ts、
+ * 编译产物在已删除的 mp/ 小程序里），而且它被 lab/positions/journal-book 三个模块
  * 和 147 个测试依赖。给它加数量、账户、订单号会波及一大片——
  * 而接 QMT 需要的是**并行的**一套，不是在旧的上面改。
  * 所以 Trade 保持原样（只加一个可选的 lotId），Order 独立存在。
