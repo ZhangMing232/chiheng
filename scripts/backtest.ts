@@ -395,6 +395,74 @@ function dumpFacOf(id: string | undefined, date: string): { score: number } | un
   return dumpFacMap.get(id ?? "")?.get(date);
 }
 
+// ── 野哥·N 字回踩后首板（2026-12-09 预登记，DECISIONS 当日条目）──────────────
+// 《7.3二次回踩要点》原话「确定性买点就是回踩之后的第一个首板，板上确认」。
+// 低位长横盘→启动板 L→回踩 2-8 天不破板位→确认板 t（第一个首板）→板上买。
+// 与无差别追板（判死）的区别 = 状态前置过滤；执行是板上成交口径（atClose，买入
+// 价=涨停价），不是昨收限价骨架。阈值见预登记，不许事后调。
+const nBoardMap = new Map<string, Map<string, { score: number }>>();
+
+function buildNBoardMap(klines: Map<string, Row[]>): void {
+  for (const [id, rows] of klines) {
+    const n = rows.length;
+    if (n < 260) continue;
+    const lim = id.startsWith("sh688") || id.startsWith("sz300") ? 20 : id.startsWith("bj") ? 30 : 10;
+    // 第一遍：逐日板标记 + 250 日区间位置
+    const board = new Array<boolean>(n).fill(false);
+    const posArr = new Array<number>(n).fill(NaN);
+    const hiQ: number[] = [], loQ: number[] = [];
+    for (let i = 1; i < n; i++) {
+      const r = rows[i]!;
+      while (hiQ.length && rows[hiQ[hiQ.length - 1]]!.h <= r.h) hiQ.pop();
+      hiQ.push(i);
+      while (loQ.length && rows[loQ[loQ.length - 1]]!.l >= r.l) loQ.pop();
+      loQ.push(i);
+      while (hiQ[0]! <= i - 250) hiQ.shift();
+      while (loQ[0]! <= i - 250) loQ.shift();
+      const prev = rows[i - 1]!.c;
+      board[i] = r.c / prev - 1 >= (lim - 0.15) / 100;
+      if (i >= 255) {
+        const hi = rows[hiQ[0]!]!.h, lo = rows[loQ[0]!]!.l;
+        if (hi > lo) posArr[i] = (r.c - lo) / (hi - lo);
+      }
+    }
+    // 第二遍：找（启动板 L → 回踩段 → 确认板 t）结构
+    let lastBoard = -1;
+    let inner = nBoardMap.get(id);
+    for (let t = 1; t < n; t++) {
+      if (!board[t] || board[t - 1]!) continue; // 确认板 = 涨停且非连板
+      const L = lastBoard;
+      lastBoard = t;
+      if (L <= 0 || L < 60) continue;
+      const gap = t - L - 1; // 回踩天数
+      if (gap < 2 || gap > 8) continue;
+      // L 日低位长横盘
+      const posL = posArr[L]!;
+      if (!(posL <= 0.5)) continue;
+      const d60L = rows[L]!.c / rows[L - 60]!.c - 1;
+      if (d60L < -0.15 || d60L > 0.15) continue;
+      // 回踩段：不破 L 日最低价 + 回撤 ≥3%
+      const lLow = rows[L]!.l;
+      const lClose = rows[L]!.c;
+      let minC = Infinity;
+      let broken = false;
+      for (let k = L + 1; k <= t - 1; k++) {
+        if (rows[k]!.c < lLow) { broken = true; break; }
+        minC = Math.min(minC, rows[k]!.c);
+      }
+      if (broken || !(minC <= lClose * 0.97)) continue;
+      const maxDD = (lClose - minC) / lClose;
+      if (!inner) { inner = new Map(); nBoardMap.set(id, inner); }
+      inner.set(rows[t]!.date, { score: -maxDD }); // 回撤越浅越优先
+    }
+  }
+  console.log(`N字回踩首板因子完成（${nBoardMap.size} 只票有合格日）`);
+}
+
+function nBoardFacOf(id: string | undefined, date: string): { score: number } | undefined {
+  return nBoardMap.get(id ?? "")?.get(date);
+}
+
 /** 低频家族统一执行骨架（预登记，五个策略共用，参数只定一次不再调）：
  *  昨收限价买 · 止损 −10%（40 天持有给点呼吸空间，比短持有 −8% 宽一档）·
  *  止盈 +25%（让赢家跑）· 持有 40 个交易日（≈ 两个月，低频口径）。 */
@@ -1235,6 +1303,15 @@ function dumpTop(m: ReturnType<typeof metrics>, _stopPct?: number, id?: string):
   return { buy, stop: buy * 0.9, sell: buy * 1.25, score: f.score };
 }
 
+/** N 字回踩后首板（预登记）：板上确认买点——买入价 = t 日涨停价（atClose 现价单）。 */
+function nBoard(m: ReturnType<typeof metrics>, _stopPct?: number, id?: string): Signal | null {
+  if (m.c < 4 || m.amountWan == null || m.amountWan < 3000 || m.isST === true) return null;
+  const f = nBoardFacOf(id, m.date);
+  if (!f) return null;
+  const buy = m.c; // 板上成交：收盘即涨停价，对应扫板/排板可成交口径
+  return { buy, stop: buy * 0.9, sell: buy * 1.25, score: f.score, atClose: true };
+}
+
 /** 趋势回踩：20 日涨 10%~40%，60 日至少 5%，今天跌 0~4%，买在昨收。 */
 function trend(m: ReturnType<typeof metrics>, stopPct?: number): Signal | null {
   if (m.d20 == null || m.d60 == null) return null;
@@ -1880,6 +1957,11 @@ const STRATEGIES: Record<string, { label: string; fn: StrategyFn; hold?: number 
         dumpTop: { label: "野哥·出货两条件(负)", fn: dumpTop, hold: 40 },
       }
     : {}),
+  // N 字回踩后首板（2026-12-09 预登记，见 nBoard 函数头注释）。默认不注册：
+  // 跑法 BT_NBOARD=1 BT_ONLY=nBoard。
+  ...(process.env.BT_NBOARD === "1"
+    ? { nBoard: { label: "野哥·N字回踩后首板", fn: nBoard, hold: 40 } }
+    : {}),
   // 低频家族（2026-11-09 预登记，详见 buildSlowFactorMaps 头注释）：经典慢信号
   // 首次上判决台——动量/52 周高点/低波动/动量×价值，统一 40 个交易日持有、
   // 止损 −10%、止盈 +25%。跑法：BT_LOWFREQ=1 BT_AVOID_LHB=1 BT_WINDOW=750 BT_NO_LOG=1。
@@ -2313,6 +2395,7 @@ async function main() {
   buildThemeHeatMap(klines); // 题材热度（概念板当日涨停数，热点事件族用）
   buildWaveMap(klines); // 野哥波段形态（低位/启动/回踩观察点，BT_WAVE 家族用）
   buildExtraMaps(klines); // 野哥补遗（均线黏合状态层 / 出货两条件负对照）
+  buildNBoardMap(klines); // N字回踩后首板（板上确认买点，BT_NBOARD 家族用）
   const useTurnoverGate = Object.keys(floatCapMap).length > 0 && process.env.BT_TURNOVER !== "0";
   if (useTurnoverGate) {
     console.log(`流通市值缓存 ${Object.keys(floatCapMap).length} 条，放量突破的换手率闸已启用（≥2%）\n`);
