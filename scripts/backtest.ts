@@ -238,6 +238,88 @@ function themeHotOf(id: string | undefined, date: string): number {
   return themeHeatMap.get((id ?? "").replace(/[^0-9]/g, ""))?.get(date) ?? 0;
 }
 
+// ── 野哥·低位波段因子（2026-12-09 预登记，DECISIONS 当日条目）────────────────
+// 公众号 6 篇方法论整合的可执行版：低位趴够→红肥绿瘦→20日线拐头→大阳启动→
+// 次日回踩贴 5 日线。阈值与判读规则钉死在预登记条目里，不许事后调。
+// 稀疏存：只记合格日（附最强启动日涨幅当 score）。同窗多根启动取最强那根，
+// 它的最低点当支撑（「回踩踩到支撑」）。启动日不含当天（野哥原话是「第二天回踩」）。
+const waveFacMap = new Map<string, Map<string, { score: number }>>();
+
+function buildWaveMap(klines: Map<string, Row[]>): void {
+  for (const [id, rows] of klines) {
+    if (rows.length < 260) continue;
+    const lim = id.startsWith("sh688") || id.startsWith("sz300") ? 20 : id.startsWith("bj") ? 30 : 10;
+    const n = rows.length;
+    // 滑动量：ma5/ma20、阳/阴实体和、20日均量；250 高低用单调队列
+    let s5 = 0, s20 = 0, upB = 0, dnB = 0, sv20 = 0;
+    const ma20Ring: number[] = []; // 最近 6 个 ma20（判拐头用 i-5）
+    const hiQ: number[] = [], loQ: number[] = []; // 存下标
+    const launchRing: { j: number; chg: number; low: number }[] = []; // 最近 3 根候选启动
+    let inner = waveFacMap.get(id);
+    for (let i = 1; i < n; i++) {
+      const r = rows[i]!;
+      s5 += r.c - (rows[i - 5]?.c ?? 0);
+      s20 += r.c - (rows[i - 20]?.c ?? 0);
+      sv20 += r.v - (rows[i - 20]?.v ?? 0);
+      const body = r.c - r.o;
+      if (body > 0) upB += body;
+      else dnB -= body;
+      const pb = rows[i - 20];
+      if (pb) {
+        const b2 = pb.c - pb.o;
+        if (b2 > 0) upB -= b2;
+        else dnB += b2;
+      }
+      // 250 日高低队列
+      while (hiQ.length && rows[hiQ[hiQ.length - 1]]!.h <= r.h) hiQ.pop();
+      hiQ.push(i);
+      while (loQ.length && rows[loQ[loQ.length - 1]]!.l >= r.l) loQ.pop();
+      loQ.push(i);
+      while (hiQ[0]! <= i - 250) hiQ.shift();
+      while (loQ[0]! <= i - 250) loQ.shift();
+
+      const prev = rows[i - 1]!.c;
+      const chg = (r.c / prev - 1) * 100;
+      // 启动判定（记录，供后续 3 日窗用）
+      const avg20v = sv20 / 20;
+      const isLaunch = i >= 21 && (chg >= 5 || chg >= lim - 0.15) && avg20v > 0 && r.v >= 1.5 * avg20v;
+      if (isLaunch) launchRing.push({ j: i, chg, low: r.l });
+      while (launchRing.length && launchRing[0]!.j < i - 3) launchRing.shift();
+
+      if (i < 255) continue;
+      const ma20 = s20 / 20;
+      ma20Ring.push(ma20);
+      if (ma20Ring.length > 6) ma20Ring.shift();
+      const ma5 = s5 / 5;
+      const hi250 = rows[hiQ[0]!]!.h;
+      const lo250 = rows[loQ[0]!]!.l;
+      const range = hi250 - lo250;
+
+      // A 位置低：下 40% 区间
+      if (!(range > 0) || r.c > lo250 + 0.4 * range) continue;
+      // B 趴够了：60 日涨跌 ±15%
+      const d60 = (r.c / rows[i - 60]!.c - 1) * 100;
+      if (d60 < -15 || d60 > 15) continue;
+      // C 红肥绿瘦：阳实体 ≥1.5×阴实体（阴和为 0 时有阳即可）
+      if (!(upB > 0) || (dnB > 0 && upB < 1.5 * dnB)) continue;
+      // D 20 日线拐头向上
+      if (ma20Ring.length < 6 || !(ma20 > ma20Ring[0]!)) continue;
+      // E 启动在前 3 日内（不含今天）：取最强那根
+      const launch = launchRing.filter((x) => x.j < i).sort((a, b) => b.chg - a.chg)[0];
+      if (!launch) continue;
+      // F 观察点：回踩/贴 5 日线，且不破启动日低点
+      if (!(r.l <= ma5 && r.c >= ma5 * 0.99 && r.c >= launch.low)) continue;
+      if (!inner) { inner = new Map(); waveFacMap.set(id, inner); }
+      inner.set(r.date, { score: launch.chg });
+    }
+  }
+  console.log(`野哥波段因子预计算完成（${waveFacMap.size} 只票有合格日）`);
+}
+
+function waveFacOf(id: string | undefined, date: string): { score: number } | undefined {
+  return waveFacMap.get(id ?? "")?.get(date);
+}
+
 /** 低频家族统一执行骨架（预登记，五个策略共用，参数只定一次不再调）：
  *  昨收限价买 · 止损 −10%（40 天持有给点呼吸空间，比短持有 −8% 宽一档）·
  *  止盈 +25%（让赢家跑）· 持有 40 个交易日（≈ 两个月，低频口径）。 */
@@ -1047,6 +1129,19 @@ const valueMlExcl: StrategyFn = (m, stopPct, id) => {
   return valueBacktest(m, stopPct, id);
 };
 
+// ── 野哥·低位波段（2026-12-09 预登记，DECISIONS 当日条目）────────────────────
+// 6 篇公众号方法论整合：低位趴够→红肥绿瘦→20日线拐头→大阳启动→次日回踩贴
+// 5 日线（形态条件全在 buildWaveMap，这里只留通用闸和执行骨架）。
+// 骨架复用慢家族登记值（−10%/+25%/持 40，「一个月两个月」的波段口径）。
+// 跑法：BT_WAVE=1 BT_ONLY=waveBase BT_WINDOW=750 BT_NO_LOG=1。
+function waveBase(m: ReturnType<typeof metrics>, _stopPct?: number, id?: string): Signal | null {
+  if (m.c < 4 || m.amountWan == null || m.amountWan < 3000 || m.isST === true) return null;
+  const f = waveFacOf(id, m.date);
+  if (!f) return null;
+  const buy = m.prev;
+  return { buy, stop: buy * 0.9, sell: buy * 1.25, score: f.score };
+}
+
 /** 趋势回踩：20 日涨 10%~40%，60 日至少 5%，今天跌 0~4%，买在昨收。 */
 function trend(m: ReturnType<typeof metrics>, stopPct?: number): Signal | null {
   if (m.d20 == null || m.d60 == null) return null;
@@ -1683,6 +1778,11 @@ const STRATEGIES: Record<string, { label: string; fn: StrategyFn; hold?: number 
   ...(process.env.BT_MLEXCL === "1"
     ? { valueMlExcl: { label: "低估值·剔ML最差50", fn: valueMlExcl, hold: holdOf("value") } }
     : {}),
+  // 野哥·低位波段（2026-12-09 预登记，见 waveBase 函数头注释）。默认不注册：
+  // 跑法 BT_WAVE=1 BT_ONLY=waveBase。
+  ...(process.env.BT_WAVE === "1"
+    ? { waveBase: { label: "野哥·低位波段", fn: waveBase, hold: 40 } }
+    : {}),
   // 低频家族（2026-11-09 预登记，详见 buildSlowFactorMaps 头注释）：经典慢信号
   // 首次上判决台——动量/52 周高点/低波动/动量×价值，统一 40 个交易日持有、
   // 止损 −10%、止盈 +25%。跑法：BT_LOWFREQ=1 BT_AVOID_LHB=1 BT_WINDOW=750 BT_NO_LOG=1。
@@ -2114,6 +2214,7 @@ async function main() {
   buildPePctMap(); // 个股自身 PE 历史分位（relValPersist 用，无前视）
   buildSlowFactorMaps(klines); // 低频慢因子（动量/52周高点/波动，BT_LOWFREQ 家族用）
   buildThemeHeatMap(klines); // 题材热度（概念板当日涨停数，热点事件族用）
+  buildWaveMap(klines); // 野哥波段形态（低位/启动/回踩观察点，BT_WAVE 家族用）
   const useTurnoverGate = Object.keys(floatCapMap).length > 0 && process.env.BT_TURNOVER !== "0";
   if (useTurnoverGate) {
     console.log(`流通市值缓存 ${Object.keys(floatCapMap).length} 条，放量突破的换手率闸已启用（≥2%）\n`);
