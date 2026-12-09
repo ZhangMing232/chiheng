@@ -50,7 +50,7 @@ const PAGES = [
   "/strategies/signals", "/strategies/manage", "/strategies/autopsy", "/strategies/genome",
   "/strategies/tracking", "/arena/signals", "/arena/autopsy",
   // 个股 + AI（pinned 在侧栏底部）
-  "/symbol", "/ai", "/ai/config", "/ai/rules", "/ai/usage",
+  "/symbol", "/ai", "/ai/chat", "/ai/agent", "/ai/config", "/ai/rules", "/ai/usage",
   // 旧书签重定向不断链：每次信息架构合并留代表验不断链
   // （/screener /positions 10-21 策略区、/signals /calendar 10-21 复盘区、
   //   /review/flow/stocks 11-11 资金流向拆回平级、/debate 10-26 研究区、
@@ -66,7 +66,7 @@ const PAGES = [
 // 这类）不在侧栏里，靠页面内 tab 条跳转，整页加载那步（步骤 2）已经覆盖过。
 // /studio、/research 2026-11-11 从侧栏收掉（只留直链），不该再放进这一组——
 // 放进来必然「导航里找不到链接」，白占一个 fail。
-const NAV_PAGES = ["/today", "/butler", "/watch", "/cycle", "/flow", "/youzi", "/themes", "/huiyan", "/rs", "/interval", "/strategies/screener", "/factors", "/my-stocks", "/backtest", "/ai"];
+const NAV_PAGES = ["/today", "/watch", "/cycle", "/flow", "/youzi", "/themes", "/rs", "/interval", "/strategies/screener", "/factors", "/my-stocks", "/backtest", "/ai"];
 
 /** 等 fn 返回非 undefined 值，超时抛错 */
 async function waitFor(fn, { timeoutMs = 15000, stepMs = 250 } = {}) {

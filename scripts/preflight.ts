@@ -432,11 +432,23 @@ async function checkAll(): Promise<{ checks: Check[]; trading: boolean; level: L
       }
       const [dom, n] = [...counts.entries()].sort((a, b) => b[1] - a[1])[0] ?? ["?", 0];
       const ratio = n / files.length;
+      // 盲区修复（2026-12-09）：众数口径看不出「全体落后一天」（5088 只齐刷刷停在
+      // 12-07 它照样报 ok）。对照 index-closes 的最近已收交易日——落后就是不新鲜。
+      let expectDate = dom;
+      try {
+        const ic = JSON.parse(await readFile(join("data", "index-closes.json"), "utf8")) as { date: string }[];
+        const todayStr = shanghaiDate(Date.now());
+        const past = ic.map((x) => x.date).filter((d) => d < todayStr);
+        if (past.length) expectDate = past[past.length - 1]!;
+      } catch {
+        /* 读不到交易日历就退回众数口径 */
+      }
+      const freshOk = ratio >= 0.8 && dom >= expectDate;
       checks.push({
         name: "K 线新鲜度",
-        level: ratio >= 0.8 ? "ok" : "warn",
-        value: `${n}/${files.length} 只的末根是 ${dom}（${(ratio * 100).toFixed(0)}%）`,
-        fix: ratio < 0.8 ? "全池刷新没刷动（限流？）：node --experimental-strip-types --import ./scripts/alias.mjs scripts/refresh-kline.ts" : undefined,
+        level: freshOk ? "ok" : "warn",
+        value: `${n}/${files.length} 只的末根是 ${dom}（${(ratio * 100).toFixed(0)}%）${dom < expectDate ? `，应到 ${expectDate}` : ""}`,
+        fix: freshOk ? undefined : "全池刷新没刷动（限流？）：node --experimental-strip-types --import ./scripts/alias.mjs scripts/refresh-kline.ts",
       });
     }
 

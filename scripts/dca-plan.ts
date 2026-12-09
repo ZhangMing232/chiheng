@@ -13,6 +13,7 @@
  * 用法：node --experimental-strip-types --import ./scripts/alias.mjs scripts/dca-plan.ts
  */
 import { readFileSync, writeFileSync, readdirSync } from "node:fs";
+import { irr } from "./lib/irr.ts";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -28,17 +29,6 @@ function load(code: string): Bar[] {
 }
 function years(a: string, z: string): number {
   return (new Date(z).getTime() - new Date(a).getTime()) / (365.25 * 86400_000);
-}
-/** 二分求IRR：每月投入为负现金流，期末市值为正。 */
-function irr(flows: { t: number; amt: number }[]): number | null {
-  const npv = (r: number) => flows.reduce((s, f) => s + f.amt / Math.pow(1 + r, f.t), 0);
-  let lo = -0.999, hi = 2;
-  if (npv(lo) * npv(hi) > 0) return null;
-  for (let i = 0; i < 120; i++) {
-    const mid = (lo + hi) / 2;
-    if (npv(lo) * npv(mid) <= 0) hi = mid; else lo = mid;
-  }
-  return (lo + hi) / 2;
 }
 
 /** 对一段bars做月定投1000，返回{irr年化,最大回撤,期末市值,投入}。 */

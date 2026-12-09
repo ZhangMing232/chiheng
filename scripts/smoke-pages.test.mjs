@@ -61,7 +61,7 @@ const SKIP_WITH_REASON = {
 };
 
 /** 每个合并动作留一个重定向代表，验旧书签不断链。 */
-const BOOKMARK_SAMPLES = ["/screener", "/positions", "/signals", "/calendar", "/review/flow/stocks", "/debate", "/hotmoney", "/brief", "/grid", "/ladder", "/flow/hot"];
+const BOOKMARK_SAMPLES = ["/screener", "/positions", "/signals", "/calendar", "/review/flow/stocks", "/debate", "/hotmoney", "/brief", "/grid", "/ladder", "/flow/hot", "/butler"];
 
 // ── 从 routeTree.gen.ts 的 import 清单推全部路由 URL ──────────────────────
 function routeUrls() {

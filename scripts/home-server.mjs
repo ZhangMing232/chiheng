@@ -977,7 +977,7 @@ function runDcaPlan() {
   if (existsSync(stampPath)) return;
   dcaPlanRunning = true;
   const spawnStep = (script, args = []) =>
-    new Promise<number>((resolve) => {
+    new Promise((resolve) => {
       const child = spawn(
         process.execPath,
         ["--experimental-strip-types", "--import", "./scripts/alias.mjs", script, ...args],

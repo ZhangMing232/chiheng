@@ -39,6 +39,46 @@ type LastList = { date: string; codes: string[] };
 
 const LAST_LIST = join("data", "signals", "buys-last-list.json");
 
+const stampPath = (day: string) => join("data", "signals", `buys-pushed-${day}.stamp`);
+type Stamp = { sent: boolean; attempts: number; lastAt: string };
+
+/** 读当日 stamp。兼容旧格式（裸 ISO 时间串 = 当年「推送成功才写」的印记，等价 sent）。 */
+function readStamp(day: string): Stamp | null {
+  try {
+    const raw = JSON.parse(readFileSync(stampPath(day), "utf8")) as unknown;
+    if (typeof raw === "string") return { sent: true, attempts: 1, lastAt: raw };
+    return raw as Stamp;
+  } catch {
+    return null;
+  }
+}
+
+function writeStamp(day: string, sent: boolean): void {
+  const prev = readStamp(day);
+  const s: Stamp = {
+    sent: sent || prev?.sent === true,
+    attempts: (prev?.attempts ?? 0) + 1,
+    lastAt: new Date().toISOString(),
+  };
+  writeFileSync(stampPath(day), JSON.stringify(s, null, 2));
+}
+
+/**
+ * 当日去重（2026-12-09 修「358 次风暴」）：stamp 以前只写不读——9:26~12:00
+ * home-server 每分钟拉起一次，每分钟重发同一条，PushPlus 拒绝重复内容
+ * （日志里 358 次「Server-side validation error」就是拒重复），失败又不写
+ * 快照、下分钟再试，形成风暴。现在：sent=true 当天收工；失败保留重试但节流
+ * （15 分钟最多一次、每天最多 6 次）——「补推」还在，不再变成轰炸。
+ */
+function shouldSkip(day: string): boolean {
+  if (FORCE) return false;
+  const s = readStamp(day);
+  if (!s) return false;
+  if (s.sent) return true;
+  const lastAt = s.lastAt ? new Date(s.lastAt).getTime() : 0;
+  return s.attempts >= 6 || Date.now() - lastAt < 15 * 60_000;
+}
+
 /** 上海时间周一（1）~周日（7）。UTC+8。 */
 function shanghaiWeekday(): number {
   const d = new Date(Date.now() + 8 * 3600_000);
@@ -55,6 +95,13 @@ async function main() {
     return;
   }
   const day = reviewed.date;
+  // 去重键用**日历日**不用 reviewed.date：后者是信号日，9:26 审核落盘前后会翻天
+  // （实测同一天上午先写 12-08.stamp 再找 12-09.stamp，去重整个失效）。
+  const stampDay = new Date().toLocaleDateString("sv-SE");
+  if (shouldSkip(stampDay)) {
+    console.log(`[push-buys] 今日已推过或重试未到点，跳过`);
+    return;
+  }
 
   const candidates = (reviewed.signals ?? [])
     .filter((s) => s.verdict === "ok" && s.auctionPrice != null && s.auctionPrice > 0);
@@ -127,7 +174,7 @@ async function main() {
     brief.push("每天这条简报=系统在运转；名单有变化会另推详情。");
     const { sendPushPlus } = await import("../src/lib/market/push.ts");
     const sent = await sendPushPlus(`今日简报 ${day}`, brief.join("\n"), "txt");
-    if (sent) writeFileSync(join("data", "signals", `buys-pushed-${day}.stamp`), new Date().toISOString());
+    writeStamp(stampDay, sent);
     writeFileSync(LAST_LIST, JSON.stringify({ date: day, codes: todayCodes }, null, 2));
     console.log(`[push-buys] 轻量简报（名单未变），${sent ? "已推送" : "推送失败"}`);
     return;
@@ -230,10 +277,8 @@ async function main() {
     pushType === "weekly" ? `📅 本周底仓 ${day}` : `🟢 今日买单 ${day}`;
   const { sendPushPlus } = await import("../src/lib/market/push.ts");
   const sent = await sendPushPlus(title, lines.join("\n"), "txt");
-  if (sent) {
-    writeFileSync(LAST_LIST, JSON.stringify({ date: day, codes: todayCodes }, null, 2));
-    writeFileSync(join("data", "signals", `buys-pushed-${day}.stamp`), new Date().toISOString());
-  }
+  if (sent) writeFileSync(LAST_LIST, JSON.stringify({ date: day, codes: todayCodes }, null, 2));
+  writeStamp(stampDay, sent);
   console.log(`[push-buys] ${pushType}｜新增${added.length}移出${removed.length}｜${sent ? "已推送" : "推送失败"}`);
 }
 
