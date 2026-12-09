@@ -320,6 +320,81 @@ function waveFacOf(id: string | undefined, date: string): { score: number } | un
   return waveFacMap.get(id ?? "")?.get(date);
 }
 
+// ── 野哥补遗两族（2026-12-09 预登记，DECISIONS 当日条目）────────────────────
+// 状态层 maGlue：洗盘末期均线黏合后向上发散（「5/10/20/30 黏成一坨」）。
+// 出场层 dumpTop：出货两条件负对照（「位置到顶放巨量＋前期加速＋走不动」），
+// 预期稳定亏 = 回避清单有效。阈值见预登记，不许事后调。
+const glueFacMap = new Map<string, Map<string, { score: number }>>();
+const dumpFacMap = new Map<string, Map<string, { score: number }>>();
+
+function buildExtraMaps(klines: Map<string, Row[]>): void {
+  for (const [id, rows] of klines) {
+    if (rows.length < 300) continue;
+    const n = rows.length;
+    let s5 = 0, s10 = 0, s20 = 0, s30 = 0, sv20 = 0;
+    const hiQ: number[] = [], loQ: number[] = [];
+    const glueRing: boolean[] = []; // 近 3 日黏合标记
+    let gInner = glueFacMap.get(id);
+    let dInner = dumpFacMap.get(id);
+    for (let i = 1; i < n; i++) {
+      const r = rows[i]!;
+      s5 += r.c - (rows[i - 5]?.c ?? 0);
+      s10 += r.c - (rows[i - 10]?.c ?? 0);
+      s20 += r.c - (rows[i - 20]?.c ?? 0);
+      s30 += r.c - (rows[i - 30]?.c ?? 0);
+      sv20 += r.v - (rows[i - 20]?.v ?? 0);
+      while (hiQ.length && rows[hiQ[hiQ.length - 1]]!.h <= r.h) hiQ.pop();
+      hiQ.push(i);
+      while (loQ.length && rows[loQ[loQ.length - 1]]!.l >= r.l) loQ.pop();
+      loQ.push(i);
+      while (hiQ[0]! <= i - 250) hiQ.shift();
+      while (loQ[0]! <= i - 250) loQ.shift();
+      if (i < 255) continue;
+
+      const prev = rows[i - 1]!.c;
+      const chg = (r.c / prev - 1) * 100;
+      const avg20v = sv20 / 20;
+      const hi250 = rows[hiQ[0]!]!.h;
+      const lo250 = rows[loQ[0]!]!.l;
+      const range = hi250 - lo250;
+      if (!(range > 0)) continue;
+      const pos = (r.c - lo250) / range;
+
+      const ma5 = s5 / 5, ma10 = s10 / 10, ma20 = s20 / 20, ma30 = s30 / 30;
+      const mas = [ma5, ma10, ma20, ma30];
+      const meanMa = (ma5 + ma10 + ma20 + ma30) / 4;
+      const spread = (Math.max(...mas) - Math.min(...mas)) / (meanMa || 1);
+      const glued = meanMa > 0 && spread <= 0.02;
+      glueRing.push(glued);
+      if (glueRing.length > 3) glueRing.shift();
+
+      // maGlue：位置低 + 3 日黏合 + 今发散（站上四均线、涨 ≥2%、量 ≥1.2×）
+      if (
+        pos <= 0.5 && glueRing.length === 3 && glueRing.every(Boolean) &&
+        r.c > Math.max(...mas) && chg >= 2 && avg20v > 0 && r.v >= 1.2 * avg20v
+      ) {
+        if (!gInner) { gInner = new Map(); glueFacMap.set(id, gInner); }
+        gInner.set(r.date, { score: -spread }); // 越黏越优（score 越大越好 → 取负）
+      }
+
+      // dumpTop：位置到顶 + 巨量 + 前期加速 + 走不动
+      const d60 = (r.c / rows[i - 60]!.c - 1) * 100;
+      if (pos >= 0.8 && avg20v > 0 && r.v >= 2.5 * avg20v && d60 >= 50 && chg <= 1) {
+        if (!dInner) { dInner = new Map(); dumpFacMap.set(id, dInner); }
+        dInner.set(r.date, { score: d60 });
+      }
+    }
+  }
+  console.log(`野哥补遗因子完成（黏合 ${glueFacMap.size} 只 / 出货 ${dumpFacMap.size} 只有合格日）`);
+}
+
+function glueFacOf(id: string | undefined, date: string): { score: number } | undefined {
+  return glueFacMap.get(id ?? "")?.get(date);
+}
+function dumpFacOf(id: string | undefined, date: string): { score: number } | undefined {
+  return dumpFacMap.get(id ?? "")?.get(date);
+}
+
 /** 低频家族统一执行骨架（预登记，五个策略共用，参数只定一次不再调）：
  *  昨收限价买 · 止损 −10%（40 天持有给点呼吸空间，比短持有 −8% 宽一档）·
  *  止盈 +25%（让赢家跑）· 持有 40 个交易日（≈ 两个月，低频口径）。 */
@@ -1142,6 +1217,24 @@ function waveBase(m: ReturnType<typeof metrics>, _stopPct?: number, id?: string)
   return { buy, stop: buy * 0.9, sell: buy * 1.25, score: f.score };
 }
 
+/** 状态层：洗盘末期均线黏合后发散（预登记实验 A）。 */
+function maGlue(m: ReturnType<typeof metrics>, _stopPct?: number, id?: string): Signal | null {
+  if (m.c < 4 || m.amountWan == null || m.amountWan < 3000 || m.isST === true) return null;
+  const f = glueFacOf(id, m.date);
+  if (!f) return null;
+  const buy = m.prev;
+  return { buy, stop: buy * 0.9, sell: buy * 1.25, score: f.score };
+}
+
+/** 出场层负对照：出货两条件成立的日子买入，预期稳定亏 = 回避清单有效（实验 B）。 */
+function dumpTop(m: ReturnType<typeof metrics>, _stopPct?: number, id?: string): Signal | null {
+  if (m.c < 4 || m.amountWan == null || m.amountWan < 3000 || m.isST === true) return null;
+  const f = dumpFacOf(id, m.date);
+  if (!f) return null;
+  const buy = m.prev;
+  return { buy, stop: buy * 0.9, sell: buy * 1.25, score: f.score };
+}
+
 /** 趋势回踩：20 日涨 10%~40%，60 日至少 5%，今天跌 0~4%，买在昨收。 */
 function trend(m: ReturnType<typeof metrics>, stopPct?: number): Signal | null {
   if (m.d20 == null || m.d60 == null) return null;
@@ -1781,7 +1874,11 @@ const STRATEGIES: Record<string, { label: string; fn: StrategyFn; hold?: number 
   // 野哥·低位波段（2026-12-09 预登记，见 waveBase 函数头注释）。默认不注册：
   // 跑法 BT_WAVE=1 BT_ONLY=waveBase。
   ...(process.env.BT_WAVE === "1"
-    ? { waveBase: { label: "野哥·低位波段", fn: waveBase, hold: 40 } }
+    ? {
+        waveBase: { label: "野哥·低位波段", fn: waveBase, hold: 40 },
+        maGlue: { label: "野哥·均线黏合", fn: maGlue, hold: 40 },
+        dumpTop: { label: "野哥·出货两条件(负)", fn: dumpTop, hold: 40 },
+      }
     : {}),
   // 低频家族（2026-11-09 预登记，详见 buildSlowFactorMaps 头注释）：经典慢信号
   // 首次上判决台——动量/52 周高点/低波动/动量×价值，统一 40 个交易日持有、
@@ -2215,6 +2312,7 @@ async function main() {
   buildSlowFactorMaps(klines); // 低频慢因子（动量/52周高点/波动，BT_LOWFREQ 家族用）
   buildThemeHeatMap(klines); // 题材热度（概念板当日涨停数，热点事件族用）
   buildWaveMap(klines); // 野哥波段形态（低位/启动/回踩观察点，BT_WAVE 家族用）
+  buildExtraMaps(klines); // 野哥补遗（均线黏合状态层 / 出货两条件负对照）
   const useTurnoverGate = Object.keys(floatCapMap).length > 0 && process.env.BT_TURNOVER !== "0";
   if (useTurnoverGate) {
     console.log(`流通市值缓存 ${Object.keys(floatCapMap).length} 条，放量突破的换手率闸已启用（≥2%）\n`);
