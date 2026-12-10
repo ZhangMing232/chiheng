@@ -114,26 +114,6 @@ function PxIcon({ kind, color }: { kind: "rocket" | "blade" | "shield"; color: s
 }
 
 
-/**
- * 一天的时间轴：每一段写清「什么时候发生、数据什么时候到位」。
- *
- * 为什么要有这个：/today 上同时摆着三种时态的数据——
- *   昨天的落档（15:12 写入，今天开盘才可买）
- *   今早的竞价审核（09:26 写入，决定挂什么价）
- *   盘中的资金（约 1 分钟一更）
- * 不标时间，用户会以为「买 244.80」是现在能挂的价，其实那是今早 9:26 的竞价价。
- *
- * 所以每个节点写两行：上面是动作（几点干什么），下面是数据（几点到哪份文件）。
- */
-const DAY_STAGES = [
-  { key: "pre", at: "09:15", action: "集合竞价开始", data: "盘中三池开始每 3 分钟采" },
-  { key: "auction", at: "09:26", action: "竞价审核 → 定买价", data: "reviewed.json 落盘" },
-  { key: "live", at: "09:30", action: "开盘，按价挂单", data: "竞价价即开盘价" },
-  { key: "live", at: "15:00", action: "收盘", data: "盘中数据作废，等定盘" },
-  { key: "post", at: "15:12", action: "收盘封印", data: "涨停池 / K线落档" },
-  { key: "post", at: "15:15", action: "算明天", data: "题材热度 / 监管雷达" },
-  { key: "post", at: "次日 09:20", action: "推送明天买什么", data: "读昨日落档" },
-];
 
 /** 上海时间 0-1439 分钟数。全仓只认上海时间（session.ts 同口径），不用浏览器本地时区。 */
 function shanghaiMinutes(): number {
@@ -141,44 +121,6 @@ function shanghaiMinutes(): number {
   const [h, m] = fmt.format(new Date()).split(":").map(Number);
   return h * 60 + m;
 }
-
-/** 现在处在一天的哪一段。用来在时间轴上高亮，并决定「现在」区该怎么说。 */
-function stageNow(): { key: string; label: string; hint: string } {
-  const hm = shanghaiMinutes();
-  if (hm < 9 * 60 + 15) return { key: "pre", label: "盘前", hint: "还没有竞价价，矩阵里是待开盘" };
-  if (hm < 9 * 60 + 30) return { key: "auction", label: "竞价中", hint: "9:26 审核刚出，价还会跳" };
-  if (hm < 15 * 60) return { key: "live", label: "盘中", hint: "挂单价=今早竞价价，成交与否看现价" };
-  return { key: "post", label: "盘后", hint: "今天已经结束，下面是明天的依据" };
-}
-
-function StageBar({ now }: { now: string }) {
-  const st = stageNow();
-  return (
-    <div className="px-mod4 border border-line bg-surface px-4 py-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <span className="px-num text-[12px] tracking-widest text-brand">DAY // TIMELINE</span>
-        <span className="px-num text-[12px] text-muted">
-          数据现状 {now} · 下面每块都标了它是什么时候的
-        </span>
-      </div>
-      <div className="mt-2 grid gap-x-4 gap-y-2 sm:grid-cols-3 lg:grid-cols-7">
-        {DAY_STAGES.map((s) => {
-          const on = s.key === st.key;
-          return (
-            <div key={s.at} className={"min-w-0 border-l-2 pl-2 " + (on ? "border-brand" : "border-line")}>
-              <div className={"px-num text-[12px] tracking-wider " + (on ? "text-brand" : "text-muted")}>
-                {s.at}{on ? " ← 现在" : ""}
-              </div>
-              <div className={"text-[13px] leading-snug " + (on ? "font-medium text-fg" : "text-muted")}>{s.action}</div>
-              <div className="px-num mt-0.5 text-[12px] leading-snug text-muted">{s.data}</div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
 
 /**
  * 分区头：每块内容属于「什么时候的数据」，一句话说清这区该不该动手。
@@ -609,7 +551,6 @@ function DecisionPage() {
           <span className="px-num text-[14px] tracking-widest text-warn">02 情绪周期 · 主线</span>
           <span className="px-num ml-3 text-[12px] text-muted">涨停情绪 / 昨日题材主线</span>
         </div>
-        <StageBar now={`${pool?.date ?? "—"} ${pool?.sealed ? "收盘封印" : "盘中未定"}`} />
 
         {/* ── 指标带：等宽大数字 ── */}
         <div className="grid grid-cols-3 gap-px overflow-hidden border border-line bg-line sm:grid-cols-6">
