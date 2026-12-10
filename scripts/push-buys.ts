@@ -115,7 +115,14 @@ async function main() {
     undefined,
     { skipTimeCheck: true }, // 推的是「开盘后执行」的计划，非实时下单；其余规则全挡
   );
-  const buys = valid;
+  // 已持仓挡（2026-12-10 用户点破「买过就不重复挂」）：账本未结的票不进今日挂单。
+  const { heldCodes } = await import("./lib/held.ts");
+  const held = await heldCodes();
+  const heldBuys = valid.filter((s) => held.has(s.code));
+  const buys = valid.filter((s) => !held.has(s.code));
+  if (heldBuys.length) {
+    console.log(`[push-buys] 已持仓挡 ${heldBuys.length} 只：${heldBuys.map((s) => s.name).join("、")}`);
+  }
   if (rejected.length) {
     console.log(`[push-buys] 规则闸门挡掉 ${rejected.length} 只：` +
       rejected.map((r) => `${r.signal.name}(${r.reasons.join(",")})`).join("; "));

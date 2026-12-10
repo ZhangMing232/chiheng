@@ -54,10 +54,15 @@ function buildReturnSeries(members: Set<string> | null): Map<string, number> {
   return mean;
 }
 
-/** 累计收益：从 date 起 n 个交易日（含当日涨幅的次日往后数 n 根）。 */
+/** 累计收益：从 date 起 n 个交易日。观点日不在交易日序列（周末/晚间文章）时
+ *  顺延到下一交易日（周日晚的文章＝周一盘前观点）。没走完不给数。 */
 function cum(series: Map<string, number>, dates: string[], from: string, n: number): number | null {
-  const i = dates.indexOf(from);
-  if (i < 0 || i + n >= dates.length) return null; // 没走完不给数
+  let i = dates.indexOf(from);
+  if (i < 0) {
+    i = dates.findIndex((d) => d > from); // 顺延到下一交易日
+    if (i < 0) return null;
+  }
+  if (i + n >= dates.length) return null;
   let acc = 1;
   for (let k = i + 1; k <= i + n; k++) acc *= 1 + (series.get(dates[k]!) ?? 0);
   return acc - 1;

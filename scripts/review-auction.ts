@@ -16,6 +16,7 @@
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { legOf, orderFieldsOf, type Leg } from "./lib/signal-legs.ts";
 import { boardLimitPct } from "@/lib/market/short-forms";
+import { heldCodes } from "./lib/held.ts";
 
 const DATA = process.env.CHIHENG_DATA_DIR ?? "data";
 
@@ -254,9 +255,14 @@ async function main() {
     {
       const fmt = (r: (typeof reviewed)[number], mark: string) =>
         `${mark} ${r.name} ${r.code} | ${orderFieldsOf({ ...r, auctionPrice: r.auctionPrice, atrPct: atrMap.get(r.id) ?? null })} | 竞价${r.auctionPrice} ${gapText(r)}`;
-      const lok = longRows.filter((r) => r.verdict === "ok");
-      const lwarn = longRows.filter((r) => r.verdict === "warn");
-      const lskip = longRows.filter((r) => r.verdict === "skip");
+      // 已持仓挡（2026-12-10 用户点破「买过就不重复挂」）：账本未结的票不重复挂——
+      // 挑战者线早有这道挡，推送层今天才接上。已持有的只报名单，不报挂单行。
+      const held = await heldCodes();
+      const heldRows = longRows.filter((r) => held.has(r.code));
+      const freshRows = longRows.filter((r) => !held.has(r.code));
+      const lok = freshRows.filter((r) => r.verdict === "ok");
+      const lwarn = freshRows.filter((r) => r.verdict === "warn");
+      const lskip = freshRows.filter((r) => r.verdict === "skip");
       const lines = [
         ...lok.slice(0, 10).map((r) => fmt(r, "🟢")),
         ...lwarn.slice(0, 10).map((r) => fmt(r, "🟡")),
@@ -270,7 +276,8 @@ async function main() {
         dayLine,
         ...marketLines,
         "──────────────────",
-        ...(lines.length ? lines : ["今天没有到买点的中长线票——不买就是今天的操作。"]),
+        ...(lines.length ? lines : ["今天没有可新挂的中长线票——不买就是今天的操作。"]),
+        ...(heldRows.length ? [`🔒 已持有 ${heldRows.length} 只（不重复挂）：${heldRows.map((r) => r.name).join("、")}`] : []),
         ...(lskip.length ? [`⚪ ${lskip.length} 只竞价数据缺失没审成（不是没信号）`] : []),
         "──────────────────",
         "怎么走：买入日算第 1 日，行末「走 第N日」那天收盘卖；止损/目标先到先走 · 买入当天不卖",
@@ -284,9 +291,11 @@ async function main() {
     {
       const fmt = (r: (typeof reviewed)[number], mark: string) =>
         `${mark} ${r.name} ${r.code}｜${r.reason.slice(0, 24)}｜${orderFieldsOf({ ...r, auctionPrice: r.auctionPrice, atrPct: atrMap.get(r.id) ?? null })} | 竞价${r.auctionPrice} ${gapText(r)}`;
-      const sok = shortRows.filter((r) => r.verdict === "ok");
-      const swarn = shortRows.filter((r) => r.verdict === "warn");
-      const sskip = shortRows.filter((r) => r.verdict === "skip");
+      const heldS = shortRows.filter((r) => held.has(r.code));
+      const freshS = shortRows.filter((r) => !held.has(r.code));
+      const sok = freshS.filter((r) => r.verdict === "ok");
+      const swarn = freshS.filter((r) => r.verdict === "warn");
+      const sskip = freshS.filter((r) => r.verdict === "skip");
       const lines = [
         ...sok.slice(0, 8).map((r) => fmt(r, "🟢")),
         ...swarn.slice(0, 5).map((r) => fmt(r, "🟡")),
@@ -302,6 +311,7 @@ async function main() {
         dayLine,
         "──────────────────",
         ...(lines.length ? lines : ["今日无短线候选：题材没烧（≥3 只涨停的概念板为 0）或热题材都已启动。"]),
+        ...(heldS.length ? [`🔒 已持有 ${heldS.length} 只（不重复挂）：${heldS.map((r) => r.name).join("、")}`] : []),
         ...(sskip.length ? [`⚪ ${sskip.length} 只竞价数据缺失没审成（不是没信号）`] : []),
         "──────────────────",
         "题材补涨＝昨日热题材里还没动的票，赌浪拍到头上。",
