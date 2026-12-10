@@ -1574,8 +1574,20 @@ export const getRegimeThermometer = createServerFn({ method: "GET" }).handler(as
   }
 });
 
-/** 策略战绩（data/daily-candidates.json 的 performance）——首屏「为什么推这只」的论据。 */
-export type StrategyPerf = { id: string; n: number; win: number; avg: number };
+/** 在跑的策略战绩：只取 daily-candidates.json 的 picks 里「实际有选股落档」的策略。
+ *  performance 里那些没有当日选股的策略不算在跑，不进首页战绩区。 */
+export type StrategyPerf = {
+  id: string;
+  /** 去掉状态后缀的干净名，如「低估值」「中期反转」 */
+  name: string;
+  /** 原始 key，如「低估值(审核通过)」 */
+  rawName: string;
+  n: number;
+  win: number;
+  avg: number;
+  /** 今日候选只数 */
+  picks: number;
+};
 export const getStrategyPerf = createServerFn({ method: "GET" }).handler(async (): Promise<{
   date: string;
   perfs: StrategyPerf[];
@@ -1584,10 +1596,20 @@ export const getStrategyPerf = createServerFn({ method: "GET" }).handler(async (
     const { readFile } = await import("node:fs/promises");
     const d = JSON.parse(await readFile(dataPath("data", "daily-candidates.json"), "utf8")) as {
       date?: string;
-      performance?: Record<string, { n: number; win: number; avg: number }>;
+      picks?: Record<string, {
+        历史战绩?: { n: number; win: number; avg: number };
+        候选?: unknown[];
+      }>;
     };
-    const perfs = Object.entries(d.performance ?? {}).map(([id, v]) => ({
-      id, n: v.n ?? 0, win: v.win ?? 0, avg: v.avg ?? 0,
+    // 只认 picks 里有选股记录的策略——这就是「在跑」的口径。
+    const perfs = Object.entries(d.picks ?? {}).map(([rawName, v]) => ({
+      id: rawName,
+      name: rawName.replace(/\(.*?\)/g, "").trim(),
+      rawName,
+      n: v?.历史战绩?.n ?? 0,
+      win: v?.历史战绩?.win ?? 0,
+      avg: v?.历史战绩?.avg ?? 0,
+      picks: Array.isArray(v?.候选) ? v.候选.length : 0,
     }));
     return { date: d.date ?? "", perfs };
   } catch {

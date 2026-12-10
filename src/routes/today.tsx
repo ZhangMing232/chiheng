@@ -488,18 +488,6 @@ function DecisionPage() {
           </div>
           <p className="mt-2 max-w-[70ch] text-[13px] leading-relaxed text-fg">{mode.action}</p>
 
-          {/* 该做 / 不该做：来自策略决策引擎，不再页面写死 */}
-          <div className="mt-3 grid gap-2 border border-line bg-surface2 px-3 py-2.5 sm:grid-cols-2">
-            <div className="text-[12px] leading-relaxed">
-              <span className="px-num tracking-widest text-up">DO // 该做</span>
-              <ul className="mt-1 list-inside list-disc text-fg">{mode.do.map((d, i) => <li key={i}>{d}</li>)}</ul>
-            </div>
-            <div className="text-[12px] leading-relaxed">
-              <span className="px-num tracking-widest text-down">DONT // 不做</span>
-              <ul className="mt-1 list-inside list-disc text-muted">{mode.dont.map((d, i) => <li key={i}>{d}</li>)}</ul>
-            </div>
-          </div>
-
           {mode.key === "attack_signal" ? (
             /* 有 t≥2 信号：过判决的真机会，顶到最前 */
             <div className="mt-3 border border-brand/50 bg-surface2 px-3 py-3">
@@ -608,50 +596,36 @@ function DecisionPage() {
           )}
         </div>
 
-        {/* ── ② 策略战绩：为什么推这只——策略和推荐放一块看 ── */}
-        <div className="px-mod4 border border-line bg-surface px-4 py-3">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <div>
-              <span className="px-num text-[12px] tracking-widest text-brand">EVIDENCE // 策略战绩</span>
-              <span className="ml-2 text-[13px] text-muted">策略的最终产出就是上面的推荐——战绩是它的论据</span>
-            </div>
-            <Link to="/strategies/positions" className={scopeNoteLinkClass}>持仓与收益明细 →</Link>
-          </div>
-          <div className="mt-2 grid gap-px overflow-hidden border border-line bg-line sm:grid-cols-2 lg:grid-cols-3">
-            {/* 低估值：今天竞价买单的主策略，唯一实盘为正，单独高亮 */}
-            <div className="bg-surface px-3 py-2.5">
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="text-[13px] font-semibold">低估值竞价买单</span>
-                <span className="px-st ok">当前主推</span>
+        {/* ── ② 策略战绩：只显示在跑的（当日有选股落档）策略 ── */}
+        {(perf?.perfs?.length ?? 0) > 0 ? (
+          <div className="px-mod4 border border-line bg-surface px-4 py-3">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <div>
+                <span className="px-num text-[12px] tracking-widest text-brand">EVIDENCE // 在跑策略战绩</span>
+                <span className="ml-2 text-[13px] text-muted">当日有选股落档的策略 · 战绩是它的论据</span>
               </div>
-              <div className="px-num mt-1.5 text-lg font-bold text-up">+3.33pp<span className="ml-1 text-[12px] font-normal text-muted">/20笔实盘</span></div>
-              <div className="px-num mt-1 text-[12px] text-muted">唯一实盘为正 · 竞价价可成交 · 9:26 审核后挂单</div>
+              <Link to="/strategies/positions" className={scopeNoteLinkClass}>持仓与收益明细 →</Link>
             </div>
-            {/* 其它策略：来自 daily-candidates 的真实战绩 */}
-            {(perf?.perfs ?? []).map((p) => {
-              const idMap: Record<string, string> = { value: "低估值", rebound: "中期反转", trend: "趋势回踩", breakout: "放量突破", early: "启动前期", relay: "题材补涨" };
-              // performance.win 本身就是胜率百分数（如 46 = 46%），不是胜的笔数——
-              // 曾误当笔数算 win/n 得到 123%，这里直接用。
-              const winPct = Math.round(p.win);
-              const positive = p.avg > 0;
-              return (
-                <div key={p.id} className="bg-surface px-3 py-2.5">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="text-[13px] font-semibold">{idMap[p.id] ?? p.id}</span>
-                    <span className={"px-num text-[12px] " + (positive ? "text-up" : "text-down")}>{p.n} 笔</span>
+            <div className="mt-2 grid gap-px overflow-hidden border border-line bg-line sm:grid-cols-2 lg:grid-cols-3">
+              {perf!.perfs.map((p) => {
+                const positive = p.avg > 0;
+                const winPct = Math.round(p.win);
+                return (
+                  <div key={p.id} className="bg-surface px-3 py-2.5">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-[13px] font-semibold">{p.name}</span>
+                      <span className="px-num text-[12px] text-muted">今日 {p.picks} 只</span>
+                    </div>
+                    <div className={"px-num mt-1.5 text-lg font-bold " + (positive ? "text-up" : "text-down")}>
+                      {p.avg >= 0 ? "+" : ""}{p.avg.toFixed(2)}%<span className="ml-1 text-[12px] font-normal text-muted">/笔</span>
+                    </div>
+                    <div className="px-num mt-1 text-[12px] text-muted">胜率 {winPct}% · {p.n} 笔 · {p.rawName}</div>
                   </div>
-                  <div className={"px-num mt-1.5 text-lg font-bold " + (positive ? "text-up" : "text-down")}>
-                    {p.avg >= 0 ? "+" : ""}{p.avg.toFixed(2)}%<span className="ml-1 text-[12px] font-normal text-muted">/笔</span>
-                  </div>
-                  <div className="px-num mt-1 text-[12px] text-muted">胜率 {winPct}% · {positive ? "正期望" : "负期望"}</div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
-          <div className="mt-2 text-[12px] leading-relaxed text-muted">
-            // 低估值竞价买单是唯一「实盘为正 + 下单价能成交」的策略，故推它；其余多为负期望。战绩按账本已平仓、扣费后计算。打板的 t=11.5 是纸面回测（假设盘后买入，A股做不到），已废弃。
-          </div>
-        </div>
+        ) : null}
 
         {/* ── ③ 前瞻自证：当时说了什么 → 次日真涨没涨（只留核心落档对照+命中率）── */}
         <div id="proof" className="px-mod4 border border-line bg-surface px-4 py-3">
