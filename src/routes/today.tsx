@@ -442,6 +442,11 @@ function DecisionPage() {
     <>
     <Frame wide>
       <div className="px-noise flex flex-col gap-3">
+        {/* ═══ 01 今日简况 ═══ */}
+        <div className="border-b border-line pb-2 pt-1">
+          <span className="px-num text-[14px] tracking-widest text-brand">01 今日简况</span>
+          <span className="px-num ml-3 text-[12px] text-muted">当前打法 · 一句话结论 · 前瞻命中</span>
+        </div>
         {/* ── 顶栏：阶段 + 当前模式（熊市=竞价买单 / 牛市=拿住）── */}
         <div className="px-mod4 flex flex-wrap items-center justify-between gap-3 border border-line bg-surface px-4 py-3">
           <div className="flex flex-wrap items-baseline gap-3">
@@ -596,6 +601,133 @@ function DecisionPage() {
           )}
         </div>
 
+
+        {/* ═══ 02 情绪周期 · 主线 ═══ */}
+        <div className="border-b border-line pb-2 pt-1">
+          <span className="px-num text-[14px] tracking-widest text-warn">02 情绪周期 · 主线</span>
+          <span className="px-num ml-3 text-[12px] text-muted">涨停情绪 / 昨日题材主线</span>
+        </div>
+        <StageBar now={`${pool?.date ?? "—"} ${pool?.sealed ? "收盘封印" : "盘中未定"}`} />
+
+        {/* ── 指标带：等宽大数字 ── */}
+        <div className="grid grid-cols-3 gap-px overflow-hidden border border-line bg-line sm:grid-cols-6">
+          {[
+            { label: "涨停", value: String(limitUpCount), delta: prev ? delta(limitUpCount, prev.yTotal) : null, tone: "text-fg" },
+            { label: "连板", value: String(ladderCount), delta: prev ? delta(ladderCount, prev.yLadder) : null, tone: "text-fg" },
+            { label: "最高板", value: String(maxStreak), delta: prev ? delta(maxStreak, prev.yTop) : null, tone: "text-brand" },
+            { label: "炸板率", value: breakRate != null ? `${(breakRate * 100).toFixed(0)}%` : "—", delta: null, tone: "text-warn" },
+            { label: "封板率", value: sealRate != null ? `${(sealRate * 100).toFixed(0)}%` : "—", delta: null, tone: "text-fg" },
+            { label: "涨停情绪(当日)", value: mood.band, delta: null, tone: "text-warn" },
+          ].map((k) => (
+            <div key={k.label} className="relative bg-surface px-3 pb-3 pt-4">
+              <span className="px-ticks" aria-hidden="true" />
+              <div className="px-num text-[12px] tracking-widest text-muted">{k.label}</div>
+              <div className={"px-num px-chroma px-reel mt-1 text-4xl font-bold leading-none " + k.tone}>{k.value}</div>
+              {k.delta ? <div className="px-num mt-1 text-[12px] text-muted">较前值 {k.delta}</div> : null}
+            </div>
+          ))}
+        </div>
+
+        {/* 口径说明：/cycle 的「周期阶段」是另一套量纲。不写清楚，用户会拿
+            「今日情绪档 温和」去对「周期阶段 冰点」，以为同一个指标自相矛盾。 */}
+        <ScopeNote
+          label="今日情绪档"
+          link={
+            <Link to="/cycle" className={scopeNoteLinkClass}>
+              /cycle 周期阶段 →
+            </Link>
+          }
+          after="按 250 日温度分位算、只在收盘后更新；两边口径不同，同名的「冰点 / 退潮」定义也不同。"
+        >
+          {pool?.date ?? "—"} {pool?.sealed ? "收盘定格" : "盘中快取（收盘前还会变）"} ·
+          按炸板率 / 最高板 / 连板数的绝对阈值分五档；四条阈值都不命中就落默认「温和」，不是判出了温和。
+        </ScopeNote>
+
+        <ZoneHeader
+          no="①"
+          title="昨收依据"
+          when="昨日 15:10–15:15 写入"
+          canAct={false}
+          warn="说明昨天钱在哪个题材、哪些票触了异动线；它不进今天挂单价"
+        />
+
+        {/* ── 当日主线 + 题材强度（2026-11-12 从总览 / 搬回：合并时漏了这两块）── */}
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="px-slash">THEMES // STRENGTH</span>
+          <span className="px-st wait">昨日 15:10</span>
+          <span className="h-px flex-1 bg-line" />
+          <span className="px-num text-[12px] text-muted">涨停家数多的在前 · 龙头 = 板内涨幅最高且没涨停的那只</span>
+        </div>
+
+        <div className="px-mod4 grid gap-0 border border-line bg-surface md:grid-cols-[minmax(0,240px)_1fr]">
+          {/* 当日主线：只写一个答案，不给备选 */}
+          <div className="border-b border-line px-4 py-3 md:border-b-0 md:border-r">
+            <div className="px-num text-[12px] tracking-widest text-brand">MAIN_LINE</div>
+            {hotThemes[0] ? (
+              <>
+                <div className="mt-1 text-xl font-bold leading-tight">{hotThemes[0].name}</div>
+                <div className="px-num mt-1 text-3xl font-bold text-brand">{hotThemes[0].limitUp}<span className="ml-1 text-[12px] font-normal text-muted">涨停</span></div>
+                <div className="mt-1 text-[12px] text-muted">
+                  均涨 {hotThemes[0].avg >= 0 ? "+" : ""}{hotThemes[0].avg.toFixed(1)}% · 成员 {hotThemes[0].n}
+                  {hotThemes[0].leader ? <> · 龙头 {hotThemes[0].leader.id ? <StockName id={hotThemes[0].leader.id} name={hotThemes[0].leader.name} source={null} className="text-fg" /> : <b className="text-fg">{hotThemes[0].leader.name}</b>} {hotThemes[0].leader.chg >= 0 ? "+" : ""}{hotThemes[0].leader.chg.toFixed(1)}%</> : null}
+                </div>
+              </>
+            ) : (
+              <div className="mt-2 text-sm text-muted">今天没有烧起来的题材。</div>
+            )}
+          </div>
+
+          {/* 题材强度：一格一只涨停，横条按最强题材归一化 */}
+          <div className="px-4 py-3">
+            <div className="px-num mb-1 text-[12px] tracking-widest text-brand">STRENGTH</div>
+            {hotThemes.length === 0 ? (
+              <div className="py-2 text-sm text-muted">题材热度还没算（theme-heat 收盘后跑）。</div>
+            ) : (
+              hotThemes.map((t) => {
+                const max = Math.max(1, ...hotThemes.map((x) => x.limitUp));
+                return (
+                  <div key={t.name} className="flex items-center gap-3 border-b border-dashed border-line py-1.5 last:border-0">
+                    <span className="w-28 shrink-0 truncate text-sm">{t.name}</span>
+                    <span className="h-2 min-w-0 flex-1 bg-line">
+                      <span className="block h-full bg-brand" style={{ width: `${(t.limitUp / max) * 100}%` }} />
+                    </span>
+                    <span className="px-num w-8 shrink-0 text-right text-sm text-fg">{t.limitUp}</span>
+                    <span className="px-num w-24 shrink-0 truncate text-right text-[12px] text-muted">{t.leader?.id ? <StockName id={t.leader.id} name={t.leader.name} source={null} /> : (t.leader?.name ?? "—")}</span>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+
+        {/* ═══ 03 在跑策略 · 策略持仓 · 策略收益 ═══ */}
+        <div className="border-b border-line pb-2 pt-1">
+          <span className="px-num text-[14px] tracking-widest text-up">03 在跑策略 · 策略持仓 · 策略收益</span>
+          <span className="px-num ml-3 text-[12px] text-muted">战绩 / 挂单矩阵 / 执行纪律</span>
+        </div>
+
+        {/* 策略持仓摘要：账本未平仓的笔数 + 按策略分布；收益明细去持仓页看（口径统一，不在这里另算一套）。 */}
+        {(() => {
+          const openTrades = (journalDays ?? []).flatMap((d) => d.trades).filter((t) => t.exit == null && t.entry > 0);
+          const byStyle: Record<string, number> = {};
+          for (const t of openTrades) {
+            const k = t.style ?? "未分类";
+            byStyle[k] = (byStyle[k] ?? 0) + 1;
+          }
+          return (
+            <div className="px-mod4 flex flex-wrap items-center gap-x-4 gap-y-1 border border-line bg-surface px-4 py-2.5">
+              <span className="px-num text-[12px] tracking-widest text-brand">持仓</span>
+              <span className="px-num text-[13px] text-fg">未平仓 <b className="text-brand">{openTrades.length}</b> 笔</span>
+              {Object.entries(byStyle).map(([style, n]) => (
+                <span key={style} className="px-num text-[12px] text-muted">{style} {n}</span>
+              ))}
+              {openTrades.length === 0 ? <span className="px-num text-[12px] text-muted">账本无未平仓</span> : null}
+              <Link to="/strategies/positions" className={scopeNoteLinkClass}>持仓与收益明细 →</Link>
+            </div>
+          );
+        })()}
+
         {/* ── ② 策略战绩：只显示在跑的（当日有选股落档）策略 ── */}
         {(perf?.perfs?.length ?? 0) > 0 ? (
           <div className="px-mod4 border border-line bg-surface px-4 py-3">
@@ -671,42 +803,6 @@ function DecisionPage() {
             // 最近一期落档 {fp?.date ?? "—"} · 命中率须与全市场基准比才有意义；这里只展示自证，不构成推荐。
           </div>
         </div>
-
-        <StageBar now={`${pool?.date ?? "—"} ${pool?.sealed ? "收盘封印" : "盘中未定"}`} />
-
-        {/* ── 指标带：等宽大数字 ── */}
-        <div className="grid grid-cols-3 gap-px overflow-hidden border border-line bg-line sm:grid-cols-6">
-          {[
-            { label: "涨停", value: String(limitUpCount), delta: prev ? delta(limitUpCount, prev.yTotal) : null, tone: "text-fg" },
-            { label: "连板", value: String(ladderCount), delta: prev ? delta(ladderCount, prev.yLadder) : null, tone: "text-fg" },
-            { label: "最高板", value: String(maxStreak), delta: prev ? delta(maxStreak, prev.yTop) : null, tone: "text-brand" },
-            { label: "炸板率", value: breakRate != null ? `${(breakRate * 100).toFixed(0)}%` : "—", delta: null, tone: "text-warn" },
-            { label: "封板率", value: sealRate != null ? `${(sealRate * 100).toFixed(0)}%` : "—", delta: null, tone: "text-fg" },
-            { label: "涨停情绪(当日)", value: mood.band, delta: null, tone: "text-warn" },
-          ].map((k) => (
-            <div key={k.label} className="relative bg-surface px-3 pb-3 pt-4">
-              <span className="px-ticks" aria-hidden="true" />
-              <div className="px-num text-[12px] tracking-widest text-muted">{k.label}</div>
-              <div className={"px-num px-chroma px-reel mt-1 text-4xl font-bold leading-none " + k.tone}>{k.value}</div>
-              {k.delta ? <div className="px-num mt-1 text-[12px] text-muted">较前值 {k.delta}</div> : null}
-            </div>
-          ))}
-        </div>
-
-        {/* 口径说明：/cycle 的「周期阶段」是另一套量纲。不写清楚，用户会拿
-            「今日情绪档 温和」去对「周期阶段 冰点」，以为同一个指标自相矛盾。 */}
-        <ScopeNote
-          label="今日情绪档"
-          link={
-            <Link to="/cycle" className={scopeNoteLinkClass}>
-              /cycle 周期阶段 →
-            </Link>
-          }
-          after="按 250 日温度分位算、只在收盘后更新；两边口径不同，同名的「冰点 / 退潮」定义也不同。"
-        >
-          {pool?.date ?? "—"} {pool?.sealed ? "收盘定格" : "盘中快取（收盘前还会变）"} ·
-          按炸板率 / 最高板 / 连板数的绝对阈值分五档；四条阈值都不命中就落默认「温和」，不是判出了温和。
-        </ScopeNote>
 
         <ZoneHeader
           no="②"
@@ -860,63 +956,6 @@ function DecisionPage() {
         </div>
 
         <ZoneHeader
-          no="①"
-          title="昨收依据"
-          when="昨日 15:10–15:15 写入"
-          canAct={false}
-          warn="说明昨天钱在哪个题材、哪些票触了异动线；它不进今天挂单价"
-        />
-
-        {/* ── 当日主线 + 题材强度（2026-11-12 从总览 / 搬回：合并时漏了这两块）── */}
-        <div className="flex flex-wrap items-center gap-3">
-          <span className="px-slash">THEMES // STRENGTH</span>
-          <span className="px-st wait">昨日 15:10</span>
-          <span className="h-px flex-1 bg-line" />
-          <span className="px-num text-[12px] text-muted">涨停家数多的在前 · 龙头 = 板内涨幅最高且没涨停的那只</span>
-        </div>
-
-        <div className="px-mod4 grid gap-0 border border-line bg-surface md:grid-cols-[minmax(0,240px)_1fr]">
-          {/* 当日主线：只写一个答案，不给备选 */}
-          <div className="border-b border-line px-4 py-3 md:border-b-0 md:border-r">
-            <div className="px-num text-[12px] tracking-widest text-brand">MAIN_LINE</div>
-            {hotThemes[0] ? (
-              <>
-                <div className="mt-1 text-xl font-bold leading-tight">{hotThemes[0].name}</div>
-                <div className="px-num mt-1 text-3xl font-bold text-brand">{hotThemes[0].limitUp}<span className="ml-1 text-[12px] font-normal text-muted">涨停</span></div>
-                <div className="mt-1 text-[12px] text-muted">
-                  均涨 {hotThemes[0].avg >= 0 ? "+" : ""}{hotThemes[0].avg.toFixed(1)}% · 成员 {hotThemes[0].n}
-                  {hotThemes[0].leader ? <> · 龙头 {hotThemes[0].leader.id ? <StockName id={hotThemes[0].leader.id} name={hotThemes[0].leader.name} source={null} className="text-fg" /> : <b className="text-fg">{hotThemes[0].leader.name}</b>} {hotThemes[0].leader.chg >= 0 ? "+" : ""}{hotThemes[0].leader.chg.toFixed(1)}%</> : null}
-                </div>
-              </>
-            ) : (
-              <div className="mt-2 text-sm text-muted">今天没有烧起来的题材。</div>
-            )}
-          </div>
-
-          {/* 题材强度：一格一只涨停，横条按最强题材归一化 */}
-          <div className="px-4 py-3">
-            <div className="px-num mb-1 text-[12px] tracking-widest text-brand">STRENGTH</div>
-            {hotThemes.length === 0 ? (
-              <div className="py-2 text-sm text-muted">题材热度还没算（theme-heat 收盘后跑）。</div>
-            ) : (
-              hotThemes.map((t) => {
-                const max = Math.max(1, ...hotThemes.map((x) => x.limitUp));
-                return (
-                  <div key={t.name} className="flex items-center gap-3 border-b border-dashed border-line py-1.5 last:border-0">
-                    <span className="w-28 shrink-0 truncate text-sm">{t.name}</span>
-                    <span className="h-2 min-w-0 flex-1 bg-line">
-                      <span className="block h-full bg-brand" style={{ width: `${(t.limitUp / max) * 100}%` }} />
-                    </span>
-                    <span className="px-num w-8 shrink-0 text-right text-sm text-fg">{t.limitUp}</span>
-                    <span className="px-num w-24 shrink-0 truncate text-right text-[12px] text-muted">{t.leader?.id ? <StockName id={t.leader.id} name={t.leader.name} source={null} /> : (t.leader?.name ?? "—")}</span>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </div>
-
-        <ZoneHeader
           no="③"
           title="执行与卖出"
           when="买入后每一刻"
@@ -962,6 +1001,7 @@ function DecisionPage() {
           // 买价＝竞价价（能成交）。高开超出该股近 5 日振幅的一半就放弃，不给买不到的挂单价。<br />
           // 前瞻 3 只为自证记录，落档之后不改。本页只陈述已测到的数字，不构成投资建议。
         </div>
+
       </div>
     </Frame>
     {modal}
