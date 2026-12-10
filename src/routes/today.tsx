@@ -541,12 +541,6 @@ function DecisionPage() {
         </div>
 
 
-        {/* ═══ 02 情绪周期 · 主线 ═══ */}
-        <div className="border-b border-line pb-2 pt-1">
-          <span className="px-num text-[14px] tracking-widest text-warn">02 情绪周期 · 主线</span>
-          <span className="px-num ml-3 text-[12px] text-muted">涨停情绪 / 昨日题材主线</span>
-        </div>
-
         {/* ── 指标带：等宽大数字 ── */}
         <div className="grid grid-cols-3 gap-px overflow-hidden border border-line bg-line sm:grid-cols-6">
           {[
@@ -639,12 +633,6 @@ function DecisionPage() {
           </div>
         </div>
 
-
-        {/* ═══ 03 在跑策略 · 策略持仓 · 策略收益 ═══ */}
-        <div className="border-b border-line pb-2 pt-1">
-          <span className="px-num text-[14px] tracking-widest text-up">03 在跑策略 · 策略持仓 · 策略收益</span>
-          <span className="px-num ml-3 text-[12px] text-muted">战绩 / 挂单矩阵 / 执行纪律</span>
-        </div>
 
         {/* ── ② 策略战绩：只显示在跑的（当日有选股落档）策略 ── */}
         {(perf?.perfs?.length ?? 0) > 0 ? (
