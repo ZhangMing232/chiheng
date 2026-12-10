@@ -44,6 +44,8 @@ export type ScopeNoteProps = {
   after?: ReactNode;
   /** bar = 页顶带框横条；footnote = Panel 内脚注（只有上分隔线）。默认 bar。 */
   variant?: "bar" | "footnote";
+  /** true = 默认收起成一行「口径 // label ▾」，点开才看正文。不传则照旧全展开。 */
+  collapsible?: boolean;
   className?: string;
 };
 
@@ -53,6 +55,7 @@ export function ScopeNote({
   link,
   after,
   variant = "bar",
+  collapsible = false,
   className = "",
 }: ScopeNoteProps) {
   // 两种变体只差容器：边框整条 vs 只留一条上分隔线。内容和标签完全一致，
@@ -62,12 +65,34 @@ export function ScopeNote({
       ? "flex flex-wrap items-baseline gap-x-3 gap-y-1 border border-line bg-surface px-3 py-2 text-[12px] leading-relaxed text-muted"
       : "flex flex-wrap items-baseline gap-x-3 gap-y-1 border-t border-line pt-2 text-[12px] leading-relaxed text-muted";
 
-  return (
-    <aside aria-label={`口径说明：${label}`} className={`${wrap} ${className}`}>
+  const content = (
+    <>
       <span className="px-num shrink-0 tracking-widest text-brand">口径 // {label}</span>
       <span className="min-w-0">{children}</span>
       {link}
       {after ? <span className="min-w-0">{after}</span> : null}
+    </>
+  );
+
+  if (collapsible) {
+    return (
+      <details aria-label={`口径说明：${label}`} className={`${wrap} ${className}`}>
+        <summary className="flex w-full cursor-pointer list-none items-baseline justify-between gap-3 [&::-webkit-details-marker]:hidden">
+          <span className="px-num shrink-0 tracking-widest text-brand">口径 // {label}</span>
+          <span className="px-num shrink-0 text-brand">展开 ▾</span>
+        </summary>
+        <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 border-t border-line pt-2">
+          <span className="min-w-0">{children}</span>
+          {link}
+          {after ? <span className="min-w-0">{after}</span> : null}
+        </div>
+      </details>
+    );
+  }
+
+  return (
+    <aside aria-label={`口径说明：${label}`} className={`${wrap} ${className}`}>
+      {content}
     </aside>
   );
 }

@@ -575,6 +575,7 @@ function DecisionPage() {
             「今日情绪档 温和」去对「周期阶段 冰点」，以为同一个指标自相矛盾。 */}
         <ScopeNote
           label="今日情绪档"
+          collapsible
           link={
             <Link to="/cycle" className={scopeNoteLinkClass}>
               /cycle 周期阶段 →
