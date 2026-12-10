@@ -386,11 +386,6 @@ function DecisionPage() {
     <>
     <Frame wide>
       <div className="px-noise flex flex-col gap-3">
-        {/* ═══ 01 今日简况 ═══ */}
-        <div className="border-b border-line pb-2 pt-1">
-          <span className="px-num text-[14px] tracking-widest text-brand">01 今日简况</span>
-          <span className="px-num ml-3 text-[12px] text-muted">当前打法 · 一句话结论 · 前瞻命中</span>
-        </div>
         {/* ── 顶栏：阶段 + 当前模式（熊市=竞价买单 / 牛市=拿住）── */}
         <div className="px-mod4 flex flex-wrap items-center justify-between gap-3 border border-line bg-surface px-4 py-3">
           <div className="flex flex-wrap items-baseline gap-3">
