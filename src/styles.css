@@ -218,10 +218,15 @@ html:not([data-theme="light"]) body {
 .px-mobile-bar { display: none; }
 @media (max-width: 640px) {
   .px-mobile-bar {
-    position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between;
-    gap: 8px; margin-top: 8px; padding: 8px 12px; border: 1px solid var(--color-line);
+    position: sticky; bottom: 0; z-index: 2;
+    margin-top: 8px; padding: 8px 12px; border: 1px solid var(--color-line);
     background: color-mix(in srgb, var(--color-bg) 92%, transparent); backdrop-filter: blur(4px);
   }
+  .px-mobile-bar > summary {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    cursor: pointer; list-style: none;
+  }
+  .px-mobile-bar > summary::-webkit-details-marker { display: none; }
 }
 
 

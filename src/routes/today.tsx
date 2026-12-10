@@ -967,13 +967,16 @@ function DecisionPage() {
           </div>
         </div>
 
-        {/* 手机端固定结论条：跟双模式口径一致，一屏看完不用往上滚。 */}
-        <div className="px-mobile-bar sm:hidden" aria-hidden="true">
-          <div className="px-num text-[12px] text-muted">
-            <b className={mode.key === "hold_etf" ? "text-up" : mode.key === "attack_signal" ? "text-brand" : "text-warn"}>{mode.title}</b>
-          </div>
-          <div className="px-num whitespace-nowrap text-[12px] text-brand">看当前打法 ▴</div>
-        </div>
+        {/* 手机端固定结论条：默认收起成一行的当前打法，点开看详情。 */}
+        <details className="px-mobile-bar sm:hidden">
+          <summary>
+            <span className="px-num text-[12px] text-muted">
+              <b className={mode.key === "hold_etf" ? "text-up" : mode.key === "attack_signal" ? "text-brand" : "text-warn"}>{mode.title}</b>
+            </span>
+            <span className="px-num whitespace-nowrap text-[12px] text-brand">看当前打法 ▾</span>
+          </summary>
+          <div className="mt-2 border-t border-line pt-2 text-[12px] leading-relaxed text-fg">{mode.action}</div>
+        </details>
 
         <div className="px-ticks-x" aria-hidden="true" />
         <div className="px-barcode" aria-hidden="true" />
