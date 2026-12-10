@@ -301,6 +301,8 @@ function DecisionPage() {
   // 华夏银行）当天没有新交易，原先显示「未买」，用户会以为没买。全量账本里
   // 查未平仓的笔，命中显示「持有 @入场价」。
   const holdingByCode = new Map<string, number>();
+  const openTradeCount = (journalDays ?? []).flatMap((d) => d.trades)
+    .filter((t) => t.exit == null && t.entry > 0).length;
   for (const day of journalDays ?? []) {
     for (const t of day.trades) {
       const key = sixDigitCode(t.code);
@@ -707,34 +709,13 @@ function DecisionPage() {
           <span className="px-num ml-3 text-[12px] text-muted">战绩 / 挂单矩阵 / 执行纪律</span>
         </div>
 
-        {/* 策略持仓摘要：账本未平仓的笔数 + 按策略分布；收益明细去持仓页看（口径统一，不在这里另算一套）。 */}
-        {(() => {
-          const openTrades = (journalDays ?? []).flatMap((d) => d.trades).filter((t) => t.exit == null && t.entry > 0);
-          const byStyle: Record<string, number> = {};
-          for (const t of openTrades) {
-            const k = t.style ?? "未分类";
-            byStyle[k] = (byStyle[k] ?? 0) + 1;
-          }
-          return (
-            <div className="px-mod4 flex flex-wrap items-center gap-x-4 gap-y-1 border border-line bg-surface px-4 py-2.5">
-              <span className="px-num text-[12px] tracking-widest text-brand">持仓</span>
-              <span className="px-num text-[13px] text-fg">未平仓 <b className="text-brand">{openTrades.length}</b> 笔</span>
-              {Object.entries(byStyle).map(([style, n]) => (
-                <span key={style} className="px-num text-[12px] text-muted">{style} {n}</span>
-              ))}
-              {openTrades.length === 0 ? <span className="px-num text-[12px] text-muted">账本无未平仓</span> : null}
-              <Link to="/strategies/positions" className={scopeNoteLinkClass}>持仓与收益明细 →</Link>
-            </div>
-          );
-        })()}
-
         {/* ── ② 策略战绩：只显示在跑的（当日有选股落档）策略 ── */}
         {(perf?.perfs?.length ?? 0) > 0 ? (
           <div className="px-mod4 border border-line bg-surface px-4 py-3">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <div>
-                <span className="px-num text-[12px] tracking-widest text-brand">EVIDENCE // 在跑策略战绩</span>
-                <span className="ml-2 text-[13px] text-muted">当日有选股落档的策略 · 战绩是它的论据</span>
+                <span className="px-num text-[12px] tracking-widest text-brand">EVIDENCE // 在跑策略 · 收益</span>
+                <span className="ml-2 text-[13px] text-muted">当日有选股落档的策略 · 账本未平仓 {openTradeCount} 笔</span>
               </div>
               <Link to="/strategies/positions" className={scopeNoteLinkClass}>持仓与收益明细 →</Link>
             </div>
