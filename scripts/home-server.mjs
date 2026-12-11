@@ -858,8 +858,9 @@ const signalReviewTimer = setInterval(runSignalReview, 60_000);
 const signalTrackTimer = setInterval(runSignalTrack, 60_000);
 const shortFormsTimer = setInterval(runShortFormsScan, 60_000);
 // ── D-RESUME 恢复实验进度推送（2026-11-17）：15:45 后每天一次，stamp 防重。
-// ── 主线抄底扫描（2026-11-18）：已验证进攻信号（回测160笔+0.47%/笔胜率55.6%）。
-// 15:10 后跑（theme-heat 当日已生成），stamp 防重。
+// ── 主线抄底扫描（2026-11-18）：回测160笔+0.47%/笔胜率55.6%，
+// 但 2026-12-09 判决台账 t=1.36 未过闸（strategy-verdicts.json），
+// 同打板一样归入「停了却还在跑」的僵尸任务：函数保留备查，不再调用。
 let mainlineDipRunning = false;
 function runMainlineDipScan() {
   if (mainlineDipRunning) return;
@@ -880,8 +881,9 @@ function runMainlineDipScan() {
     else console.error(`主线抄底失败（exit ${code}），下个 tick 重试`);
   });
 }
-runMainlineDipScan();
-const mainlineDipTimer = setInterval(runMainlineDipScan, 60_000);
+// 2026-12-11 停用：判决未过闸，不再每天扫描。
+// runMainlineDipScan();
+// const mainlineDipTimer = setInterval(runMainlineDipScan, 60_000);
 
 // ── 日频信号判决闸门（2026-11-27）：每天收盘后扫所有候选信号，只认 t≥2 的。
 // 打板模拟盘（daban-paper）已随打板废弃停掉——「盘后买入」在A股不存在。
