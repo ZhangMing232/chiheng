@@ -35,6 +35,7 @@ import { getChallengerRobustness, getChallengerSamples, getChallengers, getGenom
 import { reconcileDay, reconcileSummary, sixDigitCode, attributeBookOnlyAll, BOOK_ONLY_LABEL, type ReconcileDay, type ReconcileSignal, type BookOnlyReason } from "@/lib/market/daily-reconcile";
 import { SignalFollowBoard, type SignalBoardData } from "@/components/strategy/signal-board";
 import { LedgerBoard } from "@/components/strategy/ledger-board";
+import { StrategyBoard } from "@/components/strategy/strategy-board";
 import type { Challenger } from "@/lib/market/challenger";
 import type { ChallengerRobustReport } from "@/lib/market/challenger-robust";
 import { CollapsibleSection } from "@/components/collapsible";
@@ -1246,6 +1247,11 @@ function Positions() {
       <PageTabs
         storageKey="chiheng-pos-tab"
         tabs={[
+          {
+            key: "board",
+            label: `账本总览 ${days.reduce((n, d) => n + d.trades.length, 0)}`,
+            content: <StrategyBoard days={days as never} variants={chal as never} priceById={ledgerPriceById} />,
+          },
           {
             key: "today",
             label: "今天",

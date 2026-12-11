@@ -165,8 +165,9 @@ const SIDEBAR: {
   {
     label: "策略",
     items: [
-      // 一本账本多种策略（2026-12-11）：账本/选股线的统一入口，放最上。
-      { to: "/hub", label: "账本总览", icon: BookOpen },
+      // 2026-12-11：账本总览并进持仓页第一个 tab（用户「这些页面都要放到一起」），
+      // 侧栏只留一个入口，/hub 已改重定向。
+      { to: "/strategies/positions", label: "账本与持仓", icon: BookOpen },
       { to: "/strategies/screener", label: "策略选股", icon: LayoutList },
       { to: "/factors", label: "因子实验室", icon: FlaskConical },
     ],
