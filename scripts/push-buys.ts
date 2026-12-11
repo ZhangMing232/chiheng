@@ -103,8 +103,16 @@ async function main() {
     return;
   }
 
+  // 只推中长线（低估值）腿。
+  // 2026-12-11 修：原来只判 verdict==="ok"，把 short 腿（热点·题材补涨）也推了——
+  // 而 relay 早已在 RETIRED_STYLES 里（已淘汰、只结算历史仓）。用户收到的
+  // 「买入单」其实是已证伪策略的票。这里按腿卡死，淘汰的短线腿不再进买入单。
+  // 用 legOf 而非直接判 s.leg：旧候选文件没有 leg 字段，legOf 会按策略名回退
+  // （「热点…」= 短线），直接判 undefined 会把老格式的短线票放进来。
+  const { legOf } = await import("./lib/signal-legs.ts");
   const candidates = (reviewed.signals ?? [])
-    .filter((s) => s.verdict === "ok" && s.auctionPrice != null && s.auctionPrice > 0);
+    .filter((s) => s.verdict === "ok" && s.auctionPrice != null && s.auctionPrice > 0)
+    .filter((s) => legOf(s) === "long");
 
   // A股规则闸门（2026-11-28）：所有拟推送买单必须过 checkOrder——
   // 盘后价、非整手、超涨停、一字板一律挡掉，不让不可执行的信号出门。
@@ -178,6 +186,15 @@ async function main() {
       brief.push(`【判决】${dsig.verdict ?? "未就绪"}`);
     } catch { /* 策略读取失败不影响简报主体 */ }
     brief.push(`【底仓】低估值固定池 ${todayCodes.length} 只名单未变（周频跟踪，不再天天列）。`);
+    // 账本实际下单：让推送和持仓页对得上（用户 2026-12-11「每天推的和持仓里看的都不一样」）。
+    try {
+      const { readBookSummary, renderBookLines } = await import("./lib/book-summary.ts");
+      const bookLines = renderBookLines(await readBookSummary());
+      if (bookLines.length) {
+        brief.push("");
+        brief.push(...bookLines);
+      }
+    } catch { /* 账本读不到不影响简报主体 */ }
     brief.push("每天这条简报=系统在运转；名单有变化会另推详情。");
     const { sendPushPlus } = await import("../src/lib/market/push.ts");
     const sent = await sendPushPlus(`今日简报 ${day}`, brief.join("\n"), "txt");
@@ -270,6 +287,17 @@ async function main() {
   }
 
   lines.push("");
+  // 账本实际下单：推送和持仓页共用同一份口径（scripts/lib/book-summary.ts），
+  // 不再「推的是候选名单、持仓页看的是账本」两套各说各的。
+  try {
+    const { readBookSummary, renderBookLines } = await import("./lib/book-summary.ts");
+    const bookLines = renderBookLines(await readBookSummary());
+    if (bookLines.length) {
+      lines.push(...bookLines);
+      lines.push("");
+    }
+  } catch { /* 账本读不到不影响买单推送 */ }
+
   // 日频判决：把闸门结论接进推送——有 t≥2 信号就说，没有就明确空仓
   try {
     const gate = JSON.parse(readFileSync("data/daily-signal.json", "utf8")) as { verdict: string; passed: { name: string }[] };
