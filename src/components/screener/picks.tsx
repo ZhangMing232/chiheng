@@ -14,6 +14,7 @@ import { fmtPrice, signedPct } from "@/lib/market/format";
 import { drawPicksPoster } from "@/lib/market/page-posters";
 import { nowAction } from "@/lib/market/action";
 import { MAX_POSITIONS, STYLES, styleOf } from "@/lib/market/strategies";
+import { strategyNameOf, type VariantDef } from "@/lib/market/hub";
 import { limitTag, planExit } from "@/lib/market/model";
 import type { EarlyRules } from "@/lib/market/rules";
 import type { Quote } from "@/lib/market/types";
@@ -60,6 +61,7 @@ export function Picks({
   tailHalf,
   pause,
   hideTabs = false,
+  variants,
   onStyle,
   onOpen,
 }: {
@@ -78,6 +80,8 @@ export function Picks({
   pause: string;
   /** 选股页左侧已带策略列表时传 true，跳过内置的横排页签（PPT 03 版面） */
   hideTabs?: boolean;
+  /** challengers.json 的变体定义：变体是独立策略，建仓列表显示它自己的名字。 */
+  variants?: VariantDef[];
   onStyle: (style: "early" | "trend" | "breakout" | "value" | "relay" | "rebound") => void;
   onOpen: (id: string) => void;
 }) {
@@ -317,7 +321,8 @@ export function Picks({
             {todayTrades.map((trade) => {
               const live = byId.get(trade.id);
               const ret = live && trade.entry > 0 ? (live.price / trade.entry - 1) * 100 : null;
-              const book = STYLES.find((item) => item.id === styleOf(trade))?.name ?? styleOf(trade);
+              // 变体是独立策略：显示变体自己的名字，不都标成母策略（2026-12-11）。
+              const book = strategyNameOf(trade, variants);
               return (
                 <li key={`${trade.id}-${trade.entry}`} className="flex items-baseline gap-2 text-xs">
                   <button type="button" onClick={() => onOpen(trade.id)} className="min-w-0 truncate font-medium hover:underline">

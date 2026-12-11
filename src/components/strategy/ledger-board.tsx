@@ -133,9 +133,9 @@ export function LedgerBoard({
         ))}
       </div>
 
-      {/* 策略 */}
+      {/* 策略族：按母策略筛；具体是哪个变体看下面「组合」那一行 */}
       <div className="flex flex-wrap items-center gap-2">
-        <span className="px-num text-[12px] tracking-widest text-brand">策略</span>
+        <span className="px-num text-[12px] tracking-widest text-brand">策略族</span>
         <FilterChip label="全部" count={all.length} active={style === null} onClick={() => setStyle(null)} />
         {styles.map(([s, n]) => (
           <FilterChip key={s} label={styleLabel(s)} count={n} active={style === s} onClick={() => setStyle(style === s ? null : s)} />
@@ -259,7 +259,7 @@ export function LedgerBoard({
                             <span className="px-num ml-1 text-[11px] text-muted">{comboLabel.get(r.combo)!.params}</span>
                           ) : null}
                         </td>
-                        <td data-l="策略" className={tdClass("hidden text-[12px] text-muted md:table-cell")}>{styleLabel(r.style)}</td>
+                        <td data-l="策略族" className={tdClass("hidden text-[12px] text-muted md:table-cell")} title="母策略族；这一笔具体用的哪个变体看「组合」列">{styleLabel(r.style)}</td>
                         <td data-l="买入价" className={tdClass("px-num")}>{fmtPrice(r.entry)}</td>
                         <td data-l="卖出价" className={tdClass("px-num")}>
                           {r.exit != null ? fmtPrice(r.exit) : r.price != null ? <span className="text-muted">{fmtPrice(r.price)} 现价</span> : "—"}

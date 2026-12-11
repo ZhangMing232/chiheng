@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import {
   sixOf,
   strategyIdOf,
+  strategyNameOf,
   paramsOf,
   buildStrategyBoard,
   bookTotal,
@@ -142,4 +143,29 @@ test("bookTotal：一本账本的总账", () => {
 test("styleNameOf：没登记的策略 id 原样返回，不吞掉", () => {
   assert.equal(styleNameOf("value"), "低估值");
   assert.equal(styleNameOf("没见过的"), "没见过的");
+});
+
+test("strategyNameOf：变体显示变体自己的名字，不标成母策略（2026-12-11 用户口径）", () => {
+  const variants: VariantDef[] = [
+    { id: "value-stop10", style: "value", name: "低估值·止损放宽", status: "running", stopPct: 10 },
+    { id: "rebound-hold12", style: "rebound", name: "中期反转·持12天", status: "running", holdDays: 12 },
+  ];
+  // 有登记的变体 → challengers.json 的中文名
+  assert.equal(strategyNameOf({ style: "value", variant: "value-stop10" }, variants), "低估值·止损放宽");
+  assert.equal(strategyNameOf({ style: "rebound", variant: "rebound-hold12" }, variants), "中期反转·持12天");
+  // 母策略（无 variant）→ 母策略中文名
+  assert.equal(strategyNameOf({ style: "value", variant: null }, variants), "低估值");
+  // 前瞻腿
+  assert.equal(strategyNameOf({ style: "relay", variant: "foresight" }, variants), "前瞻验证");
+  // 没登记的变体 → 母策略名·变体id
+  assert.equal(strategyNameOf({ style: "rebound", variant: "rebound-hold10" }, variants), "中期反转·rebound-hold10");
+  // 不传 variants 也一样有可读名
+  assert.equal(strategyNameOf({ style: "value", variant: "value-stop8" }), "低估值·value-stop8");
+});
+
+test("strategyNameOf：变体和母策略名字必须不同（否则标错）", () => {
+  const variants: VariantDef[] = [{ id: "value-stop10", style: "value", name: "低估值·止损放宽", stopPct: 10 }];
+  const mother = strategyNameOf({ style: "value", variant: null }, variants);
+  const variant = strategyNameOf({ style: "value", variant: "value-stop10" }, variants);
+  assert.notEqual(mother, variant, "变体是独立策略，名字不能跟母策略一样");
 });

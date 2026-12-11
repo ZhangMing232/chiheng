@@ -50,7 +50,7 @@ import { loadValuationHistory, valuationPosition } from "@/lib/market/pe-history
 import { healthChecks } from "@/lib/market/portfolio-health";
 import { PixelHeader } from "@/components/pixel-header";
 import { ScopeNote, scopeNoteLinkClass } from "@/components/scope-note";
-import { strategyLabelOf } from "@/lib/market/foresight-book";
+import { strategyNameOf, type VariantDef } from "@/lib/market/hub";
 
 export const Route = createFileRoute("/strategies/positions")({
   loader: async () => {
@@ -190,11 +190,14 @@ function TradeTable({
   rows,
   rules,
   caption,
+  variants,
 }: {
   rows: PositionRow[];
   rules: EarlyRules;
   /** 给读屏器的表格名字。同一张表在「需处理」和各日期分组里都用到，名字要跟着变 */
   caption: string;
+  /** challengers.json 的变体定义：变体是独立策略，策略列要显示它自己的名字。 */
+  variants: VariantDef[];
 }) {
   const navigate = useNavigate();
   const openSymbol = useSymbolUi((s) => s.open);
@@ -254,7 +257,7 @@ function TradeTable({
                 {fmtPrice(levels.target)} / {fmtPrice(levels.stop)}
               </td>
               <td data-l="策略" data-opt className={tdClass("hidden text-muted md:table-cell")}>
-                {strategyLabelOf(row as never, (id) => STYLES.find((s) => s.id === id)?.name ?? "—")}
+                {strategyNameOf(row as never, variants)}
               </td>
             </tr>
           );
@@ -400,7 +403,7 @@ function ChallengerPanel({
  * ② 未平仓按策略分布：只数笔数——这套模拟盘不记仓位大小，按金额分是假精确。
  * 规则层面的组合风险看上面的「组合体检」面板，这个面板只看结构。
  */
-function XrayPanel({ groups, openRows }: { groups: ReturnType<typeof groupByDay>; openRows: PositionRow[] }) {
+function XrayPanel({ groups, openRows, variants }: { groups: ReturnType<typeof groupByDay>; openRows: PositionRow[]; variants: VariantDef[] }) {
   const daily = groups
     .filter((group) => group.total != null)
     .map((group) => ({ date: group.date.slice(5), pct: (group.total ?? 0) * 100 }))
@@ -410,7 +413,7 @@ function XrayPanel({ groups, openRows }: { groups: ReturnType<typeof groupByDay>
     const style = styleOf(row as never);
     if (!style) continue;
     // foresight 借用 relay 的 style，但统计上必须单列（否则混进「次日补涨」桶）。
-    const name = strategyLabelOf(row as never, (id) => STYLES.find((item) => item.id === id)?.name ?? id);
+    const name = strategyNameOf(row as never, variants);
     const bucket = buckets.get(name) ?? { name, count: 0, chgSum: 0, chgN: 0 };
     bucket.count += 1;
     if (row.live?.chg != null) {
@@ -756,8 +759,8 @@ function Positions() {
       if (row.ret == null) continue;
       const style = styleOf(row as never);
       if (!style) continue;
-      // foresight 单列，不混进 relay「次日补涨」（2026-11-17）。
-      const name = strategyLabelOf(row as never, (id) => STYLES.find((item) => item.id === id)?.name ?? id);
+      // 变体是独立策略：按变体自己的名字分桶，不混进母策略（2026-12-11 用户口径）。
+      const name = strategyNameOf(row as never, chal as never);
       const bucket = buckets.get(name) ?? { name, rets: [] };
       bucket.rets.push(row.ret);
       buckets.set(name, bucket);
@@ -874,6 +877,7 @@ function Positions() {
               <TradeTable
                 rows={urgent}
                 rules={rules}
+                variants={chal as never}
                 caption={`需要现在处理的持仓，共 ${urgent.length} 笔`}
               />
             </div>
@@ -953,6 +957,7 @@ function Positions() {
               <TradeTable
                 rows={[...group.closed, ...group.open]}
                 rules={rules}
+                variants={chal as never}
                 caption={`${dayHeading(group.date, weekdayOf(group.date))} 开仓的 ${group.count} 笔`}
               />
             </CollapsibleSection>
@@ -1045,7 +1050,7 @@ function Positions() {
         />
 
         {/* 体检图放在净值曲线下面：先看见「跑得怎么样」，再展开看「为什么」。 */}
-        <XrayPanel groups={sortedGroups} openRows={rows.filter((row) => row.exit == null)} />
+        <XrayPanel groups={sortedGroups} openRows={rows.filter((row) => row.exit == null)} variants={chal as never} />
     </div>
   );
 

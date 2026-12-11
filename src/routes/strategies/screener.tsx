@@ -10,7 +10,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Screener } from "@/components/screener/screener";
 import { sessionPhase } from "@/lib/market/session";
 import type { IndexQuote } from "@/lib/market/types";
-import { getIndices, getPrefs, getRecorder, getRules, getServerJournal, getStrategyGates } from "@/lib/market/quotes.functions";
+import { getIndices, getPrefs, getRecorder, getRules, getServerJournal, getStrategyGates, getChallengers } from "@/lib/market/quotes.functions";
+import type { VariantDef } from "@/lib/market/hub";
 import { DEFAULT_RULES } from "@/lib/market/rules";
 import { DEFAULT_PREFS } from "@/lib/market/prefs";
 import { PixelHeader } from "@/components/pixel-header";
@@ -22,13 +23,15 @@ export const Route = createFileRoute("/strategies/screener")({
   loader: async () => {
     const phase = sessionPhase();
     try {
-      const [indices, journal, rules, prefs, recorder, gateData] = await Promise.all([
+      const [indices, journal, rules, prefs, recorder, gateData, chalData] = await Promise.all([
         getIndices(),
         getServerJournal(),
         getRules(),
         getPrefs(),
         getRecorder(),
         getStrategyGates(),
+        // 变体定义：今日建仓列表要显示变体自己的策略名（变体是独立策略）。
+        getChallengers().catch(() => ({ list: [] as VariantDef[], champions: {}, rule: null })),
       ]);
       return {
         universe: null,
@@ -42,6 +45,7 @@ export const Route = createFileRoute("/strategies/screener")({
         // 首屏就带上闸门状态：不然 SSR 会先把被停用的策略画进「现役策略」，
         // 客户端拉到闸门再抽掉，用户会看到闪一下。getStrategyGates 自带兜底，读不到返回空。
         gates: gateData.gates,
+        variants: chalData.list as VariantDef[],
         error: null,
         phase,
       };
@@ -58,6 +62,7 @@ export const Route = createFileRoute("/strategies/screener")({
         // 初始化整体失败时闸门状态也没拿到：空对象 = 没有策略被停用，
         // 页面照常打开，别让一块状态把整页拖成报错。
         gates: {},
+        variants: [] as VariantDef[],
         error: error instanceof Error ? error.message : "行情暂时拉不下来，请稍后再刷新",
         phase,
       };

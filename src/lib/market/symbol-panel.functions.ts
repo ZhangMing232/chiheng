@@ -27,7 +27,7 @@ import { netReturn } from "@/lib/market/journal-book";
 import { DEFAULT_RULES } from "@/lib/market/rules";
 import type { Quote } from "@/lib/market/types";
 import type { PaperDay } from "@/lib/paper";
-import { strategyLabelOf } from "@/lib/market/foresight-book";
+import { strategyNameOf, type VariantDef } from "@/lib/market/hub";
 
 export type SymbolBook = {
   /** 持有它的那一笔（同一只票多笔时取最近一笔建仓的） */
@@ -87,6 +87,16 @@ export const getSymbolPanel = createServerFn({ method: "GET" })
     const id = data.id;
     const why: string[] = [];
 
+    // 变体定义（challengers.json）：策略名要显示变体自己的名字，读不到就退化成「母策略·变体id」。
+    let variants: VariantDef[] = [];
+    try {
+      const { readFile } = await import("node:fs/promises");
+      const raw = JSON.parse(await readFile("data/challengers.json", "utf8")) as { list?: VariantDef[] };
+      variants = raw.list ?? [];
+    } catch {
+      /* 读不到不影响抽屉主体 */
+    }
+
     const [universe, flow, rules] = await Promise.all([
       loadUniverse(false).catch(() => null),
       loadFlow().catch(() => null),
@@ -128,12 +138,14 @@ export const getSymbolPanel = createServerFn({ method: "GET" })
             ret: trade.exit != null ? netReturn(trade.entry, trade.exit) : live ? live.price / trade.entry - 1 : null,
           },
           style: trade.style ?? null,
-          // 2026-11-17 修：foresight 显示真身「前瞻验证」，不借 relay 的「次日补涨」。
-          styleName: strategyLabelOf(trade, (id) => STYLES.find((s) => s.id === id)?.name ?? "未标注策略"),
+          // 2026-12-11：变体是独立策略，显示变体自己的名字（如「低估值·止损放宽」），
+          // 不再都标成母策略名——两个策略战绩完全不同，标错就看不出谁在赚钱。
+          styleName: strategyNameOf(trade, variants),
+          // 「别的策略里也记过」：变体是独立策略，按各笔自己的策略名列出，
+          // 不能只比 style（同一个母策略的两个变体会被误当成「没别的策略」）。
           alsoIn: hits
-            .map((h) => h.trade.style)
-            .filter((s): s is NonNullable<typeof s> => !!s && s !== trade.style)
-            .map((s) => STYLES.find((x) => x.id === s)?.name ?? s),
+            .map((h) => strategyNameOf(h.trade, variants))
+            .filter((name) => name !== strategyNameOf(trade, variants)),
         };
       }
     } catch {

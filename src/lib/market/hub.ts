@@ -60,6 +60,34 @@ export function styleNameOf(style: string): string {
 }
 
 /**
+ * 一笔账的策略显示名——**变体是独立策略，必须显示变体自己的名字**。
+ *
+ * 2026-12-11 用户：「变体就是新策略」「记录上的股票后面的策略名字也要改掉」。
+ * 以前所有展示点都按 style 显示母策略名，于是 value-stop10 的票被标成「低估值」，
+ * 跟真·低估值混在一起——但它们是两个策略，战绩完全不同。
+ *
+ * 取名优先级：
+ *   1. 前瞻腿（variant=foresight）→ 「前瞻验证」
+ *   2. 变体 → challengers.json 的中文名（如「低估值·止损放宽」）
+ *   3. 变体但 challengers.json 里没登记 → 「母策略名·变体id」
+ *   4. 母策略（无 variant）→ 母策略中文名
+ *
+ * @param t         账本一笔（要 style / variant）
+ * @param variants  challengers.json 的 list；不传就退化成「母策略名·变体id」
+ */
+export function strategyNameOf(
+  t: Pick<BookTradeShape, "style" | "variant">,
+  variants: VariantDef[] = [],
+): string {
+  const id = strategyIdOf(t);
+  if (id === "foresight") return "前瞻验证";
+  const def = variants.find((v) => v.id === id);
+  if (def?.name) return def.name;
+  if (t.variant) return `${styleNameOf(t.style ?? "")}·${t.variant}`;
+  return styleNameOf(id);
+}
+
+/**
  * 一笔账的策略 id。
  * 有 variant 就是那个变体（独立策略），没有就是母策略原版。
  */

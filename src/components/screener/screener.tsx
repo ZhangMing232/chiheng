@@ -26,6 +26,7 @@ import { cycleStyle, watchList, ACTIVE_STYLES, STYLES, styleOf, type Listed, typ
 import { CollapsibleSection } from "@/components/collapsible";
 import { matchPrefs, type Prefs } from "@/lib/market/prefs";
 import { getIndices, getRecorder, getRelay, getServerJournal, getStrategyGates, getUniverse, savePrefs } from "@/lib/market/quotes.functions";
+import type { VariantDef } from "@/lib/market/hub";
 import { AccountStatus, DataStatusBadge } from "@/components/screener/data-status";
 import { Panel, Tape, Tag } from "@/components/terminal";
 import { HeroStat } from "@/components/hero-stat";
@@ -92,6 +93,8 @@ export type ScreenerInitial = {
   phase: SessionInfo;
   /** 策略闸状态随首屏一起下发，不然 SSR 会先把被停用的策略画出来、客户端拉到闸门再抽掉，闪一下。 */
   gates: Record<string, GateLike>;
+  /** challengers.json 的变体定义：变体是独立策略，建仓列表要显示它自己的名字。 */
+  variants: VariantDef[];
 };
 
 /** 选股页总装。负责拉行情、记住你点开的股票，并把筛选和名单交给下面几块。 */
@@ -536,6 +539,7 @@ export function Screener({ initial }: { initial: ScreenerInitial }) {
             tailHalf={phase.tailHalf}
             pause={phase.label}
             benchmark={null}
+            variants={initial.variants}
             hideTabs
             onStyle={pickStyle}
             onOpen={(id) => {
