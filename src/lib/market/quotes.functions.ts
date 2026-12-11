@@ -1574,19 +1574,34 @@ export const getRegimeThermometer = createServerFn({ method: "GET" }).handler(as
   }
 });
 
-/** 在跑的策略战绩：只取 daily-candidates.json 的 picks 里「实际有选股落档」的策略。
- *  performance 里那些没有当日选股的策略不算在跑，不进首页战绩区。 */
+/**
+ * 首页「在跑策略 · 收益」：今天有选股落档的策略 + 账本实算战绩。
+ *
+ * 2026-12-11 改：战绩**从账本按策略 id 实算**，不再读 daily-candidates 的
+ * 「历史战绩」——那份是按 style 聚合的，变体全被混进母策略（value-stop10 和原版
+ * value 混成一个「低估值」），首页显示的战绩跟账本总览对不上。
+ * 现在用 lib/market/hub 的 buildStrategyBoard，同一个函数给全站供数。
+ */
 export type StrategyPerf = {
   id: string;
-  /** 去掉状态后缀的干净名，如「低估值」「中期反转」 */
+  /** 策略名（变体显示变体自己的名字，如「低估值·止损放宽」）。 */
   name: string;
-  /** 原始 key，如「低估值(审核通过)」 */
+  /** daily-candidates 里的原始 key，如「低估值(审核通过)」。 */
   rawName: string;
-  n: number;
-  win: number;
-  avg: number;
   /** 今日候选只数 */
   picks: number;
+  /** 账本笔数（该策略全部） */
+  n: number;
+  /** 账本已平仓笔数 */
+  closed: number;
+  /** 未平仓笔数 */
+  holding: number;
+  /** 胜率（0~1） */
+  winRate: number | null;
+  /** 累计收益（小数，0.05 = 5%） */
+  cumRet: number | null;
+  /** 平均每笔收益（小数） */
+  avgRet: number | null;
 };
 export const getStrategyPerf = createServerFn({ method: "GET" }).handler(async (): Promise<{
   date: string;
@@ -1597,20 +1612,45 @@ export const getStrategyPerf = createServerFn({ method: "GET" }).handler(async (
     const d = JSON.parse(await readFile(dataPath("data", "daily-candidates.json"), "utf8")) as {
       date?: string;
       picks?: Record<string, {
+        策略?: string;
         历史战绩?: { n: number; win: number; avg: number };
         候选?: unknown[];
       }>;
     };
+    // 账本 + 变体定义：战绩从这里实算，和账本总览同一个函数。
+    const { buildStrategyBoard } = await import("./hub");
+    const { readUserBook, OWNER_ID } = await import("./book-file");
+    const { rowReturn } = await import("./positions");
+    let board: ReturnType<typeof buildStrategyBoard> = [];
+    try {
+      const book = await readUserBook<{ date: string; trades: unknown[] }>(OWNER_ID);
+      const variants = JSON.parse(await readFile(dataPath("data", "challengers.json"), "utf8")).list ?? [];
+      board = buildStrategyBoard(book.days as never, variants, rowReturn);
+    } catch {
+      /* 账本读不到：战绩留空，只显示今日候选 */
+    }
+    const byName = new Map(board.map((s) => [s.name, s]));
+
     // 只认 picks 里有选股记录的策略——这就是「在跑」的口径。
-    const perfs = Object.entries(d.picks ?? {}).map(([rawName, v]) => ({
-      id: rawName,
-      name: rawName.replace(/\(.*?\)/g, "").trim(),
-      rawName,
-      n: v?.历史战绩?.n ?? 0,
-      win: v?.历史战绩?.win ?? 0,
-      avg: v?.历史战绩?.avg ?? 0,
-      picks: Array.isArray(v?.候选) ? v.候选.length : 0,
-    }));
+    const perfs = Object.entries(d.picks ?? {}).map(([rawName, v]) => {
+      const clean = rawName.replace(/\(.*?\)/g, "").trim();
+      // 候选对应的策略名优先用 daily-candidates 写的「策略」字段（它知道自己出自哪个策略），
+      // 再按名字去账本榜里找战绩。
+      const name = v?.策略 ?? clean;
+      const s = byName.get(name) ?? byName.get(clean);
+      return {
+        id: rawName,
+        name,
+        rawName,
+        picks: Array.isArray(v?.候选) ? v.候选.length : 0,
+        n: s?.n ?? 0,
+        closed: s?.closed ?? 0,
+        holding: s?.holding ?? 0,
+        winRate: s?.winRate ?? null,
+        cumRet: s?.cumRet ?? null,
+        avgRet: s?.avgRet ?? null,
+      };
+    });
     return { date: d.date ?? "", perfs };
   } catch {
     return null;

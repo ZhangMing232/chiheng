@@ -646,21 +646,29 @@ function DecisionPage() {
             </div>
             <div className="mt-2 grid gap-px overflow-hidden border border-line bg-line sm:grid-cols-2 lg:grid-cols-3">
               {perf!.perfs.map((p) => {
-                const positive = p.avg > 0;
-                const winPct = Math.round(p.win);
+                // 战绩从账本按策略 id 实算（与账本总览同一口径），变体不再混进母策略。
+                const positive = (p.cumRet ?? 0) > 0;
+                const winPct = p.winRate == null ? null : Math.round(p.winRate * 100);
                 return (
                   <div key={p.id} className="bg-surface px-3 py-2.5">
                     <div className="flex items-baseline justify-between gap-2">
                       <span className="text-[13px] font-semibold">{p.name}</span>
                       <span className="px-num text-[12px] text-muted">今日 {p.picks} 只</span>
                     </div>
-                    <div className={"px-num mt-1.5 text-lg font-bold " + (positive ? "text-up" : "text-down")}>
-                      {p.avg >= 0 ? "+" : ""}{p.avg.toFixed(2)}%<span className="ml-1 text-[12px] font-normal text-muted">/笔</span>
+                    <div className={"px-num mt-1.5 text-lg font-bold " + (p.cumRet == null ? "text-muted" : positive ? "text-up" : "text-down")}>
+                      {p.cumRet == null ? "—" : `${p.cumRet >= 0 ? "+" : ""}${(p.cumRet * 100).toFixed(1)}%`}
+                      <span className="ml-1 text-[12px] font-normal text-muted">累计</span>
                     </div>
-                    <div className="px-num mt-1 text-[12px] text-muted">胜率 {winPct}% · {p.n} 笔 · {p.rawName}</div>
+                    <div className="px-num mt-1 text-[12px] text-muted">
+                      胜率 {winPct == null ? "—" : `${winPct}%`} · {p.closed} 笔已平
+                      {p.holding > 0 ? ` · 持仓 ${p.holding}` : ""}
+                    </div>
                   </div>
                 );
               })}
+            </div>
+            <div className="mt-2 text-[12px] leading-relaxed text-muted">
+              // 战绩从账本按策略实算（变体是独立策略，不与母策略混算）——与「账本与持仓」页的策略榜同一口径。
             </div>
           </div>
         ) : null}
