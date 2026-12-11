@@ -115,3 +115,38 @@ test("countByState：四类计数齐全，合计等于总数", () => {
   const c = countByState(rows);
   assert.equal(c.运行中 + c.空转 + c.已停 + c.已淘汰, rows.length);
 });
+
+test("变体是独立策略：母策略淘汰不影响变体状态（2026-12-11 用户口径）", () => {
+  // trend 在 RETIRED_STYLES 里，但 trend-stop8 是独立策略、标 running
+  const days = [
+    day("2026-12-10", [{ code: "1", name: "a", entry: 10, exit: null, style: "trend", variant: "trend-stop8" }]),
+    day("2026-12-11", [{ code: "2", name: "b", entry: 10, exit: 11, style: "trend" }]),
+  ];
+  const variants: VariantDef[] = [{ id: "trend-stop8", style: "trend", name: "趋势回踩·止损微调", status: "running", stopPct: 8 }];
+  const rows = buildLifecycle(days, variants);
+
+  const variant = rows.find((r) => r.id === "trend-stop8")!;
+  const mother = rows.find((r) => r.id === "trend")!;
+
+  assert.equal(variant.state, "运行中", "变体自己标 running 就该是运行中，不被母策略连坐");
+  assert.equal(mother.state, "已淘汰", "母策略原版仍按 RETIRED_STYLES 判淘汰");
+  assert.notEqual(variant.state, mother.state, "两个策略状态必须独立");
+});
+
+test("变体被 challengers.json 判 rejected → 淘汰（看它自己的判决，不是母策略）", () => {
+  const days = [day("2026-12-11", [{ code: "1", name: "a", entry: 10, exit: 11, style: "trend", variant: "trend-stop10" }])];
+  const variants: VariantDef[] = [{ id: "trend-stop10", style: "trend", name: "趋势回踩·止损放宽至10", status: "rejected", stopPct: 10 }];
+  const s = buildLifecycle(days, variants).find((r) => r.id === "trend-stop10")!;
+  assert.equal(s.state, "已淘汰");
+  assert.match(s.basis, /challengers\.json 判 rejected/, "依据要写清是它自己被判决");
+});
+
+test("未登记的变体不查母策略名单，按账本活跃度判", () => {
+  const days = [
+    day("2026-12-10", [{ code: "1", name: "a", entry: 10, exit: null, style: "rebound", variant: "rebound-hold12" }]),
+    day("2026-12-11", [{ code: "2", name: "b", entry: 10, exit: 11, style: "value" }]),
+  ];
+  // challengers.json 里没登记 rebound-hold12；母策略 rebound 已淘汰
+  const s = buildLifecycle(days, []).find((r) => r.id === "rebound-hold12")!;
+  assert.equal(s.state, "运行中", "账本近期在下单就是运行中，不因母策略淘汰被连坐");
+});

@@ -69,20 +69,30 @@ test("参数越界、非整数、全缺，都拒且写明原因", () => {
   assert.match(rejected[3].reason, /越界/);
 });
 
-test("style 不是现役、id 撞名、理由太短，都拒", () => {
+test("style 不在词表、id 撞名、理由太短，都拒", () => {
   const raw = JSON.stringify([
     proposal({ id: "q_a", style: "magic" }),
     proposal({ id: "c_existing" }),
     proposal({ id: "q_c", rationale: "短" }),
-    proposal({ id: "q_d", style: "rebound" }), // 在词表但已淘汰家族，同样拒
   ]);
   const { accepted, rejected } = parseAIChallengerProposals(raw, [chal({})]);
   assert.equal(accepted.length, 0);
-  assert.equal(rejected.length, 4);
+  assert.equal(rejected.length, 3);
   assert.match(rejected[0].reason, /词表/);
   assert.match(rejected[1].reason, /已存在/);
   assert.match(rejected[2].reason, /太短/);
-  assert.match(rejected[3].reason, /现役|淘汰/);
+});
+
+test("2026-12-11 用户口径：变体是独立策略，母策略淘汰不再连坐新提名", () => {
+  // rebound 在 RETIRED_STYLES 里，但「从 rebound 改出来的新策略」是独立策略，
+  // 该不该提只看它自己的参数和理由——不再按 style 连坐拒掉。
+  const raw = JSON.stringify([
+    proposal({ id: "q_new", style: "rebound", holdDays: 9 }),
+  ]);
+  const { accepted, rejected } = parseAIChallengerProposals(raw, []);
+  assert.equal(rejected.length, 0, `不该被连坐拒：${rejected.map((r) => r.reason).join("; ")}`);
+  assert.equal(accepted.length, 1);
+  assert.equal(accepted[0].style, "rebound");
 });
 
 test("和同策略在跑挑战者参数雷同被拒，别的策略可以同名参数", () => {

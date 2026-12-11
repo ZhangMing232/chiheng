@@ -118,13 +118,11 @@ export function parseAIChallengerProposals(raw: string, existing: Challenger[]):
     if (typeof p?.id !== "string" || !ID_RE.test(p.id)) { fail("id 缺失或不合法（要小写字母开头的 slug）"); continue; }
     if (ids.has(p.id)) { fail(`id「${p.id}」已存在`); continue; }
     if (typeof p.style !== "string" || !(STYLE_IDS as string[]).includes(p.style)) { fail(`style「${String(p.style)}」不在词表`); continue; }
-    // 已淘汰家族不许提名（2026-11-09 用户拍板焊死）：变体判赢也无现役席位，
-    // 在死家族上提名只是烧纸面钱攒无用样本——rebound-hold10 就是白皮书立规当天
-    // （11-04）被 AI 提进来的，不焊死会复发。名单唯一出处 strategies.ts。
-    if ((RETIRED_STYLES as string[]).includes(p.style)) {
-      fail(`style「${p.style}」是已淘汰家族——判赢也无现役席位，不许提名`);
-      continue;
-    }
+    // 2026-12-11 用户口径：**变体是独立策略**，不因母策略状态被连坐。
+    // 原来这里按 style 查 RETIRED_STYLES，母策略淘汰 → 该 style 下不许提名任何新变体。
+    // 但一个新策略该不该提，只看它自己的参数和理由是否成立；母策略的淘汰
+    // 不代表「从这条规则改出来的所有新策略都该死」——那是连坐。
+    // 母策略本身的原版（无 variant）仍受 ACTIVE_STYLES 约束，不在 AI 提名范围内。
     if (typeof p.name !== "string" || p.name.trim().length < 2) { fail("name 缺失或太短"); continue; }
     if (typeof p.rationale !== "string" || p.rationale.trim().length < 10) { fail("rationale（调参理由）太短，少于 10 字"); continue; }
     const errors = knobErrors(p as ChallengerProposal);

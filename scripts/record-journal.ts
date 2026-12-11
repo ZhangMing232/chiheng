@@ -799,14 +799,12 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
       } catch { /* 无文件=无豁免，正常 */ }
 
       for (const chal of runningChallengers) {
-        // 已淘汰家族的挑战者不买（2026-11-09 用户拍板，双保险）：status 已置
-        // inconclusive，这里再挡一道防手工改回 JSON 复活——母家族都判了淘汰，
-        // 变体判赢也没有现役席位（rebound 还被白皮书明文封禁）。名单唯一出处
-        // strategies.ts 的 RETIRED_STYLES，和 AI 提名闸同一份。
-        // 2026-11-17 预登记 D-RESUME：被 experiment-allowlist.json 点名的变体 id
-        // 豁免（受控实验，假设/口径/判决标准已在 design/RESUME-DOWN-SHAPES
-        // 预登记），家族焊死与 AI 提名闸不动。
-        if ((RETIRED_STYLES as string[]).includes(chal.style) && !exemptVariants.has(chal.id)) continue;
+        // 2026-12-11 用户口径：**变体是独立策略**，不因母策略状态被连坐。
+        // 原来这里按 chal.style 查 RETIRED_STYLES，母策略淘汰 → 该 style 下所有变体
+        // 一律跳过建仓（rebound-hold12 / trend-stop8 只靠 experiment-allowlist 豁免
+        // 才活着）。但一个策略该跑还是该停，只看它**自己的**判决——
+        // challengers.json 的 status（running / rejected）才是它的状态。
+        // 闸门（gateDisabled）仍按 style 拦：那是风控闸，与「家族淘汰」不是一回事。
         if (gateDisabled.has(chal.style)) continue;
         const ownToday = todayTrades.filter((t) => t.variant === chal.id).length;
         if (ownToday >= 1) {
@@ -1432,34 +1430,14 @@ if (phase.sealed && phase.date && isTradingDay(phase.date)) {
   }
 }
 
-// ── 清理已淘汰家族的僵尸挑战者（2026-11-14）──────────────────────
-// 实测：14 个挑战者里 8 个卡在 inconclusive，其中 6 个属于已淘汰家族
-// （rebound/early/trend/relay 11-09 起不再建仓）。它们永远攒不够 minTrades，
-// 判也判不出、退也退不掉，永久躺在名单里让页面显示一堆「停跑·未分胜负」。
-// 清理只标终态 + 写明原因，**不删记录**（历史事实要留着）。
-if (phase.sealed && phase.date && isTradingDay(phase.date)) {
-  try {
-    const { readChallengers, writeChallengers, retireDeadFamilyChallengers } = await import(
-      "../src/lib/market/challenger.ts"
-    );
-    const file = await readChallengers();
-    // D-RESUME 豁免名单（和买入闸同一份，fail-closed）
-    let exemptVariants = new Set<string>();
-    try {
-      const exemptRaw = JSON.parse(await readFile(join(process.cwd(), "data", "experiment-allowlist.json"), "utf8")) as { variants?: unknown };
-      if (Array.isArray(exemptRaw.variants)) {
-        exemptVariants = new Set(exemptRaw.variants.filter((v): v is string => typeof v === "string"));
-      }
-    } catch { /* 无文件=无豁免 */ }
-    const { list: next, retired } = retireDeadFamilyChallengers(file.list, RETIRED_STYLES, phase.date, exemptVariants);
-    if (retired.length > 0) {
-      await writeChallengers({ list: next });
-      console.log(`${time} 清理僵尸挑战者 ${retired.length} 个（所属策略已淘汰）：${retired.map((c) => c.id).join("、")}`);
-    }
-  } catch (error) {
-    console.error(`${time} 清理僵尸挑战者失败（不影响记账）:`, error);
-  }
-}
+// ── 清理僵尸挑战者（2026-11-14 立，2026-12-11 改口径）──────────────
+// 2026-12-11 用户口径：**变体是独立策略**，不因母策略状态被连坐。
+// 原来这段按 style 查 RETIRED_STYLES，母策略淘汰 → 该 style 下的变体一律标 rejected
+// （rebound-hold12 / trend-stop8 只靠 experiment-allowlist 豁免才没被清）。
+// 但一个策略该停不该停，只看它**自己的**判决——challengers.json 的 status 才是它的状态。
+// 现在不再做「家族连坐」清理：status 由它自己的样本判决（promoteT / rejectT）决定。
+// 历史记录一个不删（教训要留着）。
+// （家族连坐清理已移除：变体是独立策略，status 由它自己的样本判决决定。）
 
 // ── 规则改动效果回验（2026-11-14，反思闭环最后一环）────────────────
 // 优化器会依据诊断自动改 challenger-rule，每次改动写进 rule-change-log.jsonl，

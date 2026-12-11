@@ -47,15 +47,23 @@ export type StrategyLifecycle = {
   activeLately: boolean;
 };
 
-/** 母策略代码层名单（src/lib/market/strategies.ts 的 ACTIVE/RETIRED_STYLES）。 */
+/**
+ * 原版策略（无 variant）的代码层名单——**只管原版自己，不管变体**。
+ *
+ * 2026-12-11 用户口径：变体是独立策略，不因母策略状态被连坐。
+ * 原来这两个 Set 按 style 匹配，变体因为 style 相同被一起判成「已淘汰」
+ * （rebound-hold12 / trend-stop8 曾被连坐）。现在只在**这个 id 就是原版本身**
+ * （id === style）时才查这两个名单。
+ */
 const CODE_ACTIVE = new Set(["value"]);
 const CODE_RETIRED = new Set(["rebound", "early", "trend", "relay"]);
 
 /** 母策略闸门（data/strategy-gates.json）的 disabled 记录。 */
 export type GateRecord = { state?: string; reason?: string; since?: string };
 
-function isMother(id: string, variants: VariantDef[]): boolean {
-  return !variants.some((v) => v.id === id);
+/** 这个 id 是不是「原版策略本身」（无 variant）——变体一律返回 false。 */
+function isPlainStyle(id: string, style: string): boolean {
+  return id === style;
 }
 
 /**
@@ -76,13 +84,13 @@ export function buildLifecycle(
   const sorted = [...days].sort((a, b) => (a.date < b.date ? -1 : 1));
 
   // 先按策略汇总账本痕迹
-  const acc = new Map<string, { n: number; holding: number; lastDay: string }>();
+  const acc = new Map<string, { n: number; holding: number; lastDay: string; style: string }>();
   for (const day of sorted) {
     for (const t of day.trades) {
       const id = strategyIdOf(t);
       let a = acc.get(id);
       if (!a) {
-        a = { n: 0, holding: 0, lastDay: "" };
+        a = { n: 0, holding: 0, lastDay: "", style: t.style ?? "" };
         acc.set(id, a);
       }
       a.n++;
@@ -94,7 +102,9 @@ export function buildLifecycle(
   const out: StrategyLifecycle[] = [];
   for (const [id, a] of acc) {
     const def = defById.get(id);
-    const mother = isMother(id, variants);
+    // 原版 = id 就是 style 本身（value / rebound …）；变体 id 带后缀（value-stop10），
+    // 一律走它自己的 status，不查母策略名单。
+    const mother = isPlainStyle(id, a.style);
     const gate = gates[id];
     const configStatus = def?.status ?? "";
 
@@ -131,6 +141,11 @@ export function buildLifecycle(
     } else if (configStatus === "running") {
       state = activeLately ? "运行中" : "空转";
       basis = activeLately ? "challengers.json 标 running，且近期有下单" : "challengers.json 标 running，但近期账本无新开仓";
+    } else if (!mother && activeLately) {
+      // 未登记的变体（challengers.json 里没有）：**账本在真下单就是运行中**。
+      // 不能因为「没配置」就判已停——下单是事实，配置缺失只是记录不全。
+      state = "运行中";
+      basis = "challengers.json 里没登记这条策略，但账本近期在真下单";
     } else {
       state = "已停";
       basis = "账本有历史记录，但无运行配置且近期无下单";
