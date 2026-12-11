@@ -23,6 +23,7 @@ import { Route as EventsRouteImport } from './routes/events'
 import { Route as FlowRouteImport } from './routes/flow'
 import { Route as GridRouteImport } from './routes/grid'
 import { Route as HotmoneyRouteImport } from './routes/hotmoney'
+import { Route as HubRouteImport } from './routes/hub'
 import { Route as HuiyanRouteImport } from './routes/huiyan'
 import { Route as InboxRouteImport } from './routes/inbox'
 import { Route as IntelRouteImport } from './routes/intel'
@@ -171,6 +172,11 @@ const GridRoute = GridRouteImport.update({
 const HotmoneyRoute = HotmoneyRouteImport.update({
   id: '/hotmoney',
   path: '/hotmoney',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const HubRoute = HubRouteImport.update({
+  id: '/hub',
+  path: '/hub',
   getParentRoute: () => rootRouteImport,
 } as any)
 const HuiyanRoute = HuiyanRouteImport.update({
@@ -584,6 +590,7 @@ export interface FileRoutesByFullPath {
   '/flow': typeof FlowRouteWithChildren
   '/grid': typeof GridRoute
   '/hotmoney': typeof HotmoneyRoute
+  '/hub': typeof HubRoute
   '/huiyan': typeof HuiyanRoute
   '/inbox': typeof InboxRoute
   '/intel': typeof IntelRoute
@@ -677,6 +684,7 @@ export interface FileRoutesByTo {
   '/events': typeof EventsRoute
   '/grid': typeof GridRoute
   '/hotmoney': typeof HotmoneyRoute
+  '/hub': typeof HubRoute
   '/huiyan': typeof HuiyanRoute
   '/inbox': typeof InboxRoute
   '/intel': typeof IntelRoute
@@ -768,6 +776,7 @@ export interface FileRoutesById {
   '/flow': typeof FlowRouteWithChildren
   '/grid': typeof GridRoute
   '/hotmoney': typeof HotmoneyRoute
+  '/hub': typeof HubRoute
   '/huiyan': typeof HuiyanRoute
   '/inbox': typeof InboxRoute
   '/intel': typeof IntelRoute
@@ -865,6 +874,7 @@ export interface FileRouteTypes {
     | '/flow'
     | '/grid'
     | '/hotmoney'
+    | '/hub'
     | '/huiyan'
     | '/inbox'
     | '/intel'
@@ -958,6 +968,7 @@ export interface FileRouteTypes {
     | '/events'
     | '/grid'
     | '/hotmoney'
+    | '/hub'
     | '/huiyan'
     | '/inbox'
     | '/intel'
@@ -1048,6 +1059,7 @@ export interface FileRouteTypes {
     | '/flow'
     | '/grid'
     | '/hotmoney'
+    | '/hub'
     | '/huiyan'
     | '/inbox'
     | '/intel'
@@ -1144,6 +1156,7 @@ export interface RootRouteChildren {
   FlowRoute: typeof FlowRouteWithChildren
   GridRoute: typeof GridRoute
   HotmoneyRoute: typeof HotmoneyRoute
+  HubRoute: typeof HubRoute
   HuiyanRoute: typeof HuiyanRoute
   InboxRoute: typeof InboxRoute
   IntelRoute: typeof IntelRoute
@@ -1281,6 +1294,13 @@ declare module '@tanstack/react-router' {
       path: '/hotmoney'
       fullPath: '/hotmoney'
       preLoaderRoute: typeof HotmoneyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/hub': {
+      id: '/hub'
+      path: '/hub'
+      fullPath: '/hub'
+      preLoaderRoute: typeof HubRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/huiyan': {
@@ -2018,6 +2038,7 @@ const rootRouteChildren: RootRouteChildren = {
   FlowRoute: FlowRouteWithChildren,
   GridRoute: GridRoute,
   HotmoneyRoute: HotmoneyRoute,
+  HubRoute: HubRoute,
   HuiyanRoute: HuiyanRoute,
   InboxRoute: InboxRoute,
   IntelRoute: IntelRoute,
