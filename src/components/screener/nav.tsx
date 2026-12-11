@@ -17,6 +17,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   Activity,
   Bell,
+  BookOpen,
   CalendarRange,
   Compass,
   ChevronDown,
@@ -126,7 +127,7 @@ function AccountChip() {
  */
 const SIDEBAR: {
   label: string;
-  items: { to: "/" | "/today" | "/decision" | "/watch" | "/watch/history" | "/review" | "/flow" | "/youzi" | "/themes" | "/cycle" | "/interval" | "/rs" | "/my-stocks" | "/news" | "/overseas" | "/strategies/screener" | "/strategies/positions" | "/factors" | "/ai" | "/settings"; label: string; icon: LucideIcon }[];
+  items: { to: "/" | "/today" | "/decision" | "/watch" | "/watch/history" | "/review" | "/flow" | "/youzi" | "/themes" | "/cycle" | "/interval" | "/rs" | "/my-stocks" | "/news" | "/overseas" | "/strategies/screener" | "/strategies/positions" | "/hub" | "/factors" | "/ai" | "/settings"; label: string; icon: LucideIcon }[];
 }[] = [
   // 2026-11-13 按设计稿重排：五组，和 design/redesign-2026-11 的侧栏一致。
   //   今天 → 干什么（决策）
@@ -164,6 +165,8 @@ const SIDEBAR: {
   {
     label: "策略",
     items: [
+      // 一本账本多种策略（2026-12-11）：账本/选股线的统一入口，放最上。
+      { to: "/hub", label: "账本总览", icon: BookOpen },
       { to: "/strategies/screener", label: "策略选股", icon: LayoutList },
       { to: "/factors", label: "因子实验室", icon: FlaskConical },
     ],

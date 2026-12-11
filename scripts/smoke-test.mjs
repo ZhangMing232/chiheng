@@ -44,6 +44,8 @@ const PAGES = [
   "/my-stocks", "/settings", "/admin", "/membership", "/login",
   // 策略因子
   "/strategies/screener", "/strategies/positions",
+  // 一本账本多种策略（2026-12-11：账本/选股线统一视图）
+  "/hub",
   "/factors", "/factors/gates", "/factors/attrib", "/factors/baseline", "/factors/buckets", "/factors/flow",
   "/backtest",
   // 竞技场（策略竞技场 + 信号系统，10-28）
