@@ -34,6 +34,7 @@ import { shanghaiDate } from "@/lib/market/session";
 import { getChallengerRobustness, getChallengerSamples, getChallengers, getGenomeView, getNavHistory, getServerJournal, getUniverse, getSignalCandidates, getSignalLogCodes, getSignalReviewed, getSignalTracking, getShortForms, type NavPoint, type SignalCandidate, type SignalReviewed, type SignalTrackItem, type SignalTrackSummary, type ShortFormsData } from "@/lib/market/quotes.functions";
 import { reconcileDay, reconcileSummary, sixDigitCode, attributeBookOnlyAll, BOOK_ONLY_LABEL, type ReconcileDay, type ReconcileSignal, type BookOnlyReason } from "@/lib/market/daily-reconcile";
 import { SignalFollowBoard, type SignalBoardData } from "@/components/strategy/signal-board";
+import { LedgerBoard } from "@/components/strategy/ledger-board";
 import type { Challenger } from "@/lib/market/challenger";
 import type { ChallengerRobustReport } from "@/lib/market/challenger-robust";
 import { CollapsibleSection } from "@/components/collapsible";
@@ -688,6 +689,23 @@ function Positions() {
   const onServer = journal.personal;
   const days = journal.days;
   const rows = useMemo(() => buildRows(days, universe, rules), [days, universe, rules]);
+  // 全量台账要现价算浮动收益——持仓行从快照取价，口径与上面 buildRows 完全一致。
+  const ledgerPriceById = useMemo(
+    () => new Map((universe?.quotes ?? []).flatMap((q) => (q.price != null ? [[q.id, q.price] as const] : []))),
+    [universe],
+  );
+  // 卖出原因在账本原始字段里（PaperTrade 类型没声明全），按宽松形状读出来给台账用。
+  const ledgerExtra = useMemo(() => {
+    const m: Record<string, { exitReason?: string; exitKind?: string }> = {};
+    for (const day of days) {
+      for (const t of day.trades as unknown as { id: string; exitReason?: string; exitKind?: string }[]) {
+        if (t.exitReason || t.exitKind) {
+          m[`${day.date}|${t.id}`] = { exitReason: t.exitReason, exitKind: t.exitKind };
+        }
+      }
+    }
+    return m;
+  }, [days]);
   const groups = useMemo(() => groupByDay(rows), [rows]);
   const total = useMemo(() => overallOf(groups), [groups]);
   // 盘中第 ② 步是最高频动作：每 60 秒扫一眼「谁到止损/目标价了」。
@@ -1232,6 +1250,11 @@ function Positions() {
           },
           { key: "check", label: "体检", content: checkTab },
           { key: "record", label: "战绩", content: recordTab },
+          {
+            key: "ledger",
+            label: `全量台账 ${days.reduce((n, d) => n + d.trades.length, 0)}`,
+            content: <LedgerBoard days={days} priceById={ledgerPriceById} extra={ledgerExtra} />,
+          },
         ]}
       />
       <div className="px-mobile-bar">
