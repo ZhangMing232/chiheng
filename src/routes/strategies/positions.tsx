@@ -1238,22 +1238,49 @@ function Positions() {
         <span className="whitespace-nowrap px-num rounded bg-brand-soft px-1.5 py-0.5 text-[12px] font-medium text-brand-text">{genomeCount} 候选</span>
         <span className="whitespace-nowrap text-[12px] text-muted">AI 提的策略候选 + 回测判决 →</span>
       </Link>
+      {/* 6 个 tab 合并成 3 个（2026-12-11 用户「整理一下，哪些能整合」）：
+          今天 = 跟单 + 今日对照（都是「今天的信号 vs 成交」）
+          持仓 = 按日分组 + 全量台账（都是「手上有什么」，台账是它的多维视图）
+          体检与战绩 = 体检 + 战绩（都是「回头看的统计」）
+          内容一个没删，只重新归组。 */}
       <PageTabs
         storageKey="chiheng-pos-tab"
         tabs={[
-          { key: "follow", label: "跟单", content: <SignalFollowBoard data={signals} /> },
-          { key: "today", label: "今日对照", content: <TodayReconcilePanel r={reconcile} logCodes={signalLog.codes} logWhy={signalLog.why} /> },
+          {
+            key: "today",
+            label: "今天",
+            content: (
+              <div className="flex flex-col gap-4">
+                <SignalFollowBoard data={signals} />
+                <TodayReconcilePanel r={reconcile} logCodes={signalLog.codes} logWhy={signalLog.why} />
+              </div>
+            ),
+          },
           {
             key: "hold",
             label: urgent.length > 0 ? `持仓 · 需处理 ${urgent.length}` : "持仓",
-            content: holdTab,
+            content: (
+              <div className="flex flex-col gap-4">
+                {holdTab}
+                <div>
+                  <h2 className="mb-2 text-sm font-medium text-fg">
+                    全量台账 · {days.reduce((n, d) => n + d.trades.length, 0)} 笔
+                    <span className="ml-2 text-xs font-normal text-muted">每一笔都能按检查方法 / 策略 / 变体 / 日期 / 已卖持仓筛出来</span>
+                  </h2>
+                  <LedgerBoard days={days} priceById={ledgerPriceById} extra={ledgerExtra} />
+                </div>
+              </div>
+            ),
           },
-          { key: "check", label: "体检", content: checkTab },
-          { key: "record", label: "战绩", content: recordTab },
           {
-            key: "ledger",
-            label: `全量台账 ${days.reduce((n, d) => n + d.trades.length, 0)}`,
-            content: <LedgerBoard days={days} priceById={ledgerPriceById} extra={ledgerExtra} />,
+            key: "review",
+            label: "体检与战绩",
+            content: (
+              <div className="flex flex-col gap-4">
+                {checkTab}
+                {recordTab}
+              </div>
+            ),
           },
         ]}
       />
