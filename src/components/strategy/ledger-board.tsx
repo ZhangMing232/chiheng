@@ -17,11 +17,13 @@ import { signedPct, fmtPrice } from "@/lib/market/format";
 import {
   CHANNEL_ORDER,
   EXIT_REASON_LABEL,
+  buildCombos,
   buildLedgerRows,
   filterLedgerRows,
   groupLedgerRows,
   styleLabel,
   type Channel,
+  type ChallengerLite,
   type LedgerExtra,
   type LedgerGroupBy,
 } from "@/lib/market/ledger";
@@ -57,17 +59,22 @@ export function LedgerBoard({
   days,
   priceById,
   extra,
+  challengers,
 }: {
   days: PaperDay[];
   priceById: Map<string, number>;
   extra?: LedgerExtra;
+  /** challengers.json 的清单——用来给组合标注中文名和参数。 */
+  challengers?: ChallengerLite[];
 }) {
   const all = useMemo(() => buildLedgerRows(days, priceById, extra), [days, priceById, extra]);
+  const combos = useMemo(() => buildCombos(all, challengers), [all, challengers]);
+  const comboLabel = useMemo(() => new Map(combos.map((c) => [c.id, c])), [combos]);
 
   // 筛选状态：null = 不限。
   const [channel, setChannel] = useState<Channel | null>(null);
   const [style, setStyle] = useState<string | null>(null);
-  const [variant, setVariant] = useState<string | null>(null);
+  const [combo, setCombo] = useState<string | null>(null);
   const [month, setMonth] = useState<string | null>(null);
   // 默认只看持仓——「哪些还有持仓」是最高频的问题。
   const [position, setPosition] = useState<"all" | "holding" | "sold">("holding");
@@ -79,12 +86,6 @@ export function LedgerBoard({
   const styles = useMemo(() => {
     const m = new Map<string, number>();
     for (const r of all) m.set(r.style, (m.get(r.style) ?? 0) + 1);
-    return [...m.entries()].sort((a, b) => b[1] - a[1]);
-  }, [all]);
-
-  const variants = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const r of all) if (r.variant) m.set(r.variant, (m.get(r.variant) ?? 0) + 1);
     return [...m.entries()].sort((a, b) => b[1] - a[1]);
   }, [all]);
 
@@ -104,14 +105,14 @@ export function LedgerBoard({
   }, [all]);
 
   const filtered = useMemo(
-    () => filterLedgerRows(all, { channel, style, variant, month, position, reason }),
-    [all, channel, style, variant, month, position, reason],
+    () => filterLedgerRows(all, { channel, style, combo, month, position, reason }),
+    [all, channel, style, combo, month, position, reason],
   );
-  const groups = useMemo(() => groupLedgerRows(filtered, groupBy), [filtered, groupBy]);
+  const groups = useMemo(() => groupLedgerRows(filtered, groupBy, combos), [filtered, groupBy, combos]);
 
   const holdingCount = count((r) => r.holding);
   const soldCount = count((r) => !r.holding);
-  const anyFilter = Boolean(channel || style || variant || month || reason) || position !== "holding";
+  const anyFilter = Boolean(channel || style || combo || month || reason) || position !== "holding";
 
   return (
     <div className="flex flex-col gap-3">
@@ -141,13 +142,19 @@ export function LedgerBoard({
         ))}
       </div>
 
-      {/* 变体：挑战者/深扫的实验参数 */}
-      {variants.length > 0 ? (
+      {/* 组合：谁在选股买股——冠军是策略原版，其余是实验变体，带参数 */}
+      {combos.length > 0 ? (
         <div className="flex flex-wrap items-center gap-2">
-          <span className="px-num text-[12px] tracking-widest text-brand">变体</span>
-          <FilterChip label="全部" count={all.length} active={variant === null} onClick={() => setVariant(null)} />
-          {variants.map(([v, n]) => (
-            <FilterChip key={v} label={v} count={n} active={variant === v} onClick={() => setVariant(variant === v ? null : v)} />
+          <span className="px-num text-[12px] tracking-widest text-brand">组合</span>
+          <FilterChip label="全部" count={all.length} active={combo === null} onClick={() => setCombo(null)} />
+          {combos.map((c) => (
+            <FilterChip
+              key={c.id}
+              label={c.params ? `${c.label}（${c.params}）` : c.label}
+              count={count((r) => r.combo === c.id)}
+              active={combo === c.id}
+              onClick={() => setCombo(combo === c.id ? null : c.id)}
+            />
           ))}
         </div>
       ) : null}
@@ -179,6 +186,7 @@ export function LedgerBoard({
           <FilterChip label="按日期" count={0} active={groupBy === "date"} onClick={() => setGroupBy("date")} />
           <FilterChip label="按检查方法" count={0} active={groupBy === "channel"} onClick={() => setGroupBy("channel")} />
           <FilterChip label="按策略" count={0} active={groupBy === "style"} onClick={() => setGroupBy("style")} />
+          <FilterChip label="按组合" count={0} active={groupBy === "combo"} onClick={() => setGroupBy("combo")} />
         </div>
         <div className="px-num flex items-center gap-3 text-[12px] text-muted">
           <span>
@@ -190,7 +198,7 @@ export function LedgerBoard({
               onClick={() => {
                 setChannel(null);
                 setStyle(null);
-                setVariant(null);
+                setCombo(null);
                 setMonth(null);
                 setReason(null);
                 setPosition("holding");
@@ -227,8 +235,8 @@ export function LedgerBoard({
                     <tr className="border-b border-line">
                       <th className={thClass("sticky left-0 bg-surface px-2.5 py-1.5 text-left font-normal")}>名称</th>
                       <th className={thClass()}>检查方法</th>
-                      <th className={thClass()}>策略</th>
-                      <th className={thClass("hidden md:table-cell")}>变体</th>
+                      <th className={thClass()}>组合</th>
+                      <th className={thClass("hidden md:table-cell")}>策略</th>
                       <th className={thClass()}>买入价</th>
                       <th className={thClass()}>卖出价</th>
                       <th className={thClass()}>收益率</th>
@@ -245,8 +253,13 @@ export function LedgerBoard({
                           <span className="px-num ml-1 text-[12px] text-muted">{r.code}</span>
                         </td>
                         <td data-l="检查方法" className={tdClass("px-num text-[12px]")}>{r.channel}</td>
-                        <td data-l="策略" className={tdClass("text-[12px]")}>{styleLabel(r.style)}</td>
-                        <td data-l="变体" className={tdClass("px-num hidden text-[12px] text-muted md:table-cell")}>{r.variant || "—"}</td>
+                        <td data-l="组合" className={tdClass("text-[12px]")}>
+                          <span className="font-medium">{comboLabel.get(r.combo)?.label ?? r.combo}</span>
+                          {comboLabel.get(r.combo)?.params ? (
+                            <span className="px-num ml-1 text-[11px] text-muted">{comboLabel.get(r.combo)!.params}</span>
+                          ) : null}
+                        </td>
+                        <td data-l="策略" className={tdClass("hidden text-[12px] text-muted md:table-cell")}>{styleLabel(r.style)}</td>
                         <td data-l="买入价" className={tdClass("px-num")}>{fmtPrice(r.entry)}</td>
                         <td data-l="卖出价" className={tdClass("px-num")}>
                           {r.exit != null ? fmtPrice(r.exit) : r.price != null ? <span className="text-muted">{fmtPrice(r.price)} 现价</span> : "—"}
@@ -272,6 +285,9 @@ export function LedgerBoard({
       )}
 
       <div className="px-num text-[12px] leading-relaxed text-muted">
+        // 组合 = 谁在选股买股。「低估值（冠军）」是现役策略的原版参数；带「·止损放宽」这类后缀的
+        是冠军-挑战者赛马里的实验变体，括号里是它改了什么参数（持几天 / 止损几个点）。
+        <br />
         // 检查方法 = 这一笔走的哪条建仓管道：现役（当前在用的策略）/ 挑战者（冠军-挑战者赛马的实验单）/
         深扫（挑战者额外扫出来的票）/ 前瞻（昨收落档的验证腿）。四条管道都写进同一本账，
         但推送和买入矩阵只反映「现役」——所以账本会比名单多出几笔。

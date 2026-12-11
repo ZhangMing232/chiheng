@@ -49,6 +49,34 @@ export function styleLabel(style: string): string {
   return STYLE_NAME[style] ?? style;
 }
 
+/** 一个「组合」：谁在选股买股。冠军是策略本身，挑战者是它的实验变体。 */
+export type Combo = {
+  id: string;
+  /** 给人看的全名，如「低估值·止损放宽」。 */
+  label: string;
+  style: string;
+  channel: Channel;
+  /** 挑战者的中文名；冠军/前瞻没有就是空。 */
+  note: string;
+  /** challengers.json 的 status（running / rejected / …）；冠军与前瞻为空。 */
+  status: string;
+  /** 参数摘要，如「止损10%」。 */
+  params: string;
+};
+
+/**
+ * 组合 id 怎么来：
+ *   前瞻腿  → "foresight"
+ *   深扫    → variant 本身（深扫总带 variant）
+ *   挑战者  → variant（challengers.json 的 id 与 variant 同名）
+ *   冠军    → "champion:<style>"（现役策略的原版参数）
+ */
+export function comboIdOf(t: Pick<PaperTrade, "variant" | "deepScan" | "style">): string {
+  if (t.variant === "foresight") return "foresight";
+  if (t.variant) return t.variant;
+  return `champion:${t.style ?? "未标"}`;
+}
+
 /** 一行台账：账本原始字段 + 派生维度。 */
 export type LedgerRow = {
   key: string;
@@ -59,6 +87,8 @@ export type LedgerRow = {
   style: string;
   variant: string;
   channel: Channel;
+  /** 这一笔是哪个组合下的单。 */
+  combo: string;
   entry: number;
   exit: number | null;
   exitDate: string | null;
@@ -100,6 +130,7 @@ export function buildLedgerRows(
         style: t.style ?? "未标",
         variant: t.variant ?? "",
         channel: channelOf(t),
+        combo: comboIdOf(t),
         entry: t.entry,
         exit: t.exit,
         exitDate: t.exitDate ?? null,
@@ -121,6 +152,8 @@ export type LedgerFilter = {
   channel?: Channel | null;
   style?: string | null;
   variant?: string | null;
+  /** 组合 id（challengers.json 的 id，或冠军/前瞻的合成 id）。 */
+  combo?: string | null;
   /** 年月，YYYY-MM。 */
   month?: string | null;
   position?: "all" | "holding" | "sold";
@@ -132,6 +165,7 @@ export function filterLedgerRows(rows: LedgerRow[], f: LedgerFilter): LedgerRow[
     if (f.channel && r.channel !== f.channel) return false;
     if (f.style && r.style !== f.style) return false;
     if (f.variant && r.variant !== f.variant) return false;
+    if (f.combo && r.combo !== f.combo) return false;
     if (f.month && r.day.slice(0, 7) !== f.month) return false;
     if (f.position === "holding" && !r.holding) return false;
     if (f.position === "sold" && r.holding) return false;
@@ -140,13 +174,105 @@ export function filterLedgerRows(rows: LedgerRow[], f: LedgerFilter): LedgerRow[
   });
 }
 
-export type LedgerGroupBy = "date" | "channel" | "style";
+/** challengers.json 里一个挑战者的形状（调用方从 loader 传进来，这里只读要用到的字段）。 */
+export type ChallengerLite = {
+  id: string;
+  style: string;
+  name?: string;
+  status?: string;
+  holdDays?: number;
+  stopPct?: number;
+  targetPct?: number;
+};
 
-/** 分组：按日期时倒序（新在前），按通道/策略时按笔数多的在前。组内统一按日期倒序。 */
-export function groupLedgerRows(rows: LedgerRow[], by: LedgerGroupBy): [string, LedgerRow[]][] {
+function paramSummary(c: ChallengerLite): string {
+  const parts: string[] = [];
+  if (c.holdDays != null) parts.push(`持${c.holdDays}天`);
+  if (c.stopPct != null) parts.push(`止损${c.stopPct}%`);
+  if (c.targetPct != null) parts.push(`目标${c.targetPct}%`);
+  return parts.join(" / ");
+}
+
+/**
+ * 账本里出现过的组合清单：谁在选股买股。
+ *
+ * 冠军（现役策略原版参数）没有 challengers.json 条目，按 style 合成一条；
+ * 挑战者/深扫按 variant 查 challengers.json 拿中文名和参数；前瞻腿单列一条。
+ * 只列**账本里真下过单**的组合——没成交过的实验不在这里占位。
+ */
+export function buildCombos(rows: LedgerRow[], challengers: ChallengerLite[] = []): Combo[] {
+  const byId = new Map(challengers.map((c) => [c.id, c]));
+  const seen = new Map<string, Combo>();
+  for (const r of rows) {
+    if (seen.has(r.combo)) continue;
+    if (r.combo === "foresight") {
+      seen.set(r.combo, {
+        id: r.combo,
+        label: "前瞻验证腿",
+        style: r.style,
+        channel: "前瞻",
+        note: "昨收落档的验证腿，持有 1 天，只记录不建仓",
+        status: "",
+        params: "持1天",
+      });
+      continue;
+    }
+    const chal = byId.get(r.combo);
+    if (chal) {
+      seen.set(r.combo, {
+        id: r.combo,
+        label: chal.name ?? `${styleLabel(r.style)}·${r.combo}`,
+        style: r.style,
+        channel: r.channel,
+        note: chal.status ?? "",
+        status: chal.status ?? "",
+        params: paramSummary(chal),
+      });
+      continue;
+    }
+    // 冠军：没有 variant 的才是原版参数。
+    // 注意「challengers.json 里查不到」≠ 冠军——可能是登记缺失的变体，
+    // 那种情况必须显示成变体（带 id），不能冒充冠军误导人。
+    if (r.variant) {
+      seen.set(r.combo, {
+        id: r.combo,
+        label: `${styleLabel(r.style)}·${r.variant}`,
+        style: r.style,
+        channel: r.channel,
+        note: "challengers.json 里没登记这条变体",
+        status: "",
+        params: "",
+      });
+      continue;
+    }
+    seen.set(r.combo, {
+      id: r.combo,
+      label: `${styleLabel(r.style)}（冠军）`,
+      style: r.style,
+      channel: r.channel,
+      note: "策略原版参数",
+      status: "",
+      params: "",
+    });
+  }
+  return [...seen.values()];
+}
+
+export type LedgerGroupBy = "date" | "channel" | "style" | "combo";
+
+/** 分组：按日期时倒序（新在前），其余按笔数多的在前。组内统一按日期倒序。 */
+export function groupLedgerRows(rows: LedgerRow[], by: LedgerGroupBy, combos: Combo[] = []): [string, LedgerRow[]][] {
+  const comboLabel = new Map(combos.map((c) => [c.id, c.label]));
   const m = new Map<string, LedgerRow[]>();
   for (const r of rows) {
-    const key = by === "date" ? r.day : by === "channel" ? r.channel : styleLabel(r.style);
+    const key =
+      by === "date"
+        ? r.day
+        : by === "channel"
+          ? r.channel
+          : by === "combo"
+            ? comboLabel.get(r.combo) ?? r.combo
+            : styleLabel(r.style);
     const list = m.get(key);
     if (list) list.push(r);
     else m.set(key, [r]);

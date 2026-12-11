@@ -6,6 +6,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   channelOf,
+  comboIdOf,
+  buildCombos,
   buildLedgerRows,
   filterLedgerRows,
   groupLedgerRows,
@@ -127,4 +129,75 @@ test("styleLabel：未登记的策略 id 原样返回，不吞掉", () => {
   assert.equal(styleLabel("value"), "低估值");
   assert.equal(styleLabel("rebound"), "中期反转");
   assert.equal(styleLabel("没见过的"), "没见过的");
+});
+
+test("comboIdOf：冠军/挑战者/深扫/前瞻四类组合 id 稳定可判", () => {
+  assert.equal(comboIdOf({ variant: null, deepScan: null, style: "value" }), "champion:value");
+  assert.equal(comboIdOf({ variant: "value-stop10", deepScan: null, style: "value" }), "value-stop10");
+  assert.equal(comboIdOf({ variant: "value-stop10", deepScan: true, style: "value" }), "value-stop10");
+  assert.equal(comboIdOf({ variant: "foresight", deepScan: null, style: "relay" }), "foresight");
+});
+
+test("buildCombos：挑战者拿 challengers.json 的中文名和参数，冠军合成一条", () => {
+  const days = [
+    day("2026-12-10", [
+      { id: "sh1", code: "1", name: "冠军票", entry: 10, exit: null, exitDate: null, style: "value" },
+      { id: "sh2", code: "2", name: "变体票", entry: 10, exit: null, exitDate: null, style: "value", variant: "value-stop10" },
+      { id: "sh3", code: "3", name: "前瞻票", entry: 10, exit: null, exitDate: null, style: "relay", variant: "foresight" },
+    ]),
+  ];
+  const rows = buildLedgerRows(days, new Map());
+  const combos = buildCombos(rows, [
+    { id: "value-stop10", style: "value", name: "低估值·止损放宽", status: "running", stopPct: 10, holdDays: 8 },
+  ]);
+
+  const byId = new Map(combos.map((c) => [c.id, c]));
+  assert.equal(byId.size, 3, "三个组合各一条，不重复");
+
+  const chal = byId.get("value-stop10")!;
+  assert.equal(chal.label, "低估值·止损放宽");
+  assert.equal(chal.params, "持8天 / 止损10%");
+  assert.equal(chal.channel, "挑战者");
+
+  const champ = byId.get("champion:value")!;
+  assert.equal(champ.label, "低估值（冠军）");
+  assert.equal(champ.channel, "现役");
+
+  assert.equal(byId.get("foresight")!.label, "前瞻验证腿");
+});
+
+test("buildCombos：challengers.json 里没有的变体也要列出来，不静默丢", () => {
+  const days = [day("2026-12-10", [{ id: "sh1", code: "1", name: "孤儿变体", entry: 10, exit: null, exitDate: null, style: "rebound", variant: "rebound-hold12" }])];
+  const combos = buildCombos(buildLedgerRows(days, new Map()), []);
+  const c = combos.find((x) => x.id === "rebound-hold12")!;
+  assert.ok(c, "没在 challengers.json 里也应列出");
+  assert.equal(c.label, "中期反转·rebound-hold12", "没名字时用策略名+变体 id，不吞掉");
+});
+
+test("filterLedgerRows：组合维度能筛，且与状态组合", () => {
+  const days = [
+    day("2026-12-10", [
+      { id: "sh1", code: "1", name: "冠军票", entry: 10, exit: 11, exitDate: "2026-12-11", style: "value" },
+      { id: "sh2", code: "2", name: "变体票", entry: 10, exit: null, exitDate: null, style: "value", variant: "value-stop10" },
+    ]),
+  ];
+  const all = buildLedgerRows(days, new Map());
+  assert.equal(filterLedgerRows(all, { position: "all", combo: "champion:value" }).length, 1);
+  assert.equal(filterLedgerRows(all, { position: "holding", combo: "value-stop10" }).length, 1);
+  assert.equal(filterLedgerRows(all, { position: "holding", combo: "champion:value" }).length, 0, "冠军那笔已卖，持仓态筛不到");
+});
+
+test("groupLedgerRows：按组合分组用中文名", () => {
+  const days = [
+    day("2026-12-10", [
+      { id: "sh1", code: "1", name: "冠军票", entry: 10, exit: null, exitDate: null, style: "value" },
+      { id: "sh2", code: "2", name: "变体票", entry: 10, exit: null, exitDate: null, style: "value", variant: "value-stop10" },
+    ]),
+  ];
+  const all = buildLedgerRows(days, new Map());
+  const combos = buildCombos(all, [{ id: "value-stop10", style: "value", name: "低估值·止损放宽", stopPct: 10 }]);
+  const grouped = groupLedgerRows(all, "combo", combos);
+  const keys = grouped.map(([k]) => k);
+  assert.ok(keys.includes("低估值·止损放宽"), `应含挑战者中文名，实际 ${keys}`);
+  assert.ok(keys.includes("低估值（冠军）"), `应含冠军名，实际 ${keys}`);
 });

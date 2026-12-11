@@ -1267,7 +1267,7 @@ function Positions() {
                     全量台账 · {days.reduce((n, d) => n + d.trades.length, 0)} 笔
                     <span className="ml-2 text-xs font-normal text-muted">每一笔都能按检查方法 / 策略 / 变体 / 日期 / 已卖持仓筛出来</span>
                   </h2>
-                  <LedgerBoard days={days} priceById={ledgerPriceById} extra={ledgerExtra} />
+                  <LedgerBoard days={days} priceById={ledgerPriceById} extra={ledgerExtra} challengers={chal} />
                 </div>
               </div>
             ),
