@@ -31,7 +31,7 @@ import { SectionTabs } from "@/components/section-tabs";
 import { Term } from "@/components/term";
 import { DEFAULT_RULES, type EarlyRules } from "@/lib/market/rules";
 import { shanghaiDate } from "@/lib/market/session";
-import { getChallengerRobustness, getChallengerSamples, getChallengers, getGenomeView, getNavHistory, getServerJournal, getUniverse, getSignalCandidates, getSignalLogCodes, getSignalReviewed, getSignalTracking, getShortForms, type NavPoint, type SignalCandidate, type SignalReviewed, type SignalTrackItem, type SignalTrackSummary, type ShortFormsData } from "@/lib/market/quotes.functions";
+import { getChallengerRobustness, getChallengerSamples, getChallengers, getGenomeView, getNavHistory, getServerJournal, getUniverse, getSignalCandidates, getSignalLogCodes, getSignalReviewed, getSignalTracking, getShortForms, getStrategyGates, type NavPoint, type SignalCandidate, type SignalReviewed, type SignalTrackItem, type SignalTrackSummary, type ShortFormsData } from "@/lib/market/quotes.functions";
 import { reconcileDay, reconcileSummary, sixDigitCode, attributeBookOnlyAll, BOOK_ONLY_LABEL, type ReconcileDay, type ReconcileSignal, type BookOnlyReason } from "@/lib/market/daily-reconcile";
 import { SignalFollowBoard, type SignalBoardData } from "@/components/strategy/signal-board";
 import { LedgerBoard } from "@/components/strategy/ledger-board";
@@ -54,7 +54,7 @@ import { strategyLabelOf } from "@/lib/market/foresight-book";
 
 export const Route = createFileRoute("/strategies/positions")({
   loader: async () => {
-    const [universe, journal, nav, chal, samples, robust, sigC, sigR, sigT, sigF, genome] = await Promise.all([
+    const [universe, journal, nav, chal, samples, robust, sigC, sigR, sigT, sigF, genome, gates] = await Promise.all([
       getUniverse({ data: { refresh: false } }).catch(() => null),
       getServerJournal(),
       // 净值史是收盘后记账进程沉淀的，读不到就当空的——页面显示空态而不是打不开。
@@ -69,6 +69,8 @@ export const Route = createFileRoute("/strategies/positions")({
       // 策略基因组：用来在策略跟踪页挂一个入口 + 候选数徽标，解决「融合策略找不着」。
       // 读不到就空数组——这里只显示计数，没有候选是正常状态，不顶替、不报错。
       getGenomeView().catch(() => ({ candidates: [] as import("@/lib/market/strategy-genome").GenomeCandidate[], strategyVerdicts: {} })),
+      // 策略闸门停用记录——账本总览的状态登记簿要靠它判断母策略是否已淘汰。
+      getStrategyGates().catch(() => ({ gates: {} as Record<string, import("@/lib/market/quotes.functions").StrategyGate> })),
     ]);
     // 组合体检（portfolio-health.ts）要行业归属和 PE 分位：只对未平仓的票查，
     // 数量很小（盯盘上限 10 只），逐只读文件可接受；查不到就 null，检查项如实降级。
@@ -124,6 +126,8 @@ export const Route = createFileRoute("/strategies/positions")({
       }),
       // 策略基因组候选数：只给页头入口显示徽标用，不进任何买卖逻辑。
       genomeCount: genome.candidates.length,
+      // 闸门停用记录：给账本总览判「哪些已淘汰」。
+      gates: gates.gates,
       // 「账本买了、/today 没提」的归因依据：当天 signals.jsonl 里出现过的代码。
       // 读不到就是 null → 页面如实标「未留痕」，不替用户猜（P2 报告 §5-①）。
       signalLog: await getSignalLogCodes({
@@ -673,7 +677,7 @@ function TodayReconcilePanel({
 }
 
 function Positions() {
-  const { universe, journal, nav, rules, date, chal, champions, samples, robust, industry, peRanks, signals, reconcile, genomeCount, signalLog, chalRule } = Route.useLoaderData();
+  const { universe, journal, nav, rules, date, chal, champions, samples, robust, industry, peRanks, signals, reconcile, genomeCount, signalLog, chalRule, gates } = Route.useLoaderData();
   const [ready, setReady] = useState(false);
   useEffect(() => {
     // rehydrate() 有时返回 void、有时返回 Promise，两种都当成「读完了」
@@ -1250,7 +1254,7 @@ function Positions() {
           {
             key: "board",
             label: `账本总览 ${days.reduce((n, d) => n + d.trades.length, 0)}`,
-            content: <StrategyBoard days={days as never} variants={chal as never} priceById={ledgerPriceById} />,
+            content: <StrategyBoard days={days as never} variants={chal as never} priceById={ledgerPriceById} gates={gates} />,
           },
           {
             key: "today",

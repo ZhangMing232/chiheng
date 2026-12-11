@@ -13,21 +13,28 @@ import { Panel, Stat, Table, tdClass, thClass, pctClass } from "@/components/ter
 import { signedPct } from "@/lib/market/format";
 import { rowReturn } from "@/lib/market/positions";
 import { buildStrategyBoard, bookTotal, strategyIdOf, type BookDay, type VariantDef } from "@/lib/market/hub";
+import { buildLifecycle, countByState, type GateRecord } from "@/lib/market/strategy-lifecycle";
 import { StockName } from "@/components/screener/stock-name";
 
 export function StrategyBoard({
   days,
   variants,
   priceById,
+  gates = {},
 }: {
   days: BookDay[];
   /** challengers.json 的 list：提供变体的中文名、参数、状态。 */
   variants: VariantDef[];
   /** 现价，只给未平仓的算浮动收益。 */
   priceById: Map<string, number>;
+  /** strategy-gates.json：母策略闸门的停用记录。 */
+  gates?: Record<string, GateRecord>;
 }) {
   const board = useMemo(() => buildStrategyBoard(days, variants, rowReturn), [days, variants]);
   const total = useMemo(() => bookTotal(days, rowReturn), [days]);
+  // 状态登记簿：状态从账本实测推断（近期没下单就是空转），不只信配置。
+  const lifecycle = useMemo(() => buildLifecycle(days, variants, gates), [days, variants, gates]);
+  const stateCount = useMemo(() => countByState(lifecycle), [lifecycle]);
 
   // 点开某个策略看它的每一笔
   const [open, setOpen] = useState<string | null>(null);
@@ -80,6 +87,13 @@ export function StrategyBoard({
 
       {/* 策略榜 */}
       <Panel title="策略榜" note={<span>点一行看该策略的每一笔 · 按累计收益排</span>}>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-line px-3 py-2 text-[12px]">
+          <span className="text-up">运行中 <b className="px-num">{stateCount.运行中}</b></span>
+          <span className="text-warn">空转 <b className="px-num">{stateCount.空转}</b></span>
+          <span className="text-muted">已停 <b className="px-num">{stateCount.已停}</b></span>
+          <span className="text-down">已淘汰 <b className="px-num">{stateCount.已淘汰}</b></span>
+          <span className="ml-auto text-muted">状态从账本实测推断：配置说在跑但近期没下单 = 空转</span>
+        </div>
         <div className="overflow-x-auto">
           <Table className="data-table" caption="策略榜">
             <thead>
@@ -91,7 +105,8 @@ export function StrategyBoard({
                 <th className={thClass()}>胜率</th>
                 <th className={thClass()}>累计收益</th>
                 <th className={thClass("hidden md:table-cell")}>参数</th>
-                <th className={thClass("hidden md:table-cell")}>状态</th>
+                <th className={thClass()}>运行状态</th>
+                <th className={thClass("hidden lg:table-cell")}>依据</th>
               </tr>
             </thead>
             <tbody>
@@ -115,7 +130,18 @@ export function StrategyBoard({
                     {s.cumRet == null ? "—" : signedPct(s.cumRet * 100)}
                   </td>
                   <td data-l="参数" className={tdClass("px-num hidden text-[12px] text-muted md:table-cell")}>{s.params || "—"}</td>
-                  <td data-l="状态" className={tdClass("hidden text-[12px] text-muted md:table-cell")}>{s.status || "—"}</td>
+                  <td data-l="运行状态" className={tdClass("px-num text-[12px]")}>
+                    {(() => {
+                      const lc = lifecycle.find((l) => l.id === s.id);
+                      if (!lc) return <span className="text-muted">—</span>;
+                      const tone =
+                        lc.state === "运行中" ? "text-up" : lc.state === "空转" ? "text-warn" : lc.state === "已淘汰" ? "text-down" : "text-muted";
+                      return <span className={tone}>{lc.state}</span>;
+                    })()}
+                  </td>
+                  <td data-l="依据" className={tdClass("hidden text-[11px] leading-snug text-muted lg:table-cell")}>
+                    {lifecycle.find((l) => l.id === s.id)?.basis ?? "—"}
+                  </td>
                 </tr>
               ))}
             </tbody>
