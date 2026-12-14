@@ -437,7 +437,7 @@ function MinuteCandleEChart({ candles, prevClose, yRange }: { candles: ReturnTyp
           for (const p of rows) {
             if (p.seriesType === "candlestick") {
               const v = (Array.isArray(p.data) ? p.data : Array.isArray(p.value) ? p.value : []) as number[];
-              if (v.length >= 4) lines.push(`${p.marker ?? ""}开 ${v[0]?.toFixed(2)}　收 ${v[1]?.toFixed(2)}　低 ${v[2]?.toFixed(2)}　高 ${v[3]?.toFixed(2)}`);
+              if (v.length >= 4) lines.push(`${p.marker ?? ""}开 ${v[0]?.toFixed(2)} 收 ${v[1]?.toFixed(2)} 低 ${v[2]?.toFixed(2)} 高 ${v[3]?.toFixed(2)}`);
             } else if (p.seriesType === "line") {
               lines.push(`${p.marker ?? ""}${p.seriesName ?? "昨收"} ${typeof p.value === "number" ? p.value.toFixed(2) : ""}`);
             }

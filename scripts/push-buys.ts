@@ -144,7 +144,9 @@ async function main() {
   // 读上次名单快照
   let last: LastList | null = null;
   if (existsSync(LAST_LIST)) {
-    try { last = JSON.parse(readFileSync(LAST_LIST, "utf8")) as LastList; } catch {}
+    try { last = JSON.parse(readFileSync(LAST_LIST, "utf8")) as LastList; } catch {
+      /* 上次名单快照坏了：当首推处理，不阻断推送 */
+    }
   }
 
   // 判断推送类型

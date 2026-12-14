@@ -16,21 +16,16 @@ import { Link, useNavigate, useRouter, useRouterState } from "@tanstack/react-ro
 import { useQuery } from "@tanstack/react-query";
 import {
   Activity,
-  Bell,
   BookOpen,
   CalendarRange,
   Compass,
   ChevronDown,
   Coins,
-  FileSearch,
   FileText,
   FlaskConical,
   Gauge,
   Globe,
   Grid3x3,
-  History,
-  Image,
-  LayoutDashboard,
   LayoutList,
   Menu,
   Newspaper,
@@ -42,7 +37,7 @@ import {
   Users,
   type LucideIcon,
 } from "lucide-react";
-import { getAILog, getFactorQueue, getQuickSearch, getRecorder, getSellAlerts, getStrategyGates, getUniverse } from "@/lib/market/quotes.functions";
+import { getAILog, getFactorQueue, getQuickSearch, getRecorder, getStrategyGates, getUniverse } from "@/lib/market/quotes.functions";
 import { getMailStatus } from "@/lib/market/mail.functions";
 import { MailConfigCard } from "@/components/mail-config-card";
 import { useMountedNow } from "@/lib/ui/relative-time";
@@ -199,6 +194,12 @@ function navHit(path: string) {
   if (path.startsWith("/backtest") || path.startsWith("/strategies/genome") || path.startsWith("/strategies/autopsy")) {
     const lab = SIDEBAR.flatMap((g) => g.items).find((i) => i.to === "/factors");
     if (lab) return { group: "策略", ...lab };
+  }
+  // 其余 /strategies/* 子页（manage/signals/tracking…）统一归「账本与持仓」，
+  // 顶栏页面名和侧栏激活组不再空白。
+  if (path.startsWith("/strategies/")) {
+    const book = SIDEBAR.flatMap((g) => g.items).find((i) => i.to === "/strategies/positions");
+    if (book) return { group: "策略", ...book };
   }
   return null;
 }
@@ -483,14 +484,13 @@ const COMMANDS: { label: string; keywords: string; to: string; search?: Record<s
   { label: "公司事件", keywords: "events 日历 业绩", to: "/review/events" },
   { label: "全球市场", keywords: "overseas hk us 港美", to: "/overseas", search: { tab: "indices", market: "hk", page: 1, sort: "chg" } },
   { label: "热点资讯", keywords: "news 快讯", to: "/news" },
-  { label: "消息与提醒", keywords: "inbox 提醒", to: "/inbox" },
   { label: "自媒体", keywords: "studio 海报", to: "/studio" },
   { label: "研报库", keywords: "reports", to: "/research/reports" },
   { label: "笔记", keywords: "notes", to: "/research/notes" },
   { label: "自选", keywords: "watchlist my-stocks", to: "/my-stocks" },
   { label: "策略看板", keywords: "screener 策略 选股 持仓", to: "/strategies/screener" },
   { label: "策略管理", keywords: "arena 竞技场 策略管理", to: "/strategies/manage" },
-  { label: "跟单与持仓", keywords: "signals 竞技场 信号 持仓 跟踪", to: "/strategies/positions" },
+  { label: "账本与持仓", keywords: "signals 竞技场 信号 持仓 跟踪 账本 台账", to: "/strategies/positions" },
   { label: "失败归因", keywords: "autopsy 归因 亏损", to: "/strategies/autopsy" },
   { label: "盯盘", keywords: "watch 盯盘 同屏 grid 位置 封单 连板 天梯 ladder 晋级率", to: "/watch" },
   { label: "情绪周期", keywords: "cycle 周期 阶段 冰点 高潮 转移", to: "/cycle" },

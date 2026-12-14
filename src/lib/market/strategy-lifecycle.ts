@@ -55,7 +55,7 @@ export type StrategyLifecycle = {
  * （rebound-hold12 / trend-stop8 曾被连坐）。现在只在**这个 id 就是原版本身**
  * （id === style）时才查这两个名单。
  */
-const CODE_ACTIVE = new Set(["value"]);
+const CODE_ACTIVE = new Set(["value", "despair"]);
 const CODE_RETIRED = new Set(["rebound", "early", "trend", "relay"]);
 
 /** 母策略闸门（data/strategy-gates.json）的 disabled 记录。 */

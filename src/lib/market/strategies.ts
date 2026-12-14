@@ -19,7 +19,7 @@ function todayStr(): string {
 }
 
 /** 各套策略的内部编号。页面上的中文名在 STYLES 里。 */
-export type StyleId = "early" | "trend" | "breakout" | "value" | "relay" | "rebound" | "despair" | "despair";
+export type StyleId = "early" | "trend" | "breakout" | "value" | "relay" | "rebound" | "despair";
 
 /**
  * 一只股票在某一套策略下的计划价。
@@ -275,7 +275,8 @@ function reboundOrder(quote: Quote): Order | null {
 }
 
 /** 各套策略的固定顺序。页面上的标签就按这个排。 */
-export const STYLE_IDS: StyleId[] = ["early", "trend", "breakout", "value", "relay", "rebound"];
+// 2026-12-14：despair（绝望底仓）已正式上线（ACTIVE_STYLES 含它），入词表。
+export const STYLE_IDS: StyleId[] = ["early", "trend", "breakout", "value", "relay", "rebound", "despair"];
 /**
  * 在策略列表里循环（快捷键 ← → 用）。
  *

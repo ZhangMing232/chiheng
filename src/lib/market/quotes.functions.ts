@@ -1631,18 +1631,25 @@ export const getStrategyPerf = createServerFn({ method: "GET" }).handler(async (
     const { readFile } = await import("node:fs/promises");
     const { buildStrategyBoard } = await import("./hub");
     const { buildLifecycle } = await import("./strategy-lifecycle");
-    const { readUserBook, OWNER_ID } = await import("./book-file");
+    const { readUserBook } = await import("./book-file");
     const { rowReturn } = await import("./positions");
+    const { requireUserId } = await import("@/lib/auth/verify.server");
 
-    const book = await readUserBook<{ date: string; trades: unknown[] }>(OWNER_ID);
+    // 与 getServerJournal 同口径：读当前登录用户的账本，不是硬编码 dev-user。
+    const userId = await requireUserId();
+    const book = await readUserBook<{ date: string; trades: unknown[] }>(userId);
     let variants: { id: string; style: string; name?: string; status?: string; holdDays?: number; stopPct?: number; targetPct?: number }[] = [];
     try {
       variants = JSON.parse(await readFile(dataPath("data", "challengers.json"), "utf8")).list ?? [];
     } catch { /* 读不到就退化成「母策略名·变体id」 */ }
+    let gates: Record<string, { state?: string; reason?: string; since?: string }> = {};
+    try {
+      gates = JSON.parse(await readFile(dataPath("data", "strategy-gates.json"), "utf8"));
+    } catch { /* 没有闸门文件 = 没有策略被停用 */ }
 
     const days = book.days as never;
     const board = buildStrategyBoard(days, variants, rowReturn);
-    const lifecycle = buildLifecycle(days, variants, {});
+    const lifecycle = buildLifecycle(days, variants, gates);
 
     // 近 5 个交易日各策略开了几笔——「在跑」的唯一判据（账本实测，不信配置）。
     const sorted = [...(book.days ?? [])].sort((a, b) => (a.date < b.date ? -1 : 1));

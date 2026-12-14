@@ -804,8 +804,11 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
         // 一律跳过建仓（rebound-hold12 / trend-stop8 只靠 experiment-allowlist 豁免
         // 才活着）。但一个策略该跑还是该停，只看它**自己的**判决——
         // challengers.json 的 status（running / rejected）才是它的状态。
-        // 闸门（gateDisabled）仍按 style 拦：那是风控闸，与「家族淘汰」不是一回事。
-        if (gateDisabled.has(chal.style)) continue;
+        // 风控闸门也按**变体自己**判：challengers.json 的 status（running/rejected）
+        // 才是它的判决。母策略的 gateDisabled 不再连坐变体——那是给原版策略用的。
+        // （当前 strategy-gates.json 只记原版 style，变体有自己的判决链。）
+        const chalDisabled = gateDisabled.has(chal.id);
+        if (chalDisabled) continue;
         const ownToday = todayTrades.filter((t) => t.variant === chal.id).length;
         if (ownToday >= 1) {
           // 预登记铁律「每天限 1 只」：10-21 曾连跑 32 分钟买 3 只，必须留痕。

@@ -47,7 +47,7 @@ async function main() {
   console.log(`[daban-paper] 前向模拟盘：${dates.length} 个交易日，从 ${dates[0]} 起`);
 
   const trades: PaperTrade[] = [];
-  let nav = 100_000; // 模拟本金 10 万（标准化，只看收益率）
+  const nav = 100_000; // 模拟本金 10 万（标准化，只看收益率）
   let equity = 100_000;
 
   for (const date of dates) {

@@ -1248,7 +1248,7 @@ function Positions() {
         <span className="whitespace-nowrap px-num rounded bg-brand-soft px-1.5 py-0.5 text-[12px] font-medium text-brand-text">{genomeCount} 候选</span>
         <span className="whitespace-nowrap text-[12px] text-muted">AI 提的策略候选 + 回测判决 →</span>
       </Link>
-      {/* 6 个 tab 合并成 3 个（2026-12-11 用户「整理一下，哪些能整合」）：
+      {/* 6 个 tab 合并成 4 个（2026-12-11 用户「整理一下，哪些能整合」）：
           今天 = 跟单 + 今日对照（都是「今天的信号 vs 成交」）
           持仓 = 按日分组 + 全量台账（都是「手上有什么」，台账是它的多维视图）
           体检与战绩 = 体检 + 战绩（都是「回头看的统计」）

@@ -18,6 +18,7 @@ import { enrichQuotesWithDespair } from "@/lib/market/despair-factors";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { strategyIdOf, strategyNameOf, type VariantDef } from "../src/lib/market/hub.ts";
+import { netReturn } from "../src/lib/market/journal-book.ts";
 
 const OWNER_ID = "dev-user";
 
@@ -38,7 +39,8 @@ async function main() {
     for (const t of d.trades) {
       if (t.exit == null || !(t.entry > 0)) continue;
       const id = strategyIdOf(t);
-      const ret = ((t.exit - t.entry) / t.entry) * 100;
+      // 收益走 netReturn（扣佣金印花税），与账本总览 rowReturn 同口径。
+      const ret = ((netReturn(t.entry, t.exit) ?? 0) * 100);
       acc[id] ??= { n: 0, w: 0, s: 0, name: strategyNameOf(t, variants) };
       acc[id].n += 1;
       acc[id].w += ret > 0 ? 1 : 0;

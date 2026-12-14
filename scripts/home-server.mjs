@@ -915,6 +915,9 @@ function runMainlineDipScan() {
 // 打板模拟盘（daban-paper）已随打板废弃停掉——「盘后买入」在A股不存在。
 let dailySignalGateRunning = false;
 function runDailySignalGate() {
+  // 休市不跑：周末/假日没有新行情，跑出来的 stamp 是伪新鲜数据。
+  const _day = new Date().toLocaleDateString("sv-SE");
+  if (!isMarketOpen(_day)) return;
   if (dailySignalGateRunning) return;
   const hour = new Date().getHours();
   const min = new Date().getMinutes();
@@ -941,6 +944,9 @@ const dailySignalGateTimer = setInterval(runDailySignalGate, 60_000);
 // 只落盘真实数据，东财抓失败记 why 不拿旧值冒充。stamp 防重。
 let captureCBRunning = false;
 function runCaptureConvertible() {
+  // 休市不跑：周末/假日没有新行情，跑出来的 stamp 是伪新鲜数据。
+  const _day = new Date().toLocaleDateString("sv-SE");
+  if (!isMarketOpen(_day)) return;
   if (captureCBRunning) return;
   const hour = new Date().getHours();
   const min = new Date().getMinutes();
@@ -961,14 +967,19 @@ function runCaptureConvertible() {
     else console.error(`可转债抓取失败（exit ${code}），下个 tick 重试`);
   });
 }
-runCaptureConvertible();
-const captureCBTimer = setInterval(runCaptureConvertible, 60_000);
+// 2026-12-14 停：可转债 T+0 已随「快钱证伪」下线（与打板/主线抄底一致）。
+// 函数保留备查，但不再调度——周末/假日也跑只是徒增伪新鲜数据。
+// runCaptureConvertible();
+// const captureCBTimer = setInterval(runCaptureConvertible, 60_000);
 
 // ── 指数收盘刷新（2026-11-28）：修 index-closes 停更10天的假新鲜——
 // 它是温度计→决策引擎→判决闸门的输入源头，停更=全链路决策建立在过期行情上。
 // 15:05 跑（收盘后），在 dca-plan(15:25)/daily-signal-gate(15:20)/resume(15:45) 之前。
 let idxClosesRunning = false;
 function runIdxCloses() {
+  // 休市不跑：周末/假日没有新行情，跑出来的 stamp 是伪新鲜数据。
+  const _day = new Date().toLocaleDateString("sv-SE");
+  if (!isMarketOpen(_day)) return;
   if (idxClosesRunning) return;
   const hour = new Date().getHours();
   const min = new Date().getMinutes();
@@ -996,6 +1007,9 @@ const idxClosesTimer = setInterval(runIdxCloses, 60_000);
 // 再重算 dca-plan（IRR/回撤）。只重算不抓数据 = 拿旧数据重算 = 假新鲜。
 let dcaPlanRunning = false;
 function runDcaPlan() {
+  // 休市不跑：周末/假日没有新行情，跑出来的 stamp 是伪新鲜数据。
+  const _day = new Date().toLocaleDateString("sv-SE");
+  if (!isMarketOpen(_day)) return;
   if (dcaPlanRunning) return;
   const hour = new Date().getHours();
   const min = new Date().getMinutes();
@@ -1100,6 +1114,9 @@ function runEarlySignalScan() {
 // ── 每日赚钱研究名单（2026-11-17）：15:35 后每天一次，stamp 防重。
 let dailyCandidatesRunning = false;
 function runDailyCandidates() {
+  // 休市不跑：周末/假日没有新行情，跑出来的 stamp 是伪新鲜数据。
+  const _day = new Date().toLocaleDateString("sv-SE");
+  if (!isMarketOpen(_day)) return;
   if (dailyCandidatesRunning) return;
   const hour = new Date().getHours();
   if (hour < 15) return;
@@ -1129,6 +1146,9 @@ const dailyCandidatesTimer = setInterval(runDailyCandidates, 60_000);
 
 let resumeProgressRunning = false;
 function runResumeProgress() {
+  // 休市不跑：周末/假日没有新行情，跑出来的 stamp 是伪新鲜数据。
+  const _day = new Date().toLocaleDateString("sv-SE");
+  if (!isMarketOpen(_day)) return;
   if (resumeProgressRunning) return;
   const hour = new Date().getHours();
   const min = new Date().getMinutes();

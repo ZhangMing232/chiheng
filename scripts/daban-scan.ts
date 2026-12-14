@@ -57,7 +57,9 @@ async function main() {
       limitUp: LimitUpRow[];
     };
     sealed = (pool.limitUp ?? []).filter((r) => r.breaks === 0 && r.sealFund >= 0.3e8);
-  } catch {}
+  } catch {
+    /* 涨停池缓存读不到：sealed 留空，只走冲板腿 */
+  }
 
   // 源2：universe 实时涨幅≥7% 且 未封板（还没在涨停池里）→ 冲板中，提前提醒
   let rushing: Quote[] = [];
@@ -69,7 +71,9 @@ async function main() {
     rushing = (uni.payload?.quotes ?? [])
       .filter((q) => !q.st && q.chg != null && q.chg >= RUSH_PCT && q.chg < 9.5 && !sealedIds.has(q.id))
       .sort((a, b) => (b.volRatio ?? 0) - (a.volRatio ?? 0));
-  } catch {}
+  } catch {
+    /* 行情快照读不到：rushing 留空，无候选可推 */
+  }
 
   // 合并候选：封板的优先（确定性最高），冲板中的次之（提前提醒）
   // 但最终只推 1 只：封板里封单最大的优先；没有封板才推冲板中最强的。

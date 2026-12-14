@@ -183,6 +183,7 @@ export type ChallengerLite = {
   holdDays?: number;
   stopPct?: number;
   targetPct?: number;
+  note?: string;
 };
 
 function paramSummary(c: ChallengerLite): string {
@@ -224,7 +225,7 @@ export function buildCombos(rows: LedgerRow[], challengers: ChallengerLite[] = [
         label: chal.name ?? `${styleLabel(r.style)}·${r.combo}`,
         style: r.style,
         channel: r.channel,
-        note: chal.status ?? "",
+        note: chal.note ?? "",
         status: chal.status ?? "",
         params: paramSummary(chal),
       });
