@@ -14,6 +14,7 @@
  *
  * 用法：node --experimental-strip-types --import ./scripts/alias.mjs scripts/daily-candidates.ts
  */
+import { enrichQuotesWithDespair } from "@/lib/market/despair-factors";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { strategyIdOf, strategyNameOf, type VariantDef } from "../src/lib/market/hub.ts";
@@ -59,6 +60,7 @@ async function main() {
   const uni = await loadUniverse();
   const picks: Record<string, unknown> = {};
   for (const [shape, style] of [["中期反转(解冻中)", "rebound"], ["趋势回踩(解冻中)", "trend"]] as const) {
+    await enrichQuotesWithDespair(uni.quotes as never);
     const list = watchList(uni.quotes, style, DEFAULT_RULES, () => true, undefined, undefined);
     // 候选出自母策略的 watchList，对应战绩是母策略原版那一行（无 variant）。
     const id = strategyIdOf({ style, variant: null });

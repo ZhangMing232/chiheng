@@ -20,6 +20,8 @@ import { DEFAULT_RULES } from "@/lib/market/rules";
 import { DEFAULT_PREFS, matchPrefs } from "@/lib/market/prefs";
 import type { Quote } from "@/lib/market/types";
 import { LEG_HOLD_DAYS, type Leg } from "./lib/signal-legs.ts";
+import { holdOf } from "@/lib/market/strategies";
+import { enrichQuotesWithDespair } from "@/lib/market/despair-factors";
 
 const DATA = process.env.CHIHENG_DATA_DIR ?? "data";
 
@@ -135,6 +137,7 @@ async function main() {
   const quotes = raw.payload.quotes;
   console.log(`股票池：${quotes.length} 只（行情快照 ${new Date(raw.at).toLocaleTimeString("zh-CN", { hour12: false })}）`);
 
+  await enrichQuotesWithDespair(quotes); // 绝望底仓因子挂进快照（15:12 构建）
   const today = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
   const signals: Signal[] = [];
   for (const style of ACTIVE_STYLES) {
@@ -147,7 +150,7 @@ async function main() {
         name: r.quote.name ?? "",
         strategy: label,
         leg: "long",
-        holdDays: LEG_HOLD_DAYS.long,
+        holdDays: holdOf(style), // despair=120 登记值，其余家族=8
         buyPrice: +r.buy.toFixed(2),
         score: +r.score.toFixed(1),
         reason: (r.reasons ?? []).join("，").slice(0, 60),

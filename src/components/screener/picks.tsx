@@ -73,7 +73,7 @@ export function Picks({
   /** 服务端账本读不到时的原因（getServerJournal 的 why）。personal 为 true 时是 null。 */
   serverWhy: string | null;
   rules: EarlyRules;
-  style: "early" | "trend" | "breakout" | "value" | "relay" | "rebound";
+  style: "early" | "trend" | "breakout" | "value" | "relay" | "rebound" | "despair";
   benchmark: { name: string; price: number; pct: number } | null;
   marketOpen: boolean;
   tailHalf: boolean;
@@ -82,7 +82,7 @@ export function Picks({
   hideTabs?: boolean;
   /** challengers.json 的变体定义：变体是独立策略，建仓列表显示它自己的名字。 */
   variants?: VariantDef[];
-  onStyle: (style: "early" | "trend" | "breakout" | "value" | "relay" | "rebound") => void;
+  onStyle: (style: "early" | "trend" | "breakout" | "value" | "relay" | "rebound" | "despair") => void;
   onOpen: (id: string) => void;
 }) {
   const navigate = useNavigate();

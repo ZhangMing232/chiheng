@@ -19,7 +19,7 @@ function todayStr(): string {
 }
 
 /** 各套策略的内部编号。页面上的中文名在 STYLES 里。 */
-export type StyleId = "early" | "trend" | "breakout" | "value" | "relay" | "rebound";
+export type StyleId = "early" | "trend" | "breakout" | "value" | "relay" | "rebound" | "despair" | "despair";
 
 /**
  * 一只股票在某一套策略下的计划价。
@@ -49,6 +49,11 @@ export const STYLES: { id: StyleId; name: string; hint: string }[] = [
     id: "breakout",
     name: "放量突破",
     hint: "量比和换手起来，突破昨收上面 2%。现价刚过买入价才买，已经冲远了不追。",
+  },
+  {
+    id: "despair",
+    name: "绝望底仓",
+    hint: "跌到 52 周低位区、高点在 120 根以前、近 60 日横盘微跌的深跌股，按昨收挂单买，拿满 120 个交易日。止损 10%、目标 25%，两头夹住。这是「熬估值修复」的底仓，不是短线。",
   },
   {
     id: "value",
@@ -330,7 +335,7 @@ export function cycleStyle<T>(order: readonly T[], current: T, dir: -1 | 1): T |
  * 未结持仓照常走到期（breakout 下线时还有 10 笔未平仓）。
  */
 /** 2026-11-05 二代判决后的现役清单。下线与重开条件见上面那段，别在这里改口径。 */
-export const ACTIVE_STYLES: StyleId[] = ["value"];
+export const ACTIVE_STYLES: StyleId[] = ["value", "despair"];
 /** 已淘汰家族（2026-11-09 用户拍板 + gen2 判决）：不再建仓、只结算历史仓，
  *  变体判赢也无现役席位（rebound 还被白皮书 §3.4 明文封禁「任何变体此路不通」）。
  *  AI 不许给它们提名挑战者，记账进程不给它们的挑战者买新仓——两处闸共用这一个名单。 */
@@ -352,6 +357,7 @@ export const MAX_POSITIONS = 10;
  * 改这个数仍要先重跑回测——它直接决定什么时候结算、结算价记多少。
  */
 export const STYLE_HOLD: Partial<Record<StyleId, number>> = {
+  despair: 120, // 绝望底仓登记值（8 年判决 t=2.21 的那套骨架）
   relay: 1,
   rebound: 10,
 };
@@ -719,6 +725,29 @@ export function bookRisk(trades: { style?: string; exit: number | null; entry: n
   return sum / MAX_POSITIONS;
 }
 
+/** 绝望底仓（2026-12-14 上线，DECISIONS 判决值）：深跌 + 旧高点 + 横盘微跌 + 已离底。
+ *  条件与 backtest despairState 逐字一致；因子在 quote.df（每日 15:12 从 K 线挂进快照）。
+ *  昨收限价、−10%/+25%、持 120 日（STYLE_HOLD.despair）。score = 跌得越深越优先。 */
+function despairOrder(quote: Quote & { df?: { near52w: number; highAge: number; loRatio: number } }): Order | null {
+  if (quote.price < 4 || quote.st || quote.amount < 3000) return null;
+  if (quote.cap < 30 || quote.cap > 300) return null;
+  const f = quote.df;
+  if (!f) return null;
+  if (!isFinite(f.near52w) || f.near52w > 0.75) return null;
+  if (f.highAge < 120) return null;
+  if (quote.d60 == null || quote.d60 < -25 || quote.d60 > 10) return null;
+  if (!isFinite(f.loRatio) || f.loRatio < 1.03) return null;
+  const buy = quote.chg != null && quote.chg > -100 ? quote.price / (1 + quote.chg / 100) : quote.price;
+  return {
+    buy: +buy.toFixed(2),
+    sell: +(buy * 1.25).toFixed(2),
+    stop: +(buy * 0.9).toFixed(2),
+    hit: quote.price <= buy,
+    score: (1 - f.near52w) * 100,
+    reasons: [`距52周高点 ${(f.near52w * 100).toFixed(0)}%（深跌）`, `高点 ${f.highAge} 根前`, `离底 ${f.loRatio.toFixed(2)}×`],
+  };
+}
+
 /**
  * 给一只行情算出这一套的计划价。
  * 次日补涨不走这里。对不上趋势、突破、低估值时，按启动前期算。
@@ -745,6 +774,7 @@ export function quoteOrder(style: StyleId, quote: Quote, rules: EarlyRules, toda
   if (style === "trend") return trendOrder(quote);
   if (style === "breakout") return breakoutOrder(quote);
   if (style === "value") return valueOrder(quote);
+  if (style === "despair") return despairOrder(quote);
   if (style === "rebound") return reboundOrder(quote);
   return earlyOrder(quote, rules);
 }

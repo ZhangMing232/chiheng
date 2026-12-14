@@ -800,6 +800,28 @@ function runPreflight() {
 // （封死板收盘随便买），现实可买的炸板盘 −5.04%/笔 t=−151、混合期望≈−1.1——推送
 // 会把人送进追板绞肉机。要恢复：取消下行注释。
 // runDabanScan();
+runKlineRefresh();
+// ── 绝望底仓因子（2026-12-14 策略化上线）：15:12 K 线刷新后构建，供 15:30 信号生成用。
+let despairFacRanDay = "";
+function runDespairFactors() {
+  const day = new Date().toLocaleDateString("sv-SE");
+  if (despairFacRanDay === day) return;
+  if (!isMarketOpen(day)) return;
+  const hour = new Date().getHours();
+  const min = new Date().getMinutes();
+  if (hour < 15 || (hour === 15 && min < 12)) return;
+  despairFacRanDay = day;
+  const child = spawn(
+    process.execPath,
+    ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/build-despair-factors.ts"],
+    { stdio: "inherit" },
+  );
+  child.on("exit", (code) => {
+    if (code) console.error("绝望因子构建失败，明天 15:12 补");
+  });
+}
+runDespairFactors();
+const despairFacTimer = setInterval(runDespairFactors, 60_000);
 runTdxDaily();
 runMarketSnapshot();
 runLimitUpReason();
@@ -1343,6 +1365,7 @@ function shutdown() {
   clearInterval(signalTrackTimer);
   clearInterval(shortFormsTimer);
   clearInterval(preflightTimer);
+  clearInterval(despairFacTimer);
   // 子进程会自己打印 "Stopping server gracefully" 并等 5 秒；
   // 到点还没走就强杀。它先退出的话我们跟着退出，不留残骸。
   const hard = setTimeout(() => {

@@ -144,7 +144,7 @@ async function writeSnapshot(snapshot: Snapshot): Promise<void> {
  * 页面上要把「数据源 · 多久前」显示出来——主源降级时策略会静默不出票，
  * 那天就是靠翻日志才定位到的。
  */
-export async function loadUniverse(refresh: boolean): Promise<Universe> {
+async function loadUniverseInner(refresh: boolean): Promise<Universe> {
   const now = Date.now();
   if (!refresh && universeCache && now - universeCache.at < TTL_MS) {
     return universeCache.payload;
@@ -182,6 +182,18 @@ export async function loadUniverse(refresh: boolean): Promise<Universe> {
   } finally {
     universeInflight = null;
   }
+}
+
+/** 绝望底仓因子跟着行情快照走（2026-12-14）：所有 loadUniverse 消费方自动带 df。 */
+export async function loadUniverse(refresh: boolean): Promise<Universe> {
+  const u = await loadUniverseInner(refresh);
+  try {
+    const { enrichQuotesWithDespair } = await import("./despair-factors.ts");
+    await enrichQuotesWithDespair(u.quotes as never);
+  } catch {
+    /* 因子富化失败不挡行情 */
+  }
+  return u;
 }
 
 /** 拉几只常用指数和沪深300ETF 的现价。返回名称、价格、涨跌额和涨跌幅（百分数）。主源腾讯，挂了自动换东方财富；都失败时尽量用上次结果。 */

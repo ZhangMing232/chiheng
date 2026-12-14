@@ -706,7 +706,7 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
       const list =
         style === "relay"
           ? relay.filter((row) => matchPrefs(row.quote, prefs))
-          : watchList(universe.quotes, style, rules, (quote) => matchPrefs(quote, prefs), undefined, phase.date);
+          : watchList(await enrich(universe.quotes), style, rules, (quote) => matchPrefs(quote, prefs), undefined, phase.date);
       // 假释中的策略限 1 只/天：它是带罪观察，不是无罪释放。
       const allBuys = takeBuys(list, held, style, todayTrades);
       const buys = gateParoled.has(style) ? allBuys.slice(0, 1) : allBuys;
@@ -815,7 +815,7 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
         const chalList =
           chal.style === "relay"
             ? relay.filter((row) => matchPrefs(row.quote, prefs))
-            : watchList(universe.quotes, chal.style, rules, (quote) => matchPrefs(quote, prefs), undefined, phase.date);
+            : watchList(await enrich(universe.quotes), chal.style, rules, (quote) => matchPrefs(quote, prefs), undefined, phase.date);
         let row = takeChallengerBuy(chalList, held, ownToday);
         let deepScan = false;
         if (!row) {
@@ -836,7 +836,7 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
           // 深扫只对「名单饱和」这一种饿法生效。涨停挡说明行情封板，不扫；
           // relay 的名单机制不同（14:30 冻结），也不扫。
           if (nHit > 0 && skip.held === nHit && chal.style !== "relay") {
-            const deepList = watchList(universe.quotes, chal.style, rules, (quote) => matchPrefs(quote, prefs), DEEP_SCAN_TOP, phase.date);
+            const deepList = watchList(await enrich(universe.quotes), chal.style, rules, (quote) => matchPrefs(quote, prefs), DEEP_SCAN_TOP, phase.date);
             const deepRow = deepScanChallengerBuy(deepList, held);
             if (deepRow) {
               row = deepRow;

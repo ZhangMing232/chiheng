@@ -22,7 +22,7 @@ export type PaperTrade = {
   entry: number;
   stop?: number;
   target?: number;
-  style?: "early" | "trend" | "breakout" | "value" | "relay" | "rebound";
+  style?: "early" | "trend" | "breakout" | "value" | "relay" | "rebound" | "despair";
   hold?: number;
   exit: number | null;
   exitDate: string | null;

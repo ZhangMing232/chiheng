@@ -1498,3 +1498,15 @@ data/.trash-2026-12-14/）：
 - home-server 摘 runDailyOrder；settings 页任务表两行删除；registry/announcements
   注释同步。hotmoney.ts 的券商名是龙虎榜席位清洗，**不属此列、保留**。
 账本与已持仓挡不受影响（只吃纸面账本）。1834 测试全绿。
+
+## 2026-12-14 绝望底仓策略化：从独立篮子变正式策略族（用户拍板）
+用户「把它也变整一个策略」。绝望底仓不再是独立篮子模块，而是**策略族之一**：
+- StyleId += "despair"（绝望底仓），进 ACTIVE_STYLES，与低估值同管道：candidates →
+  买入单（含已持仓挡）→ 记账（style/hold/stop/target 打标）→ 周对账分策略统计。
+- 口径 = 判决登记值逐字复用（backtest despairState）：near52w ≤ 0.75、highAge ≥ 120、
+  d60 ∈ [−25,+10]、loRatio ≥ 1.03、市值 30~300 亿、非 ST、≥3000 万；
+  昨收限价 · −10%/+25% · **持 120 日**（STYLE_HOLD.despair）。score = 跌得越深越优先。
+- 因子管线：build-despair-factors.ts 每日 15:12 从 K 线算三因子（250 日窗，公式同
+  buildSlowFactorMaps）→ data/despair-factors.json → loadUniverse 富化进行情快照
+  （quote.df），client/server 两侧 quoteOrder 都能读，页面零改造。
+- 昨日删除的独立篮子模块维持删除——它的正确形态就是这个策略族。1834 测试全绿。

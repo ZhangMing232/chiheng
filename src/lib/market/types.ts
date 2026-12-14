@@ -51,7 +51,12 @@ export type Quote = {
   amount: number;
   /** 是不是 ST 或名字里带退市风险。这类票不进选股。 */
   st: boolean;
+  /** 绝望底仓因子（K 线 250 日窗算出，每日 15:12 挂进快照）。没有 = 该股不参评。 */
+  df?: DespairFac;
 };
+
+/** 绝望底仓三因子（口径见 backtest buildSlowFactorMaps，250 日窗）。 */
+export type DespairFac = { near52w: number; highAge: number; loRatio: number };
 
 /** 分时图上的一个点。time 是 HHMM 四位文本，price 是点位。 */
 export type TrendPoint = { time: string; price: number };
