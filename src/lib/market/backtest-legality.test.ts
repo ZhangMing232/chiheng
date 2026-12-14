@@ -69,3 +69,12 @@ test("limitUpSealed：一字涨停（开盘=最高=涨停）识别为买不进",
 test("回合成本常量存在且非零（回测必须扣）", () => {
   assert.ok(ROUND_TRIP_COST_PCT > 0);
 });
+
+test("任务书001：费用口径统一 fill-model 权威 0.302%/往返，旧 0.15% 已废除", async () => {
+  const { roundTripFee, CAPITAL_PER_TRADE } = await import("./fill-model.ts");
+  // 10 万本金的权威往返成本：佣金万2.5双边(≥¥5) + 过户万0.1双边 + 印花万5卖边 + 滑点万10双边
+  const expected = roundTripFee(CAPITAL_PER_TRADE) * 100;
+  assert.ok(Math.abs(ROUND_TRIP_COST_PCT - expected) < 1e-9, `常量应从 fill-model 派生：${ROUND_TRIP_COST_PCT} vs ${expected}`);
+  assert.ok(Math.abs(ROUND_TRIP_COST_PCT - 0.302) < 0.001, `权威口径应约 0.302%，实际 ${ROUND_TRIP_COST_PCT}`);
+  assert.ok(ROUND_TRIP_COST_PCT > 0.15, "旧 0.15% 会系统性高估收益，已废除");
+});

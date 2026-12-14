@@ -35,13 +35,26 @@ import { readMarketDegraded } from "./providers/index.ts";
 // ── 旋钮白名单 ──────────────────────────────────────────────────
 
 /**
- * AI 可调的三个出场参数。硬范围比人工注册窄——宁可 AI 保守，不给它在参数空间
- * 乱飞的自由。缺省 = 沿用冠军值（挑战者记录里不写该字段）。
+ * AI 可调的出场参数（2026-12-14 任务书 001 放宽）。
+ *
+ * 原来 holdDays[3,30]/stopPct[4,15]/targetPct[8,60] 是「宁可保守」拍的窄范围，
+ * 把有金融含义的长周期变体（低估值修复 60~120 日、绝望底仓 250 日）
+ * 和更紧/更宽的止损止盈全挡在门外——提案层长期空转。
+ *
+ * 现在放宽到「有金融含义 + 可回测」的范围，**护栏硬保留**：
+ *   - holdDays ∈ [2,250]：2 日下限保证不是日内（A股 T+1），250 日上限约一个交易年；
+ *   - stopPct ∈ [2,35]：2% 紧止损可测波动，35% 上限防止「实质不止损」；
+ *   - targetPct ∈ [3,200]：让利润奔跑的大目标可测，200% 以上无金融意义；
+ *   - 止损必须 < 止盈（在 knobErrors 里校验），否则参数自相矛盾；
+ *   - 整数约束保留（参数可复现）。
+ *
+ * pricing / 未来函数 / 重复提名是独立于 KNOBS 的硬护栏（见 parseAIChallengerProposals）。
+ * 缺省 = 沿用冠军值（挑战者记录里不写该字段）。
  */
 export const KNOBS = {
-  holdDays: { min: 3, max: 30, int: true },
-  stopPct: { min: 4, max: 15, int: true },
-  targetPct: { min: 8, max: 60, int: true },
+  holdDays: { min: 2, max: 250, int: true },
+  stopPct: { min: 2, max: 35, int: true },
+  targetPct: { min: 3, max: 200, int: true },
 } as const;
 
 export type KnobKey = keyof typeof KNOBS;
@@ -54,12 +67,38 @@ export type ChallengerProposal = {
   style: string;
   name: string;
   rationale: string;
+  /** 费用口径的显式声明。任务书 001：新提案必须带 pricing，且只能是 fill-model 权威口径。 */
+  pricing?: string;
   holdDays?: number;
   stopPct?: number;
   targetPct?: number;
 };
 
 const ID_RE = /^[a-z][a-z0-9_-]{1,31}$/;
+
+/**
+ * 唯一合法的 pricing 声明。回测扣费权威口径是 fill-model.roundTripFee（0.302%/往返），
+ * 旧值 0.15% 已废除。提案必须显式写明用的是这套，不许留空让下游猜。
+ */
+export const PRICING_FILL_MODEL = "fill-model.roundTripFee";
+
+/** 中文策略名 → StyleId（AI 有时吐中文名，ai-log 里这类拒绝出现 5 次）。 */
+const STYLE_CN: Record<string, string> = {
+  低估值: "value",
+  中期反转: "rebound",
+  趋势回踩: "trend",
+  放量突破: "breakout",
+  启动前期: "early",
+  题材补涨: "relay",
+  次日补涨: "relay",
+  绝望底仓: "despair",
+  前瞻验证: "foresight",
+};
+
+/** 把中文策略名归一成 StyleId；已经是 id 的原样返回。 */
+export function normalizeStyle(style: string): string {
+  return STYLE_CN[style] ?? style;
+}
 
 function knobErrors(p: ChallengerProposal): string[] {
   const errors: string[] = [];
@@ -74,6 +113,10 @@ function knobErrors(p: ChallengerProposal): string[] {
     else if (v < rule.min || v > rule.max) errors.push(`${key}=${v} 越界（${rule.min}~${rule.max}）`);
   }
   if (!anyKnob) errors.push("三个参数全缺 = 冠军的复制品，至少调一个");
+  // 止损必须小于止盈——否则参数自相矛盾，回测出来的「盈利」是假的。
+  if (p.stopPct != null && p.targetPct != null && p.stopPct >= p.targetPct) {
+    errors.push(`止损${p.stopPct}% >= 止盈${p.targetPct}%，参数自相矛盾`);
+  }
   return errors;
 }
 
@@ -117,26 +160,38 @@ export function parseAIChallengerProposals(raw: string, existing: Challenger[]):
     const fail = (reason: string) => rejected.push({ proposal: item, reason });
     if (typeof p?.id !== "string" || !ID_RE.test(p.id)) { fail("id 缺失或不合法（要小写字母开头的 slug）"); continue; }
     if (ids.has(p.id)) { fail(`id「${p.id}」已存在`); continue; }
-    if (typeof p.style !== "string" || !(STYLE_IDS as string[]).includes(p.style)) { fail(`style「${String(p.style)}」不在词表`); continue; }
+    // 中文策略名归一（ai-log 里「放量突破/中期反转不在词表」出现 5 次，全是这类）。
+    const style = typeof p.style === "string" ? normalizeStyle(p.style) : "";
+    if (!style || !(STYLE_IDS as string[]).includes(style as never)) { fail(`style「${String(p.style)}」不在词表`); continue; }
     // 2026-12-11 用户口径：**变体是独立策略**，不因母策略状态被连坐。
-    // 原来这里按 style 查 RETIRED_STYLES，母策略淘汰 → 该 style 下不许提名任何新变体。
-    // 但一个新策略该不该提，只看它自己的参数和理由是否成立；母策略的淘汰
-    // 不代表「从这条规则改出来的所有新策略都该死」——那是连坐。
-    // 母策略本身的原版（无 variant）仍受 ACTIVE_STYLES 约束，不在 AI 提名范围内。
+    // 2026-12-14 补：despair 已入 STYLE_IDS（12-14 新上线的现役策略），不再被挡。
     if (typeof p.name !== "string" || p.name.trim().length < 2) { fail("name 缺失或太短"); continue; }
     if (typeof p.rationale !== "string" || p.rationale.trim().length < 10) { fail("rationale（调参理由）太短，少于 10 字"); continue; }
+    // 硬护栏 1：pricing 必须显式声明 fill-model 口径（0.302%/往返），旧 0.15% 已废除。
+    if (p.pricing !== PRICING_FILL_MODEL) {
+      fail(`pricing 必须是 "${PRICING_FILL_MODEL}"（权威费用口径 0.302%/往返），当前是「${String(p.pricing)}」`);
+      continue;
+    }
+    // 硬护栏 2：未来函数一票否决。any 字段标明用未来数据就拒——
+    // 信号日收盘买、明日开盘价当已知、用当日成交量做当日入场条件都属这类。
+    const futureKeys = Object.keys(item as object).filter((k) => /future|lookahead|next|tomorrow|明日|未来/i.test(k));
+    if (futureKeys.length > 0 || (item as { useFutureData?: boolean }).useFutureData === true) {
+      fail(`含未来函数标记（${futureKeys.join(",") || "useFutureData"}）——禁止用未发生的数据做决策`);
+      continue;
+    }
     const errors = knobErrors(p as ChallengerProposal);
     if (errors.length > 0) { fail(errors.join("；")); continue; }
-    const running = runningByStyle.get(p.style) ?? [];
-    if (running.length >= MAX_RUNNING_PER_STYLE) { fail(`${p.style} 已有 ${MAX_RUNNING_PER_STYLE} 个在跑挑战者，等判决后再提`); continue; }
+    const running = runningByStyle.get(style) ?? [];
+    if (running.length >= MAX_RUNNING_PER_STYLE) { fail(`${style} 已有 ${MAX_RUNNING_PER_STYLE} 个在跑挑战者，等判决后再提`); continue; }
     if (running.some((c) => paramsKey(c) === paramsKey(p as ChallengerProposal))) { fail("参数组合和该策略在跑挑战者雷同"); continue; }
     ids.add(p.id);
-    runningByStyle.set(p.style, [...running, p as ChallengerProposal]);
+    runningByStyle.set(style, [...running, p as ChallengerProposal]);
     accepted.push({
       id: p.id,
-      style: p.style,
+      style,
       name: p.name.trim(),
       rationale: p.rationale.trim(),
+      pricing: p.pricing,
       holdDays: p.holdDays,
       stopPct: p.stopPct,
       targetPct: p.targetPct,
@@ -245,11 +300,12 @@ export function buildStrategyPrompt(ctx: StrategyAIContext): string {
     `目前在实盘跑的策略：${ACTIVE_STYLES.map(styleName).join("、")}。`,
     "",
     "铁律（提案必须遵守）：",
-    "1. 只许调三个出场参数：holdDays（3~30 整数）、stopPct（4~15 整数）、targetPct（8~60 整数）。**选股条件不许动**——收益差异必须能归因到参数。",
+    `1. 只许调三个出场参数：holdDays（${KNOBS.holdDays.min}~${KNOBS.holdDays.max} 整数）、stopPct（${KNOBS.stopPct.min}~${KNOBS.stopPct.max} 整数）、targetPct（${KNOBS.targetPct.min}~${KNOBS.targetPct.max} 整数），且止损必须 < 止盈。**选股条件不许动**——收益差异必须能归因到参数。`,
     "2. 每套策略最多 2 个在跑挑战者，参数组合不许和现有雷同，三个参数全缺没意义。",
     "3. 提案要针对证据：策略闸停用中的策略别提它的挑战者；冠军刚被回滚的参数方向别急着再试；因子层新过关的信号（如大市值溢价）可以想「它适合配什么出场节奏」。",
-    `4. style 只能填以下 id 之一（填英文 id，不是中文名）：${STYLE_IDS.map((id) => `${id}（${styleName(id)}）`).join(" / ")}。`,
-    "5. 提 1~2 个，宁缺毋滥。每个给：id（小写字母开头 slug）、style、name（中文名）、holdDays / stopPct / targetPct（至少填一个，只填要改的）、rationale（调参理由，一两句）。",
+    `4. style 只能填以下 id 之一（填英文 id；也可填中文名，会自动归一）：${STYLE_IDS.map((id) => `${id}（${styleName(id)}）`).join(" / ")}。`,
+    `5. 提 1~2 个，宁缺毋滥。每个给：id（小写字母开头 slug）、style、name（中文名）、holdDays / stopPct / targetPct（至少填一个，只填要改的）、rationale（调参理由，一两句）、pricing（必须填 "${PRICING_FILL_MODEL}"，这是权威费用口径 0.302%/往返，旧 0.15% 已废除）。`,
+    "   禁止任何未来函数：不许用信号日收盘价买、明日开盘价当已知、当日成交量做当日入场条件——提案里出现 future/next/明日/未来 这类字段或措辞一律拒。",
     "6. **冷启动不许空转**：某套策略在跑挑战者不到 2 个、且没有针对它的近期证据时，恰恰最该提案——给该冠军的参数提 1 个保守变体来攒样本。只做小幅偏移（止损 ±2%、目标 ±5%、持有 ±2 天这种量级），rationale 里写明是探索性变体、想验证什么。全部策略都没挑战者在跑时返回空数组，等于这一天白过，不允许。",
     "7. **facts-only**（borrow-list B4）：rationale 只许引用本 prompt 里给出的数字（亏损归因/判决归因/市场证据/样本进度）；给不出出处的数字不许写，取不到就写「未获取」——不要拿记忆或旧值顶替。",
     "",

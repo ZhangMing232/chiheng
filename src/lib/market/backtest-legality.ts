@@ -1,3 +1,5 @@
+import { roundTripFee, CAPITAL_PER_TRADE } from "./fill-model.ts";
+
 /**
  * 这个文件是干什么的：
  * 回测的交易规则约束（2026-11-18）。用户指出「基础交易规则要遵守」——
@@ -100,5 +102,14 @@ export function limitUpSealed(bar: LegalBar, prevClose: number, limitPct = 10): 
   return bar.o >= up - 0.005 && bar.l >= up - 0.005;
 }
 
-/** 交易成本（往返）：佣金 + 印花税 + 滑点，按百分比。回测必须扣，否则高估收益。 */
-export const ROUND_TRIP_COST_PCT = 0.15;
+/**
+ * 交易成本（往返），按百分比。**权威口径来自 fill-model.roundTripFee**，不再硬编码。
+ *
+ * 2026-12-14 修（任务书 001）：旧值 0.15% 是拍脑袋数，真实口径 0.302%/往返
+ * （10 万本金：佣金万2.5 双边最低 ¥5 + 过户万0.1 双边 + 印花万5 卖单边 + 滑点万10 双边）。
+ * 差 0.152pp——对 t≈1.3 的边际策略足以翻转结论。所有回测统一走这里。
+ *
+ * 注意：fill-model 读 BT_SLIPPAGE / BT_CAPITAL 环境变量（默认滑点万10、本金 10 万），
+ * 本值在模块加载时算一次。要跑 A/B（关滑点）就设 BT_SLIPPAGE=0 再启动。
+ */
+export const ROUND_TRIP_COST_PCT = roundTripFee(CAPITAL_PER_TRADE) * 100;
