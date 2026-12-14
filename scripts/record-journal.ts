@@ -23,6 +23,15 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { BACKUP_KEEP_DAYS, backupJournal, pruneBackups } from "@/lib/market/journal-backup";
 import { OWNER_ID, listUserIds, readUserBook, readUserBookWithVersion, writeUserBook, type StoredBook } from "../src/lib/market/book-file.ts";
+import {
+  collectPendingOpens,
+  collectPendingExits,
+  formatOpen,
+  formatOpensBatch,
+  formatExit,
+  formatExitsBatch,
+  type EventDay,
+} from "../src/lib/market/trade-events.ts";
 import { hardGate, nthClose, softGate, dayReliable, netReturn } from "../src/lib/market/journal-book.ts";
 import { isStuck, settleOne } from "@/lib/market/settle";
 import { evaluateGate, readStrategyGates, writeStrategyGates, readBacktestVerdicts, STRATEGY_GATE } from "../src/lib/market/strategy-gate.ts";
@@ -287,51 +296,77 @@ async function flushPushes(): Promise<void> {
  * 用户点名要「今天的什么时候什么价买了什么」。
  */
 async function pushNewOpens(userId: string, days: Day[]): Promise<void> {
-  const stampPath = join("data", `open-push-${userId}.json`);
-  const today = time.slice(0, 10);
-  let sent: Set<string>;
-  let fresh = false;
   try {
-    const raw = JSON.parse(await readFile(stampPath, "utf8")) as { sent?: unknown };
-    sent = new Set(Array.isArray(raw.sent) ? raw.sent.filter((x): x is string => typeof x === "string") : []);
-  } catch {
-    // 首次上线：只把今天之前的持仓记为已推，今天的照样补报。
-    sent = new Set<string>();
-    fresh = true;
-    for (const d of days) {
-      if ((d.date ?? "") >= today) continue;
-      for (const t of d.trades ?? []) if (t.exit == null) sent.add(`${d.date}|${t.id}`);
+    // owner 闸：只给主人账本推微信，多账本（其它 userId）不推——免得别人的账本也发到你微信。
+    if (userId !== OWNER_ID) return;
+    const stampPath = join("data", `open-push-${userId}.json`);
+    const today = time.slice(0, 10);
+    let sent: Set<string>;
+    let fresh = false;
+    try {
+      const raw = JSON.parse(await readFile(stampPath, "utf8")) as { sent?: unknown };
+      sent = new Set(Array.isArray(raw.sent) ? raw.sent.filter((x): x is string => typeof x === "string") : []);
+    } catch {
+      // 首次上线：只把今天之前的持仓记为已推，今天的照样补报。
+      sent = new Set<string>();
+      fresh = true;
     }
-  }
-  const pending: { d: Day; t: Trade; key: string }[] = [];
-  for (const d of days) {
-    for (const t of d.trades ?? []) {
-      if (t.exit != null) continue;
-      const key = `${d.date}|${t.id}`;
-      if (!sent.has(key)) pending.push({ d, t, key });
+    const { pending, seeded } = collectPendingOpens(days as EventDay[], sent, today, fresh);
+    for (const key of seeded) sent.add(key);
+
+    if (pending.length > 0) {
+      const nameOf = (id?: string) => STYLES.find((s) => s.id === id)?.name ?? id ?? "未标";
+      const msg = pending.length === 1
+        ? formatOpen(pending[0]!, nameOf)
+        : formatOpensBatch(pending, nameOf);
+      const ok = await pushBestEffort(msg.title, msg.body);
+      if (ok) for (const p of pending) sent.add(p.key);
     }
+    await writeFile(stampPath, JSON.stringify({ sent: [...sent], ...(fresh ? { seededAt: time } : {}) }));
+  } catch (e) {
+    // 推送绝不把记账主流程带崩（任务书 002 铁律）。
+    console.error(`${time} pushNewOpens 异常（不影响记账）:`, e);
   }
-  if (pending.length > 0) {
-    const styleName = (t: Trade) => STYLES.find((s) => s.id === t.style)?.name ?? t.style ?? "未标";
-    let ok = false;
-    if (pending.length === 1) {
-      const { d, t } = pending[0]!;
-      ok = await pushBestEffort(`赤轨开仓 · ${t.name} ${t.entry}`, [
-        `${t.name} ${t.code ?? ""} · ${styleName(t)}${t.variant ? `(${t.variant})` : ""}${t.deepScan ? " · 深扫" : ""}`,
-        `价格 ${t.entry}${t.stop != null ? ` · 止损 ${t.stop}` : ""}${t.target != null ? ` · 目标 ${t.target}` : ""}${t.hold != null ? ` · 持 ${t.hold} 天` : ""}`,
-        t.note ? `说明：${t.note}` : null,
-        `开仓日 ${d.date ?? "—"} · 记入 ${time}（现价触及计划买入价，账本已记）`,
-      ].filter((x): x is string => x != null).join("\n"));
-    } else {
-      ok = await pushBestEffort(`赤轨开仓 · ${pending.length} 笔`, [
-        ...pending.map(({ d, t }) => `🟢 ${t.name} ${t.code ?? ""} @ ${t.entry} · ${styleName(t)}${t.variant ? `(${t.variant})` : ""}${t.deepScan ? " · 深扫" : ""} · 开仓日 ${d.date ?? "—"}`),
-        "",
-        `止损/目标见策略追踪页 · 记入 ${time}（账本已记）`,
-      ].join("\n"));
+}
+
+/**
+ * 卖出结算实时推送（任务书 002）：覆盖全部结算路径——
+ * intraday 止损/止盈、daily 跳空穿越 stop/target、到期 time。
+ * 只要账本写了 exit 就是一个卖出事件，同轮多只合并一条，一事一报不刷屏。
+ * 去重 stamp data/settle-push-${userId}.json，键 ${开仓日}|${trade.id}，
+ * 口径同 pushNewOpens：真发出才记账、失败下轮重试、首次上线只把今天之前已结算的记为已推、
+ * 今天的补报。
+ */
+async function pushNewExits(userId: string, days: Day[]): Promise<void> {
+  try {
+    // owner 闸：与 pushNewOpens 一致，只给主人账本推。
+    if (userId !== OWNER_ID) return;
+    const stampPath = join("data", `settle-push-${userId}.json`);
+    const today = time.slice(0, 10);
+    let sent: Set<string>;
+    let fresh = false;
+    try {
+      const raw = JSON.parse(await readFile(stampPath, "utf8")) as { sent?: unknown };
+      sent = new Set(Array.isArray(raw.sent) ? raw.sent.filter((x): x is string => typeof x === "string") : []);
+    } catch {
+      sent = new Set<string>();
+      fresh = true;
     }
-    if (ok) for (const p of pending) sent.add(p.key);
+    const { pending, seeded } = collectPendingExits(days as EventDay[], sent, today, fresh);
+    for (const key of seeded) sent.add(key);
+
+    if (pending.length > 0) {
+      const nameOf = (id?: string) => STYLES.find((s) => s.id === id)?.name ?? id ?? "未标";
+      const msg = pending.length === 1
+        ? formatExit(pending[0]!, nameOf)
+        : formatExitsBatch(pending, nameOf);
+      const ok = await pushBestEffort(msg.title, msg.body);
+      if (ok) for (const p of pending) sent.add(p.key);
+    }
+    await writeFile(stampPath, JSON.stringify({ sent: [...sent], ...(fresh ? { seededAt: time } : {}) }));
+  } catch (e) {
+    console.error(`${time} pushNewExits 异常（不影响记账）:`, e);
   }
-  await writeFile(stampPath, JSON.stringify({ sent: [...sent], ...(fresh ? { seededAt: time } : {}) }));
 }
 
 function notify(body: string) {
@@ -959,15 +994,9 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
           };
       days = existing ? days.map((day) => (day.date === phase.date ? next : day)) : [next, ...days].slice(0, 80);
       changed = true;
-      // 买入成交 → 微信推送（2026-11-09 用户反馈：卖出有提醒、买入一声不吭，
-      // 每次都不知道买了什么、买在什么价。一个记账周期的成交合成一条，别刷屏）。
-      const buyLines = additions.map((trade) => {
-        const style = STYLES.find((item) => item.id === trade.style)?.name ?? trade.style ?? "";
-        const plan = trade.stop != null && trade.target != null ? ` · 止损 ${trade.stop} / 目标 ${trade.target}` : "";
-        const hold = trade.hold != null ? ` · 持 ${trade.hold} 天` : "";
-        return `${style}${trade.variant ? "·挑战" : ""} ${trade.name} ${trade.code} @ ${trade.entry}${plan}${hold}`;
-      });
-      await pushBestEffort("赤轨买入提醒", [...buyLines, `记账时间：${time} · 交易日 ${phase.date}`].join("\n"));
+      // 买入成交的微信推送统一走 runBook 末尾的 pushNewOpens（2026-12-14 收编）：
+      // 原「赤轨买入提醒」只覆盖本段 additions，前瞻补买那条路径一声不吭；
+      // pushNewOpens 扫全账本、stamp 重试、批量合并，一个开仓只报一次。
       if (speak) {
         const shown = additions.slice(0, 3).map((trade) => {
           const style = STYLES.find((item) => item.id === trade.style)?.name ?? "";
@@ -1014,17 +1043,8 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
     if (speak) {
       notifyNames("到止损价", stops);
       notifyNames("到卖出价", targets);
-      // PushPlus 微信推送：和 Mac 通知同一份名单（stops/targets 只在新预警出现时才有内容）。
-      if (stops.length > 0 || targets.length > 0) {
-        await pushBestEffort(
-          "赤轨预警",
-          [
-            ...(stops.length > 0 ? [`到止损价：${stops.join("、")}`] : []),
-            ...(targets.length > 0 ? [`到卖出价：${targets.join("、")}`] : []),
-            `时间：${time}`,
-          ].join("\n"),
-        );
-      }
+      // 微信推送统一走 runBook 末尾的 pushNewExits（2026-12-14 收编「赤轨预警」卖出段）：
+      // 到价即结算是一件事，只报一次「赤轨卖出」（带成交价/盈亏），别预警+卖出双响。
     }
   }
 
@@ -1131,7 +1151,7 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
     changed = true;
     if (speak) {
       notifyNames("到期该卖", due);
-      if (due.length > 0) await pushBestEffort("赤轨预警", [`到期该卖：${due.join("、")}`, `时间：${time}`].join("\n"));
+      // 到期卖出的微信推送同样走 pushNewExits，盈亏比名单更有用。
     }
     if (stuck.length > 0) {
       console.log(`${time} 有 ${stuck.length} 笔结算不出来，会一直挂着：${stuck.slice(0, 5).join("；")}`);
@@ -1258,6 +1278,9 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
   if (changed) await writeUserBook(userId, { joinedAt: book.joinedAt, days, nextSettleAt }, { expectedVersion });
   // 开仓实时推送：先落账再推；没推出去的下一轮 60 秒内自动重试（stamp 只认真发出）。
   await pushNewOpens(userId, days);
+  // 卖出结算实时推送（任务书 002）：覆盖 intraday/daily/time 全部结算路径，
+  // 与开仓同一口径——先落账再推、一事一报、stamp 真发出才记、失败下轮重试。
+  await pushNewExits(userId, days);
   return changed;
 }
 
