@@ -1575,24 +1575,24 @@ export const getRegimeThermometer = createServerFn({ method: "GET" }).handler(as
 });
 
 /**
- * 首页「在跑策略 · 收益」：今天有选股落档的策略 + 账本实算战绩。
+ * 首页「在跑策略 · 收益」：**全部从账本实测**，不再读 daily-candidates.json。
  *
- * 2026-12-11 改：战绩**从账本按策略 id 实算**，不再读 daily-candidates 的
- * 「历史战绩」——那份是按 style 聚合的，变体全被混进母策略（value-stop10 和原版
- * value 混成一个「低估值」），首页显示的战绩跟账本总览对不上。
- * 现在用 lib/market/hub 的 buildStrategyBoard，同一个函数给全站供数。
+ * 2026-12-14 改（用户「这些数据为什么不是互通的」）：
+ * 原来「哪些策略在跑」读 daily-candidates.json 的写死名单（rebound/trend/value 三个原版），
+ * 战绩却已从账本实算——同一块里两份数据源。结果漏掉 4 个在跑的变体
+ * （变体是 record-journal 挑战者管道自己扫的，不写 daily-candidates.json），
+ * 反倒列着两个早已停跑的原版（中期反转 10-28 停、趋势回踩 09-30 停）。
+ *
+ * 现在口径唯一：**近 5 个交易日账本真在下单的策略**才算在跑，
+ * 和账本总览的策略榜用同一个 buildStrategyBoard + 同一个状态登记簿。
  */
 export type StrategyPerf = {
   id: string;
   /** 策略名（变体显示变体自己的名字，如「低估值·止损放宽」）。 */
   name: string;
-  /** daily-candidates 里的原始 key，如「低估值(审核通过)」。 */
-  rawName: string;
-  /** 今日候选只数 */
-  picks: number;
   /** 账本笔数（该策略全部） */
   n: number;
-  /** 账本已平仓笔数 */
+  /** 已平仓笔数 */
   closed: number;
   /** 未平仓笔数 */
   holding: number;
@@ -1602,6 +1602,14 @@ export type StrategyPerf = {
   cumRet: number | null;
   /** 平均每笔收益（小数） */
   avgRet: number | null;
+  /** 近 5 个交易日开了几笔 */
+  recentN: number;
+  /** 最后一笔的日期 */
+  lastDay: string;
+  /** 状态：运行中 / 空转 / 已停 / 已淘汰 */
+  state: string;
+  /** 变体改了哪些参数 */
+  params: string;
 };
 export const getStrategyPerf = createServerFn({ method: "GET" }).handler(async (): Promise<{
   date: string;
@@ -1609,49 +1617,54 @@ export const getStrategyPerf = createServerFn({ method: "GET" }).handler(async (
 } | null> => {
   try {
     const { readFile } = await import("node:fs/promises");
-    const d = JSON.parse(await readFile(dataPath("data", "daily-candidates.json"), "utf8")) as {
-      date?: string;
-      picks?: Record<string, {
-        策略?: string;
-        历史战绩?: { n: number; win: number; avg: number };
-        候选?: unknown[];
-      }>;
-    };
-    // 账本 + 变体定义：战绩从这里实算，和账本总览同一个函数。
     const { buildStrategyBoard } = await import("./hub");
+    const { buildLifecycle } = await import("./strategy-lifecycle");
     const { readUserBook, OWNER_ID } = await import("./book-file");
     const { rowReturn } = await import("./positions");
-    let board: ReturnType<typeof buildStrategyBoard> = [];
-    try {
-      const book = await readUserBook<{ date: string; trades: unknown[] }>(OWNER_ID);
-      const variants = JSON.parse(await readFile(dataPath("data", "challengers.json"), "utf8")).list ?? [];
-      board = buildStrategyBoard(book.days as never, variants, rowReturn);
-    } catch {
-      /* 账本读不到：战绩留空，只显示今日候选 */
-    }
-    const byName = new Map(board.map((s) => [s.name, s]));
 
-    // 只认 picks 里有选股记录的策略——这就是「在跑」的口径。
-    const perfs = Object.entries(d.picks ?? {}).map(([rawName, v]) => {
-      const clean = rawName.replace(/\(.*?\)/g, "").trim();
-      // 候选对应的策略名优先用 daily-candidates 写的「策略」字段（它知道自己出自哪个策略），
-      // 再按名字去账本榜里找战绩。
-      const name = v?.策略 ?? clean;
-      const s = byName.get(name) ?? byName.get(clean);
-      return {
-        id: rawName,
-        name,
-        rawName,
-        picks: Array.isArray(v?.候选) ? v.候选.length : 0,
-        n: s?.n ?? 0,
-        closed: s?.closed ?? 0,
-        holding: s?.holding ?? 0,
-        winRate: s?.winRate ?? null,
-        cumRet: s?.cumRet ?? null,
-        avgRet: s?.avgRet ?? null,
-      };
-    });
-    return { date: d.date ?? "", perfs };
+    const book = await readUserBook<{ date: string; trades: unknown[] }>(OWNER_ID);
+    let variants: { id: string; style: string; name?: string; status?: string; holdDays?: number; stopPct?: number; targetPct?: number }[] = [];
+    try {
+      variants = JSON.parse(await readFile(dataPath("data", "challengers.json"), "utf8")).list ?? [];
+    } catch { /* 读不到就退化成「母策略名·变体id」 */ }
+
+    const days = book.days as never;
+    const board = buildStrategyBoard(days, variants, rowReturn);
+    const lifecycle = buildLifecycle(days, variants, {});
+
+    // 近 5 个交易日各策略开了几笔——「在跑」的唯一判据（账本实测，不信配置）。
+    const sorted = [...(book.days ?? [])].sort((a, b) => (a.date < b.date ? -1 : 1));
+    const recentDates = new Set(sorted.slice(-5).map((d) => d.date));
+    const recentBy = new Map<string, number>();
+    for (const d of sorted) {
+      if (!recentDates.has(d.date)) continue;
+      for (const t of d.trades as { style?: string; variant?: string | null }[]) {
+        const id = t.variant || t.style || "未标";
+        recentBy.set(id, (recentBy.get(id) ?? 0) + 1);
+      }
+    }
+
+    const byId = new Map(lifecycle.map((l) => [l.id, l]));
+    const perfs: StrategyPerf[] = board
+      .filter((s) => (recentBy.get(s.id) ?? 0) > 0)
+      .map((s) => ({
+        id: s.id,
+        name: s.name,
+        n: s.n,
+        closed: s.closed,
+        holding: s.holding,
+        winRate: s.winRate,
+        cumRet: s.cumRet,
+        avgRet: s.avgRet,
+        recentN: recentBy.get(s.id) ?? 0,
+        lastDay: s.lastDay,
+        state: byId.get(s.id)?.state ?? "运行中",
+        params: s.params,
+      }))
+      // 近 5 日开仓多的排前面——那才是真的活跃。
+      .sort((a, b) => b.recentN - a.recentN);
+
+    return { date: sorted.at(-1)?.date ?? "", perfs };
   } catch {
     return null;
   }
