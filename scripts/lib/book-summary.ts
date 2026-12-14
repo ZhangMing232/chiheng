@@ -39,6 +39,18 @@ export type BookTrade = {
   channel: Channel;
 };
 
+export type OpenPos = {
+  code: string;
+  name: string;
+  entry: number;
+  /** 开仓日（这笔所在的账本交易日）。 */
+  entryDate: string;
+  style: string;
+  /** 给人看的策略名。 */
+  styleName: string;
+  variant: string;
+};
+
 export type BookSummary = {
   /** 账本最新交易日；读不到账本就是空串。 */
   date: string;
@@ -46,6 +58,8 @@ export type BookSummary = {
   opened: BookTrade[];
   /** 未平仓（持仓）总笔数，跨所有日期。 */
   holdingCount: number;
+  /** 全账本未平仓明细（持仓账本里开仓的股票），按开仓日升序。 */
+  open: OpenPos[];
   /** 当日各通道开了几笔。 */
   byChannel: Record<Channel, number>;
 };
@@ -56,6 +70,7 @@ export async function readBookSummary(): Promise<BookSummary> {
     date: "",
     opened: [],
     holdingCount: 0,
+    open: [],
     byChannel: { 现役: 0, 挑战者: 0, 深扫: 0, 前瞻: 0 },
   };
   try {
@@ -66,13 +81,27 @@ export async function readBookSummary(): Promise<BookSummary> {
     // 账本 days 不保证有序，按日期取最新那天。
     const latest = [...days].sort((a, b) => (a.date ?? "").localeCompare(b.date ?? "")).at(-1);
     const opened: BookTrade[] = [];
+    const open: OpenPos[] = [];
     let holdingCount = 0;
 
     for (const d of days) {
       for (const t of d.trades ?? []) {
-        if (t.exit == null) holdingCount++;
+        if (t.exit != null) continue;
+        holdingCount++;
+        if (typeof t.entry !== "number") continue;
+        // 用户 2026-12-14「推送持仓账本里开仓的股票」：未结持仓逐只列出。
+        open.push({
+          code: t.code ?? (t.id ? t.id.replace(/^[a-z]+/i, "") : ""),
+          name: t.name ?? "",
+          entry: t.entry,
+          entryDate: d.date ?? "",
+          style: t.style ?? "未标",
+          styleName: styleLabel(t.style ?? "未标"),
+          variant: t.variant ?? "",
+        });
       }
     }
+    open.sort((a, b) => a.entryDate.localeCompare(b.entryDate));
     for (const t of latest?.trades ?? []) {
       if (typeof t.entry !== "number") continue;
       const style = t.style ?? "未标";
@@ -90,7 +119,7 @@ export async function readBookSummary(): Promise<BookSummary> {
     const byChannel: Record<Channel, number> = { 现役: 0, 挑战者: 0, 深扫: 0, 前瞻: 0 };
     for (const t of opened) byChannel[t.channel]++;
 
-    return { date: latest?.date ?? "", opened, holdingCount, byChannel };
+    return { date: latest?.date ?? "", opened, holdingCount, open, byChannel };
   } catch {
     return empty;
   }
@@ -108,5 +137,22 @@ export function renderBookLines(s: BookSummary): string[] {
     lines.push(`  ${ch} ${list.length} 笔：${list.map((t) => `${t.name}${t.variant ? `(${t.variant})` : ""}`).join("、")}`);
   }
   lines.push(`  当前持仓 ${s.holdingCount} 笔（含往日未平仓）`);
+  return lines;
+}
+
+/** 开仓股票名单——持仓账本里开仓的股票逐只列。prices 给了就带现价/盈亏。 */
+export function renderOpenLines(s: BookSummary, prices?: Map<string, number>): string[] {
+  if (s.open.length === 0) return [];
+  const lines: string[] = [];
+  lines.push(`【账本开仓 · ${s.open.length} 只】`);
+  for (const p of s.open) {
+    const px = prices?.get(p.code);
+    let pnl = "";
+    if (px != null && p.entry > 0) {
+      const r = (px / p.entry - 1) * 100;
+      pnl = ` · 现 ${px.toFixed(2)} · ${r >= 0 ? "+" : ""}${r.toFixed(1)}%`;
+    }
+    lines.push(`  ${p.name} ${p.code} · ${p.styleName}${p.variant ? `(${p.variant})` : ""} · ${p.entryDate} 开仓 · 成本 ${p.entry}${pnl}`);
+  }
   return lines;
 }

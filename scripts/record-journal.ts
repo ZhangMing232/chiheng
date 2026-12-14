@@ -277,6 +277,63 @@ async function flushPushes(): Promise<void> {
   await Promise.allSettled(pendingPushes);
 }
 
+/**
+ * 开仓实时推送（2026-12-14 用户「什么时候在什么价格买了什么，就要赶紧说，让我知道」）。
+ *
+ * 账本记入开仓的那一刻就推微信，不等日终汇总。去重 stamp 只在**真发出**后落账，
+ * 失败下一轮（60 秒）自动重试——和闸门/日终同一口径：推没推出去是事实，不许猜。
+ * 一次开多只时合并成一条（9:30 批量建仓别刷屏），单只给全明细（价格/止损/目标）。
+ * 首次上线把**今天之前**的存量持仓记为已推不轰炸；今天开的仓立即补报——
+ * 用户点名要「今天的什么时候什么价买了什么」。
+ */
+async function pushNewOpens(userId: string, days: Day[]): Promise<void> {
+  const stampPath = join("data", `open-push-${userId}.json`);
+  const today = time.slice(0, 10);
+  let sent: Set<string>;
+  let fresh = false;
+  try {
+    const raw = JSON.parse(await readFile(stampPath, "utf8")) as { sent?: unknown };
+    sent = new Set(Array.isArray(raw.sent) ? raw.sent.filter((x): x is string => typeof x === "string") : []);
+  } catch {
+    // 首次上线：只把今天之前的持仓记为已推，今天的照样补报。
+    sent = new Set<string>();
+    fresh = true;
+    for (const d of days) {
+      if ((d.date ?? "") >= today) continue;
+      for (const t of d.trades ?? []) if (t.exit == null) sent.add(`${d.date}|${t.id}`);
+    }
+  }
+  const pending: { d: Day; t: Trade; key: string }[] = [];
+  for (const d of days) {
+    for (const t of d.trades ?? []) {
+      if (t.exit != null) continue;
+      const key = `${d.date}|${t.id}`;
+      if (!sent.has(key)) pending.push({ d, t, key });
+    }
+  }
+  if (pending.length > 0) {
+    const styleName = (t: Trade) => STYLES.find((s) => s.id === t.style)?.name ?? t.style ?? "未标";
+    let ok = false;
+    if (pending.length === 1) {
+      const { d, t } = pending[0]!;
+      ok = await pushBestEffort(`赤轨开仓 · ${t.name} ${t.entry}`, [
+        `${t.name} ${t.code ?? ""} · ${styleName(t)}${t.variant ? `(${t.variant})` : ""}${t.deepScan ? " · 深扫" : ""}`,
+        `价格 ${t.entry}${t.stop != null ? ` · 止损 ${t.stop}` : ""}${t.target != null ? ` · 目标 ${t.target}` : ""}${t.hold != null ? ` · 持 ${t.hold} 天` : ""}`,
+        t.note ? `说明：${t.note}` : null,
+        `开仓日 ${d.date ?? "—"} · 记入 ${time}（现价触及计划买入价，账本已记）`,
+      ].filter((x): x is string => x != null).join("\n"));
+    } else {
+      ok = await pushBestEffort(`赤轨开仓 · ${pending.length} 笔`, [
+        ...pending.map(({ d, t }) => `🟢 ${t.name} ${t.code ?? ""} @ ${t.entry} · ${styleName(t)}${t.variant ? `(${t.variant})` : ""}${t.deepScan ? " · 深扫" : ""} · 开仓日 ${d.date ?? "—"}`),
+        "",
+        `止损/目标见策略追踪页 · 记入 ${time}（账本已记）`,
+      ].join("\n"));
+    }
+    if (ok) for (const p of pending) sent.add(p.key);
+  }
+  await writeFile(stampPath, JSON.stringify({ sent: [...sent], ...(fresh ? { seededAt: time } : {}) }));
+}
+
 function notify(body: string) {
   if (process.platform !== "darwin") return;
   execFile("osascript", ["-e", `display notification ${JSON.stringify(body)} with title ${JSON.stringify("赤轨")}`], () => undefined);
@@ -1199,6 +1256,8 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
   }
 
   if (changed) await writeUserBook(userId, { joinedAt: book.joinedAt, days, nextSettleAt }, { expectedVersion });
+  // 开仓实时推送：先落账再推；没推出去的下一轮 60 秒内自动重试（stamp 只认真发出）。
+  await pushNewOpens(userId, days);
   return changed;
 }
 

@@ -27,6 +27,50 @@ process.chdir(ROOT);
 
 const FORCE = process.argv.includes("--force");
 
+/** 现价表（universe-cache），开仓盈亏用；读不到返回空表。 */
+function loadPxMap(): Map<string, number> {
+  try {
+    const uni = JSON.parse(readFileSync("data/universe-cache.json", "utf8")) as {
+      payload?: { quotes?: { id: string; price: number }[] };
+    };
+    return new Map((uni.payload?.quotes ?? []).map((q) => [q.id.replace(/^[a-z]+/i, ""), q.price]));
+  } catch {
+    return new Map();
+  }
+}
+
+/** 【今日预测】各策略预测候选（daily-candidates 同源，系统预测今天该看的票）。 */
+function predictionLines(): string[] {
+  try {
+    const dc = JSON.parse(readFileSync("data/daily-candidates.json", "utf8")) as {
+      date: string;
+      picks: Record<string, { 策略?: string; 候选?: { name: string; code: string; 挂单: number; 止损?: number; 目标?: number }[] }>;
+    };
+    const lines = [`【今日预测 · ${dc.date}】`];
+    for (const [shape, p] of Object.entries(dc.picks ?? {})) {
+      if (shape.includes("解冻中")) continue; // 已死策略的候选不是预测（与展示诚实口径一致）
+      const cs = (p.候选 ?? []).slice(0, 3);
+      if (!cs.length) continue;
+      const one = (c: { name: string; 挂单: number; 止损?: number; 目标?: number }) =>
+        `${c.name} 挂${c.挂单}${c.止损 ? `/止${c.止损}` : ""}${c.目标 ? `/目${c.目标}` : ""}`;
+      lines.push(`  ${p.策略 || shape}：${cs.map(one).join("｜")}`);
+    }
+    return lines.length > 1 ? lines : [];
+  } catch {
+    return [];
+  }
+}
+
+/** 【账本开仓】持仓账本里开仓的股票（book-summary 同源，带现价盈亏）。 */
+async function openPosLines(): Promise<string[]> {
+  try {
+    const { readBookSummary, renderOpenLines } = await import("./lib/book-summary.ts");
+    return renderOpenLines(await readBookSummary(), loadPxMap());
+  } catch {
+    return [];
+  }
+}
+
 type Reviewed = {
   date: string;
   signals: {
@@ -167,6 +211,11 @@ async function main() {
     // 但推「轻量简报」——策略模式+判决+昨日自证，每天必达不缺席。
     // 之前直接 return，导致大多数日子用户微信一片空白，连"今天空仓"都不知道。
     const brief: string[] = [];
+    // 用户 2026-12-14「推送预测 + 持仓账本里开仓的股票」：两块置顶。
+    const pred0 = predictionLines();
+    if (pred0.length) brief.push(...pred0, "");
+    const pos0 = await openPosLines();
+    if (pos0.length) brief.push(...pos0, "");
     try {
       const { routeStrategy } = await import("../src/lib/market/strategy-router.ts");
       const { todayRegime } = await import("../src/lib/market/regime-thermometer.ts");
@@ -215,6 +264,11 @@ async function main() {
   };
 
   const lines: string[] = [];
+  // 用户 2026-12-14「推送预测 + 持仓账本里开仓的股票」：两块置顶。
+  const pred = predictionLines();
+  if (pred.length) lines.push(...pred, "");
+  const pos = await openPosLines();
+  if (pos.length) lines.push(...pos, "");
 
   // 昨日自证（有推送时附带）
   try {
