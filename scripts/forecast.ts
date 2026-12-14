@@ -455,7 +455,7 @@ async function pushTomorrow(picks: Pick[], day: string) {
   }
   try {
     const { sendPushPlus } = await import("../src/lib/market/push.ts");
-    const sent = await sendPushPlus(`📌 明日买入单 · 选股日 ${day}`, body, "txt");
+    const sent = await sendPushPlus(`📌 前瞻观察 · 明日3只（观察台账，非买入单）· 选股日 ${day}`, body, "txt");
     console.log(sent ? "明日买入单已推送微信" : "明日买入单没推出去（没配 token 或被接口拒绝）");
   } catch (e) {
     console.log(`明日买入单推送失败: ${e instanceof Error ? e.message : String(e)}`);
@@ -594,7 +594,7 @@ async function pushMorning() {
   }
   try {
     const { sendPushPlus } = await import("../src/lib/market/push.ts");
-    const sent = await sendPushPlus("📌 今天开盘买入 · 3 只", body, "txt");
+    const sent = await sendPushPlus("📌 前瞻观察 · 今天验证3只（观察台账，非买入单）", body, "txt");
     console.log(sent ? "早上买入单已推送微信" : "早上买入单没推出去（没配 token 或被接口拒绝）");
   } catch (e) {
     console.log(`早上买入单推送失败: ${e instanceof Error ? e.message : String(e)}`);
