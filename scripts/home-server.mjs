@@ -796,7 +796,10 @@ function runPreflight() {
   });
 }
 
-runKlineRefresh();
+// 打板扫描下线（2026-12-14 判决，DECISIONS 当日条目）：其回测依据是不可执行口径
+// （封死板收盘随便买），现实可买的炸板盘 −5.04%/笔 t=−151、混合期望≈−1.1——推送
+// 会把人送进追板绞肉机。要恢复：取消下行注释。
+// runDabanScan();
 runTdxDaily();
 runMarketSnapshot();
 runLimitUpReason();
@@ -832,6 +835,7 @@ function runAgentScheduleTick() {
 }
 const agentScheduleTimer = setInterval(runAgentScheduleTick, 60_000);
 
+// const dabanScanTimer = setInterval(runDabanScan, 60_000); // 2026-12-14 判决下线
 const klineRefreshTimer = setInterval(runKlineRefresh, 60_000);
 const tdxDailyTimer = setInterval(runTdxDaily, 60_000);
 // 两个都挂在同一个 60 秒 tick 上，别另起一个 timer：
