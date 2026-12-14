@@ -1485,3 +1485,16 @@ report-170121.json。
 t + 0.15% 费 + 封死板随便买的假设）；daban-scan 推送与判决冲突，**下线**。
 本条与接力死（evt-limitUp）、无差别追板死（t=−10.2）拼成完整版图：**钱在封死里，
 门也在封死里**——打板的信念为真、执行为假。
+
+## 2026-12-14 用户拍板：删除绝望篮子与真实券商链路
+用户「把绝望篮子和真实券商都从项目里删掉先」。删除范围（git 历史可恢复；数据归档
+data/.trash-2026-12-14/）：
+- **绝望篮子**：despair-basket/watch/import 三套脚本 + launchd 任务 + 篮子数据/
+  复盘文档 + 回测研究文件（study-despair-*）。注意：它此前是「最强正候选」
+  （8 年 +1.45%/t=2.21），判决记录保留在本文档，资产删除不改写判决。
+- **真实券商**：daily-order.ts（明日执行单，国泰海通/广发执行）+ scripts/lib/
+  daily-order.ts + mainline-dip-scan.ts（其信号源，12-11 已停）+ account-rules.ts
+  （三账户交易权限）+ positions.json（真实持仓，停在 11-18）+ daban-paper 残留数据。
+- home-server 摘 runDailyOrder；settings 页任务表两行删除；registry/announcements
+  注释同步。hotmoney.ts 的券商名是龙虎榜席位清洗，**不属此列、保留**。
+账本与已持仓挡不受影响（只吃纸面账本）。1834 测试全绿。

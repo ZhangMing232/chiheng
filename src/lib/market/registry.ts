@@ -192,7 +192,7 @@ export const ENDPOINTS: Endpoint[] = [
       "**覆盖率坑**：只搜 `searchkey=公告` 会漏——实测 2026-11-14 全市场 800 条/8 页，且问询函 16 条标题多不含「公告」；现按 5 个事件类目各查一次、按 totalpages 翻完（announcements.ts:fetchEventStream）",
       "标题会被 `<em>` 逐词切开（如 `<em>问询</em><em>函</em>`）——**只删 `<em>` 不够**、任意标签和 HTML 实体会漏匹配，见 announcements.ts:stripEm；负向词（不减持/解除质押/业绩说明会）先剔除再匹配，见 categoryOf（2026-11-14 实测「不减持公司股票承诺函」曾被误判为减持）",
       "公告**周末也有**（实测 11-14 周六 800 条、11-08 周日 4 条）——**isMarketOpen(day) 按周一~周五判定会漏掉周末全部公告**，见 home-server.mjs:runAnnouncementsFetch 改按自然日跑、补采最近 3 天；原子落盘 tmp+rename，半截 JSON 不当已采集（announcements.ts:saveEventStream）",
-      "下游（2026-11-15 接通）：despair-watch.ts 周报点名立案/问询/减持（**只提示不自动剔除**，观察机制不替人做决定）、regulatory-radar.ts 给异动行挂同期事件标签；11-15 前**落盘后零消费**，见 announcements.ts:loadEventStream 的调用方差异",
+      "下游：regulatory-radar.ts 给异动行挂同期事件标签（despair-watch 周报 2026-12-14 已随绝望篮子删除）；11-15 前**落盘后零消费**，见 announcements.ts:loadEventStream 的调用方差异",
     ],
     fetcher: "announcements.ts:fetchEventStream / scripts/fetch-announcements.ts",
   },
