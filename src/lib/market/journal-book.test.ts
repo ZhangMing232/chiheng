@@ -9,7 +9,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dayReliable, dayReturns, exitFill, liveGate, losingStreak, nthClose, recentMean } from "@/lib/market/journal-book";
+import { dayLocked, dayReliable, dayReturns, exitFill, liveGate, losingStreak, nthClose, recentMean } from "@/lib/market/journal-book";
 
 type Bar = { date: string; h?: number; l?: number; c: number };
 
@@ -96,6 +96,23 @@ test("收盘之后补记的那天不算数", () => {
 test("没有 signalTime 的老数据不擅自丢掉", () => {
   assert.equal(dayReliable({}), true);
   assert.equal(dayReliable({ signalTime: "" }), true);
+});
+
+test("2026-12-15 修：带日期前缀的 signalTime（YYYY-MM-DD HH:MM）同样按时刻判", () => {
+  // 11-15 e68f18e 给 time 加了日期前缀，dayReliable 拿整串比字符串→永远 false，
+  // 11-16 起 18 个交易日被判「收盘后补记」，挑战者判决样本被吞。
+  assert.equal(dayReliable({ signalTime: "2026-12-14 09:30" }), true, "早盘带日期要算可靠");
+  assert.equal(dayReliable({ signalTime: "2026-12-15 11:30" }), true, "盘中带日期要算可靠");
+  assert.equal(dayReliable({ signalTime: "2026-12-14 14:50" }), true);
+  assert.equal(dayReliable({ signalTime: "2026-12-14 15:00" }), false, "收盘后补记仍不算");
+  assert.equal(dayReliable({ signalTime: "2026-09-29 23:48" }), false, "深夜补记仍不算");
+});
+
+test("2026-12-15 修：dayLocked 同样吃两种格式", () => {
+  assert.equal(dayLocked({ signalTime: "2026-12-15 11:30" }), false, "带日期早盘未冻结");
+  assert.equal(dayLocked({ signalTime: "2026-12-15 14:40" }), true, "带日期 14:40 起冻结");
+  assert.equal(dayLocked({ signalTime: "14:40" }), true, "老格式照旧");
+  assert.equal(dayLocked({ signalTime: "2026-12-15 09:30", status: "locked" }), true, "status=locked 优先");
 });
 
 /**

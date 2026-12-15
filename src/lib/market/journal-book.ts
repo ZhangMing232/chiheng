@@ -280,11 +280,27 @@ export function softGate(
   return { ok: true, reason: "" };
 }
 
+/**
+ * 把 signalTime 里的「时:分」抠出来。
+ *
+ * 2026-12-15 修：signalTime 有两种写法——老的 `HH:MM`（补买写账 clockNow）和新的
+ * `YYYY-MM-DD HH:MM`（record-journal 的 time，11-15 e68f18e 为了日志分天加的日期前缀）。
+ * dayReliable/dayLocked 一直拿整串跟 "09:15"/"14:40" 比字符串：带日期前缀的
+ * `"2026-12-14 09:30"` 永远比 `"15:00"` 小→ 11-16 起的 18 个交易日全被当成
+ * 「收盘后补记」跳过，挑战者判决样本被吞（value-stop10 真实 19 笔只算 8 笔），
+ * 策略闸的聚类 t 也少了 18 天。两种格式都取最后 5 个字符，口径统一。
+ */
+function signalClock(signalTime: string | undefined): string {
+  const raw = (signalTime ?? "").trim();
+  if (!raw) return "";
+  return raw.length > 5 ? raw.slice(-5) : raw;
+}
+
 /** 14:40 之后的信号当成当天已经冻结。provisional 表示还在变，不能当买入价。 */
 export function dayLocked(day: { status?: string; signalTime?: string }): boolean {
   if (day.status === "locked") return true;
   if (day.status === "provisional") return false;
-  return (day.signalTime ?? "") >= "14:40";
+  return signalClock(day.signalTime) >= "14:40";
 }
 
 /**
@@ -295,7 +311,7 @@ export function dayLocked(day: { status?: string; signalTime?: string }): boolea
  * 没有 signalTime 的老数据判断不了，先当成可信的，不擅自丢掉。
  */
 export function dayReliable(day: { signalTime?: string }): boolean {
-  const time = day.signalTime ?? "";
+  const time = signalClock(day.signalTime);
   if (!time) return true;
   return time >= "09:15" && time < "15:00";
 }
