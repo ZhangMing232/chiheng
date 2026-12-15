@@ -118,7 +118,7 @@ export function StrategyBoard({
                 >
                   <td className="px-2.5 py-1.5 text-left">
                     <span className="font-medium">{s.name}</span>
-                    <span className="ml-1.5 text-[11px] text-muted">{s.origin}</span>
+                    <span className="ml-1.5 text-[11px] text-muted">{s.origin} · {s.channel}</span>
                   </td>
                   <td data-l="笔数" className={tdClass("px-num")}>{s.n}</td>
                   <td data-l="已平" className={tdClass("px-num")}>{s.closed}</td>

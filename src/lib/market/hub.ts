@@ -1,3 +1,5 @@
+import { channelOf, type Channel } from "./trade-channel.ts";
+
 /**
  * 统一策略视图：一个账本，多种策略（2026-12-11 用户口径）。
  *
@@ -111,6 +113,8 @@ export type StrategyStat = {
   name: string;
   /** 选股规则出处：变体是 challengers.json，母策略是策略本身。 */
   origin: "变体" | "原版";
+  /** 建仓通道（唯一权威 trade-channel.channelOf）——与全量台账的分通道展示一致。 */
+  channel: Channel;
   /** 改了什么参数。 */
   params: string;
   /** challengers.json 的 status（running/rejected/…）；原版为空。 */
@@ -154,7 +158,7 @@ export function buildStrategyBoard(
 ): StrategyStat[] {
   const defById = new Map(variants.map((v) => [v.id, v]));
   const acc = new Map<string, {
-    n: number; closed: number; holding: number; wins: number; cumRet: number; lastDay: string; style: string;
+    n: number; closed: number; holding: number; wins: number; cumRet: number; lastDay: string; style: string; channel: Channel;
   }>();
 
   for (const day of days) {
@@ -162,7 +166,7 @@ export function buildStrategyBoard(
       const id = strategyIdOf(t);
       let a = acc.get(id);
       if (!a) {
-        a = { n: 0, closed: 0, holding: 0, wins: 0, cumRet: 0, lastDay: "", style: t.style ?? "" };
+        a = { n: 0, closed: 0, holding: 0, wins: 0, cumRet: 0, lastDay: "", style: t.style ?? "", channel: channelOf(t) };
         acc.set(id, a);
       }
       a.n++;
@@ -200,6 +204,7 @@ export function buildStrategyBoard(
       id,
       name: def?.name ?? fallbackName,
       origin: isVariant ? "变体" : "原版",
+      channel: a.channel,
       params: def ? paramsOf(def) : "",
       status: def?.status ?? "",
       note: def?.note ?? "",

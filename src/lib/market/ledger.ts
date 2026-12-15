@@ -17,18 +17,9 @@
 import { rowReturn } from "@/lib/market/positions";
 import type { PaperDay, PaperTrade } from "@/lib/paper";
 
-/** 检查方法（通道）：账本里四种互斥来源。 */
-export type Channel = "现役" | "挑战者" | "深扫" | "前瞻";
-
-export const CHANNEL_ORDER: Channel[] = ["现役", "挑战者", "深扫", "前瞻"];
-
-/** 从 variant / deepScan 推这一笔走的哪条管道。口径与 record-journal.ts 的建仓入口一一对应。 */
-export function channelOf(t: Pick<PaperTrade, "variant" | "deepScan">): Channel {
-  if (t.variant === "foresight") return "前瞻";
-  if (t.deepScan) return "深扫";
-  if (t.variant) return "挑战者";
-  return "现役";
-}
+// 通道分类的唯一权威在 trade-channel.ts（任务书 005-④），这里 re-export 保住老导入路径。
+export { channelOf, CHANNEL_ORDER, type Channel } from "./trade-channel.ts";
+import { channelOf, type Channel } from "./trade-channel.ts";
 
 export const EXIT_REASON_LABEL: Record<string, string> = {
   stop: "止损",

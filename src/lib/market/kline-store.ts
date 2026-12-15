@@ -4,7 +4,7 @@
  *
  * 你需要知道的：
  * - **前复权**（adjust: qfq）。技术指标要的是价格序列连续，除权跳空会把
- *   MACD/KDJ/BOLL 全扭曲。注意这跟「结算用不复权、回测用 qfq」不是一回事——
+ *   MACD/KDJ/BOLL 全扭曲。注意：ADJUSTMENT_RULE 规定结算与收益回测一律用不复权（fqt=0）；这里 qfq 只服务于技术指标连续序列，绝不进入收益计算——
  *   这里是技术指标专用口径，见 scripts/fetch-kline.py 头注释。
  * - data/ 不在 git，读不到就是没有，返回 null 让调用方写缺口。
  */
