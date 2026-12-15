@@ -150,3 +150,15 @@ test("未登记的变体不查母策略名单，按账本活跃度判", () => {
   const s = buildLifecycle(days, []).find((r) => r.id === "rebound-hold12")!;
   assert.equal(s.state, "运行中", "账本近期在下单就是运行中，不因母策略淘汰被连坐");
 });
+
+
+test("2026-12-15：promoted 变体是仍在运行的独立策略（不是历史）", () => {
+  const days = [
+    day("2026-12-10", [{ code: "1", name: "a", entry: 10, exit: null, style: "value", variant: "value-stop10" }]),
+    day("2026-12-11", [{ code: "2", name: "b", entry: 10, exit: null, style: "value" }]),
+  ];
+  const variants: VariantDef[] = [{ id: "value-stop10", style: "value", name: "低估值·止损放宽", status: "promoted", stopPct: 10 }];
+  const s = buildLifecycle(days, variants).find((r) => r.id === "value-stop10")!;
+  assert.equal(s.state, "运行中", "promoted 的独立策略仍在建仓，应算运行中");
+  assert.equal(s.configStatus, "promoted");
+});

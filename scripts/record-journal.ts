@@ -38,6 +38,7 @@ import { evaluateGate, readStrategyGates, writeStrategyGates, readBacktestVerdic
 import {
   appendChampionLog,
   bucketReturns,
+  isTradingChallenger,
   judgeChallenger,
   loadChallengerRule,
   readChallengers,
@@ -465,7 +466,9 @@ for (const [style, id] of Object.entries(champions)) {
   const promoted = chalFile.list.find((item) => item.id === id);
   if (promoted) championParams.set(style, promoted);
 }
-let runningChallengers = chalFile.list.filter((item) => item.status === "running");
+// 2026-12-15：promoted 变体继续独立建仓（转正=自己通过验证，不是消失）。
+// 判决循环仍只判 running（见下面 chal.status !== "running" 过滤），避免重复判决。
+let runningChallengers = chalFile.list.filter(isTradingChallenger);
 // 判决规则从数据文件读（代码默认 ← data/challenger-rule.json 覆盖），不再写死在代码。
 // 每轮只读一次：优化循环改了规则文件，下一轮记账就用到新值。
 const challengerRule = await loadChallengerRule();
@@ -629,11 +632,10 @@ if (phase.date) {
       }
       const name = STYLES.find((item) => item.id === chal.style)?.name ?? chal.style;
       if (decision.action === "promote") {
-        const from = champions[chal.style] ?? "champion";
-        champions[chal.style] = chal.id;
-        championParams.set(chal.style, chal);
-        await writeChampions(champions);
-        await appendChampionLog({ at: Date.now(), style: chal.style, from, to: chal.id, reason: decision.reason });
+        // 2026-12-15 口径修正：变体是独立策略，转正只代表它自己通过 Welch 验证——
+        // 不再把它的参数写进母策略 champions[style]（那是母子挂钩），它自己继续用
+        // 自己的参数独立建仓。留档仍写 champion-log 供审计。
+        await appendChampionLog({ at: Date.now(), style: chal.style, from: "challenger", to: chal.id, reason: decision.reason });
       }
       // 分层留痕（DECISIONS #4 方案 D）：深扫样本混在主样本里攒判决，判决落地时
       // 必须说明含几笔，事后才能按层拆开复核归因。
@@ -643,7 +645,7 @@ if (phase.date) {
       const deepNote = deepCount > 0 ? `（样本含深扫 ${deepCount} 笔）` : "";
       const label =
         decision.action === "promote"
-          ? `参数转正：${chal.name} 成为 ${name} 的新冠军`
+          ? `转正通过：${chal.name}（独立策略·${name}系）`
           : decision.action === "reject"
             ? `挑战者淘汰：${chal.name}`
             : `挑战者停跑：${chal.name}`;
@@ -678,7 +680,7 @@ if (phase.date) {
     }
     if (chalChanged) {
       await writeChallengers(chalFile);
-      runningChallengers = chalFile.list.filter((item) => item.status === "running");
+      runningChallengers = chalFile.list.filter(isTradingChallenger);
     }
   }
 }

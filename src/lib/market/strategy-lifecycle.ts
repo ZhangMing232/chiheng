@@ -141,6 +141,12 @@ export function buildLifecycle(
     } else if (configStatus === "running") {
       state = activeLately ? "运行中" : "空转";
       basis = activeLately ? "challengers.json 标 running，且近期有下单" : "challengers.json 标 running，但近期账本无新开仓";
+    } else if (configStatus === "promoted") {
+      // 2026-12-15：转正 = 自己通过 Welch 验证，继续作为独立策略建仓，不消失、不接管母策略。
+      state = activeLately ? "运行中" : "空转";
+      basis = activeLately
+        ? "已转正的独立策略（challengers.json 标 promoted），近期有下单"
+        : "已转正的独立策略（promoted），但近期账本无新开仓";
     } else if (!mother && activeLately) {
       // 未登记的变体（challengers.json 里没有）：**账本在真下单就是运行中**。
       // 不能因为「没配置」就判已停——下单是事实，配置缺失只是记录不全。

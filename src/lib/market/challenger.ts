@@ -100,6 +100,20 @@ export type Challenger = {
   source?: "ai" | "manual";
 };
 
+/**
+ * 这个变体是否仍在独立建仓。
+ *
+ * 2026-12-15 口径修正：变体是独立策略，转正（status="promoted"）只代表它自己
+ * 通过了 Welch 验证，不代表它该消失。原来 promoted 被 runningChallengers 过滤掉，
+ * 转正后反而停止建仓、其参数还被写进母策略 champions（母子挂钩）——两步都违反
+ * 「变体是独立个体，母体和它没关系」。
+ * 现在：running 与 promoted 都继续独立建仓（各用自己参数），判决循环仍只判 running，
+ * 避免 promoted 被反复判决。
+ */
+export function isTradingChallenger(c: Pick<Challenger, "status">): boolean {
+  return c.status === "running" || c.status === "promoted";
+}
+
 export type ChallengersFile = { list: Challenger[] };
 /** 每套策略当前生效的参数版本。"champion" = 代码里的默认参数。 */
 export type ChampionsFile = Record<string, string>;

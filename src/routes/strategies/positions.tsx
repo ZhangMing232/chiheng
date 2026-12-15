@@ -296,7 +296,7 @@ function ChallengerPanel({
   rule: { minTrades: number; promoteT: number; rejectT: number } | null;
 }) {
   const styleName = (id: string) => STYLES.find((s) => s.id === id)?.name ?? id;
-  const runningCount = list.filter((c) => c.status === "running").length;
+  const runningCount = list.filter((c) => c.status === "running" || c.status === "promoted").length;
   // 失效的（已淘汰/停跑）不和在跑的混排——用户 2026-10-16：失效的东西单独放。
   const alive = list.filter((c) => c.status === "running" || c.status === "promoted");
   const dead = list.filter((c) => c.status === "rejected" || c.status === "inconclusive");
@@ -727,7 +727,8 @@ function Positions() {
   // ── 页头装饰用：未平仓笔数（从本页已有的 rows 算，不额外拉接口）──
   const openCount = rows.filter((row) => row.exit == null).length;
   // 在跑的挑战者（status === "running"）。promoted/rejected 是历史，不算"在跑"。
-  const runningChals = chal.filter((c) => c.status === "running");
+  // 2026-12-15：promoted 的变体仍独立建仓，也是在跑策略（不是历史）。
+  const runningChals = chal.filter((c) => c.status === "running" || c.status === "promoted");
 
   // 组合体检的输入：现价查询、按开仓日排的合计盈亏（null 天剔除，旧在前）。
   const priceOf = useMemo(() => {

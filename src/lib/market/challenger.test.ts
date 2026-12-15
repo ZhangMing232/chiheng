@@ -8,7 +8,7 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bucketReturns, CHALLENGER_RULE, judgeChallenger, welchT, retireDeadFamilyChallengers } from "@/lib/market/challenger";
+import { bucketReturns, CHALLENGER_RULE, isTradingChallenger, judgeChallenger, welchT, retireDeadFamilyChallengers } from "@/lib/market/challenger";
 
 /** 交替骨架：均值≈mean、样本标准差≈sd 的 n 笔收益。 */
 function makeRets(n: number, mean: number, sd: number): number[] {
@@ -180,4 +180,13 @@ test("bucketReturns：since 过滤掉解冻前的平仓，不传=旧行为", () 
   const since = bucketReturns(days as never, "2026-11-17");
   assert.equal(since.get("rebound:rebound-hold12")!.length, 1, "解冻前的旧笔被过滤");
   assert.equal(since.get("rebound:rebound-hold12")![0] > 0, true, "留下的是解冻后的 +20%");
+});
+
+
+test("2026-12-15：转正的变体仍独立建仓（promoted 不算历史）", () => {
+  // 变体是独立策略：转正 = 自己通过 Welch 验证，不是消失、也不是接管母策略。
+  assert.equal(isTradingChallenger({ status: "running" }), true);
+  assert.equal(isTradingChallenger({ status: "promoted" }), true, "promoted 继续独立建仓");
+  assert.equal(isTradingChallenger({ status: "rejected" }), false);
+  assert.equal(isTradingChallenger({ status: "inconclusive" }), false);
 });

@@ -330,7 +330,7 @@ export function FactorLoopPanels() {
   };
 
   const styleName = (id: string) => STYLES.find((s) => s.id === id)?.name ?? id;
-  const runningCount = chal.filter((c) => c.status === "running").length;
+  const runningCount = chal.filter((c) => c.status === "running" || c.status === "promoted").length;
 
   return (
     <div className="space-y-3">
@@ -444,7 +444,7 @@ export function FactorLoopPanels() {
                 const st = CHAL_STATUS[c.status] ?? { label: String(c.status), className: "text-muted" };
                 const smp = samples[c.id];
                 const open = openByStyle[c.style] ?? 0;
-                const poolFull = c.status === "running" && open >= MAX_POSITIONS_DEFAULT;
+                const poolFull = (c.status === "running" || c.status === "promoted") && open >= MAX_POSITIONS_DEFAULT;
                 return (
                   <li key={c.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
                     <span className={`shrink-0 ${st.className}`}>{st.label}</span>
