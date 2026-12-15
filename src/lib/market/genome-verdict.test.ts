@@ -234,3 +234,19 @@ test("判决段幂等：跑第二次判决不重复堆 note（每日刷新会天
   assert.equal(count, 1, "判决段只能有一段，不能每天追加一段");
   assert.match(twice[0].note ?? "", /^AI 提议：原始理由｜判决 2026-11-06/);
 });
+
+
+test("2026-12-15：verdict 记录胜率/平均收益/跑赢基准率（只记录，不改判决门槛）", async () => {
+  const { verdictFromTrades } = await import("./genome-verdict.ts");
+  const rows = [
+    { ret: 0.05, bench: 0.01, exitDate: "2026-01-05" },
+    { ret: -0.02, bench: 0.01, exitDate: "2026-01-06" },
+    { ret: 0.03, bench: 0.01, exitDate: "2026-01-07" },
+    { ret: 0.04, bench: 0.01, exitDate: "2026-01-08" },
+  ];
+  const v = verdictFromTrades(rows);
+  assert.equal(v.trades, 4);
+  assert.ok(Math.abs((v.winRate as number) - 0.75) < 1e-9, "3 正 1 负 = 75%");
+  assert.ok(Math.abs((v.avgRetPct as number) - ((0.05 - 0.02 + 0.03 + 0.04) / 4) * 100) < 1e-9, "平均收益%");
+  assert.ok(Math.abs((v.beatRate as number) - 0.75) < 1e-9, "3 笔 ret>bench");
+});

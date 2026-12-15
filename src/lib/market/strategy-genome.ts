@@ -67,6 +67,10 @@ export type GenomeCandidate = StrategySpec & {
     excessPp: number | null;
     clusteredT: number | null;
     halvesSameSign: boolean | null;
+    /** 胜率、平均收益、跑赢基准率（只记录展示，不参与判决）。 */
+    winRate?: number | null;
+    avgRetPct?: number | null;
+    beatRate?: number | null;
     reason: string;
   };
   note?: string;

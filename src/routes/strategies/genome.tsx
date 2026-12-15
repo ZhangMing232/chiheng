@@ -222,6 +222,18 @@ function CandidateCard({ c }: { c: GenomeCandidate }) {
               <span className="text-muted">前后半段 </span>
               <span>{v.halvesSameSign == null ? "没算" : v.halvesSameSign ? "同向" : "翻脸"}</span>
             </div>
+            <div>
+              <span className="text-muted">胜率 </span>
+              <span className="tabular-nums">{v.winRate == null ? "—" : `${(v.winRate * 100).toFixed(1)}%`}</span>
+            </div>
+            <div>
+              <span className="text-muted">平均收益 </span>
+              <span className="tabular-nums">{v.avgRetPct == null ? "—" : `${v.avgRetPct >= 0 ? "+" : ""}${v.avgRetPct.toFixed(2)}%`}</span>
+            </div>
+            <div>
+              <span className="text-muted">跑赢基准 </span>
+              <span className="tabular-nums">{v.beatRate == null ? "—" : `${(v.beatRate * 100).toFixed(1)}%`}</span>
+            </div>
           </div>
           <p className="mt-1.5 text-[12px] text-muted">{v.reason}</p>
         </div>

@@ -105,12 +105,23 @@ export function halvesSameSignOf(trades: VerdictTrade[]): boolean | null {
 /** 从逐笔明细造出判决输入（跑成了、有多少笔、超额多少、信噪比多少、前后同不同向）。 */
 export function verdictFromTrades(trades: VerdictTrade[]): GenomeVerdictInput {
   const s = clusterTOf(trades);
+  const usable = trades.filter((t) => typeof t.ret === "number" && typeof t.bench === "number");
+  const n = usable.length;
+  const rets = usable.map((t) => t.ret as number);
+  // 胜率 / 平均收益 / 跑赢基准率 —— 用户口径「找到胜率最高最能赚钱的」的两个直接指标。
+  // 判决门槛不变（仍是 |t|≥2 + 前后同向 + 超额>0）；这两个只记录供排序/展示。
+  const winRate = n > 0 ? rets.filter((r) => r > 0).length / n : null;
+  const avgRetPct = n > 0 ? (rets.reduce((a, v) => a + v, 0) / n) * 100 : null;
+  const beatRate = n > 0 ? usable.filter((t) => (t.ret as number) - (t.bench as number) > 0).length / n : null;
   return {
     ran: true,
-    trades: trades.filter((t) => typeof t.ret === "number" && typeof t.bench === "number").length,
+    trades: n,
     excessPp: s ? s.excess * 100 : null,
     clusteredT: s ? s.clusterT : null,
     halvesSameSign: halvesSameSignOf(trades),
+    winRate,
+    avgRetPct,
+    beatRate,
   };
 }
 /** 判决所需的最小成交笔数。低于这个数不判生死，只说「还没结论」。 */
@@ -130,6 +141,12 @@ export type GenomeVerdictInput = {
   clusteredT: number | null;
   /** 前后半段是否同向。null = 还没算（不算前后不同向）。 */
   halvesSameSign: boolean | null;
+  /** 胜率（收益 > 0 的笔数占比）。只记录，不参与判决。 */
+  winRate?: number | null;
+  /** 单笔平均收益（%，已扣费）。只记录，不参与判决。 */
+  avgRetPct?: number | null;
+  /** 跑赢基准率（ret > bench 的笔数占比）。只记录，不参与判决。 */
+  beatRate?: number | null;
   /** 附注（原样落盘，给人看）。 */
   note?: string;
 };
@@ -291,6 +308,9 @@ export function applyGenomeVerdict(
         excessPp: v.excessPp,
         clusteredT: v.clusteredT,
         halvesSameSign: v.halvesSameSign,
+        winRate: v.winRate ?? null,
+        avgRetPct: v.avgRetPct ?? null,
+        beatRate: v.beatRate ?? null,
         reason: outcome.reason,
       },
     };
