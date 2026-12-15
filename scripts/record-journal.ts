@@ -558,7 +558,9 @@ if (phase.date) {
       const v = backtestVerdicts[style];
       if (!v || typeof v.clusterT !== "number") continue;
       if (v.clusterT > STRATEGY_GATE.disableT) continue;
-      const reason = `全池回测信噪比=${v.clusterT.toFixed(2)} ≤ ${STRATEGY_GATE.disableT}（${v.n} 笔 / ${v.days} 天），策略无 alpha`;
+      // gate reason 的唯一出处（任务书 005-②）：由 verdict 数字派生，禁止手写。
+      const { gateReasonOf } = await import("../src/lib/market/verdict-gate-sync.ts");
+      const reason = gateReasonOf(style, v, STRATEGY_GATE.disableT);
       strategyGates[style] = { state: "disabled", since: phase.date, cooldownDays: STRATEGY_GATE.cooldownDays, strikes: 1, reason };
       gatesChanged = true;
       gateDisabled.add(style);
