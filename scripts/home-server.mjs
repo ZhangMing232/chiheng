@@ -17,6 +17,44 @@ import { fileURLToPath } from "node:url";
 
 // 日志前缀带完整日期（2026-11-15 补）：serve.log 跨天追加写，旧格式只有 HH:MM 或
 // 无前缀，几万行叠一起分不清哪天。统一给本进程自己的 console 输出加上海日期。
+
+// ── 定点清理基础设施（2026-12-15 任务书 007）──────────────────────
+// 原来 shutdown 只 clear 了 11 个定时器，漏了 21 个；退出窗口内定时回调还会继续
+// spawn 子进程。现在所有 setInterval 走 every() 进注册表，所有 spawn 走 spawnT()
+// 进子进程表——shutdown 一次清全部、等在飞子进程退出、闸住后续 spawn。
+
+/** 上海时间当天 YYYY-MM-DD（不依赖主机时区）。 */
+function shDay(now = new Date()) {
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+}
+/** 上海时间的分钟数 0~1439（不依赖主机时区）。 */
+function shMinutes(now = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(now);
+  const h = Number(parts.find((p) => p.type === "hour")?.value ?? 0);
+  const m = Number(parts.find((p) => p.type === "minute")?.value ?? 0);
+  return h * 60 + m;
+}
+
+let shuttingDown = false;
+const _timers = new Set();
+function every(fn, ms) {
+  const t = setInterval(fn, ms);
+  _timers.add(t);
+  return t;
+}
+const _children = new Set();
+function spawnT(...args) {
+  if (shuttingDown) {
+    // 已经进入退出流程：不许再起新子进程（返回一个哑对象，调用方的 .on() 安全空转）。
+    return { on() {}, once() {}, kill() {}, stdout: null, stderr: null, pid: undefined };
+  }
+  const child = spawn(...args);
+  _children.add(child);
+  child.once("exit", () => _children.delete(child));
+  child.once("error", () => _children.delete(child));
+  return child;
+}
+
 const logPrefix = () => `[${new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10)} ${new Date().toLocaleTimeString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit" })}]`;
 const rawLog = console.log.bind(console);
 const rawError = console.error.bind(console);
@@ -119,7 +157,7 @@ function record() {
   // 各自把同一只股票再记一遍（读-改-写竞争）。
   if (recording) return;
   recording = true;
-  const child = spawn(process.execPath, ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/record-journal.ts"], {
+  const child = spawnT(process.execPath, ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/record-journal.ts"], {
     stdio: "inherit",
   });
   child.on("exit", (code) => {
@@ -129,7 +167,7 @@ function record() {
 }
 
 record();
-const timer = setInterval(record, 60_000);
+every(record, 60_000);
 
 /**
  * 收盘后自选告警（A4 编排层）。
@@ -144,13 +182,13 @@ const timer = setInterval(record, 60_000);
  */
 let alertRanDay = "";
 function runAlerts() {
-  const day = new Date().toLocaleDateString("sv-SE"); // YYYY-MM-DD 本地日期
+  const day = shDay(); // YYYY-MM-DD 本地日期
   if (alertRanDay === day) return; // 一天一次
   if (!isMarketOpen(day)) return; // 周末/假日休市，告警不跑
-  const hour = new Date().getHours();
+  const hour = Math.floor(shMinutes() / 60);
   if (hour < 15) return; // 没到收盘后不跑（告警是收盘核对）
   alertRanDay = day;
-  const child = spawn(
+  const child = spawnT(
     process.execPath,
     ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/run-alerts.ts"],
     { stdio: "inherit" },
@@ -160,7 +198,7 @@ function runAlerts() {
   });
 }
 runAlerts();
-const alertTimer = setInterval(runAlerts, 60_000);
+every(runAlerts, 60_000);
 
 /**
  * 每日信号：收盘后生成候选 → 竞价后审核 → 页面可见。
@@ -197,14 +235,15 @@ function readSignalField(file, field) {
  * 重启后即使重跑一次，也只是一轮轻量的「读文件比日期」no-op，不会重复拉数据。
  */
 function runKlineRefresh() {
-  const day = new Date().toLocaleDateString("sv-SE");
+  const day = shDay();
   if (klineRefreshRanDay === day) return;
   if (!isMarketOpen(day)) return; // 休市不刷（没有新 K 线）
-  const hour = new Date().getHours();
-  const min = new Date().getMinutes();
+  const _m = shMinutes();
+  const hour = Math.floor(_m / 60);
+  const min = _m % 60;
   if (hour < 15 || (hour === 15 && min < 10)) return; // 15:10 后
   klineRefreshRanDay = day;
-  const child = spawn(
+  const child = spawnT(
     process.execPath,
     ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/refresh-kline.ts"],
     { stdio: "inherit" },
@@ -220,14 +259,15 @@ function runKlineRefresh() {
  * 幂等：跑失败保留上一份判决文件。
  */
 function runStrategyVerdict() {
-  const day = new Date().toLocaleDateString("sv-SE");
+  const day = shDay();
   if (strategyVerdictRanDay === day) return;
   if (!isMarketOpen(day)) return; // 休市不跑回测（数据没变）
-  const hour = new Date().getHours();
-  const min = new Date().getMinutes();
+  const _m = shMinutes();
+  const hour = Math.floor(_m / 60);
+  const min = _m % 60;
   if (hour < 15 || (hour === 15 && min < 15)) return; // 15:15 后
   strategyVerdictRanDay = day;
-  const child = spawn(
+  const child = spawnT(
     process.execPath,
     ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/strategy-verdict.ts"],
     { stdio: "inherit" },
@@ -238,11 +278,12 @@ function runStrategyVerdict() {
 }
 
 function runSignalGen() {
-  const day = new Date().toLocaleDateString("sv-SE");
+  const day = shDay();
   if (signalGenRanDay === day) return;
   if (!isMarketOpen(day)) return; // 休市不生成信号
-  const hour = new Date().getHours();
-  const min = new Date().getMinutes();
+  const _m = shMinutes();
+  const hour = Math.floor(_m / 60);
+  const min = _m % 60;
   if (hour < 15 || (hour === 15 && min < 30)) return; // 15:30 后跑，等 15:10 的 K 线刷新完成
   // 跨重启去重：今天已经写过候选文件就别再扫一遍（否则每重启一次多推一条）
   if (readSignalField("candidates.json", "date") === day) {
@@ -250,7 +291,7 @@ function runSignalGen() {
     return;
   }
   signalGenRanDay = day;
-  const child = spawn(
+  const child = spawnT(
     process.execPath,
     ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/generate-signals.ts"],
     { stdio: "inherit" },
@@ -269,12 +310,13 @@ function runSignalGen() {
 let signalReviewRunning = false;
 
 function runSignalReview() {
-  const day = new Date().toLocaleDateString("sv-SE");
+  const day = shDay();
   if (signalReviewRanDay === day || signalReviewRunning) return;
   if (!isMarketOpen(day)) return; // 休市无竞价，不审核
   const now = new Date();
-  const hour = now.getHours();
-  const min = now.getMinutes();
+  const _m = shMinutes(now);
+  const hour = Math.floor(_m / 60);
+  const min = _m % 60;
   // 只在 9:26~11:59 之间跑。
   // 早于 9:26：集合竞价还没出清，腾讯快照的「开盘价」要么是 0 要么是昨开，
   //   写进 reviewed.json 就是脏判决（而且旧标记会挡住当天补跑）。
@@ -288,7 +330,7 @@ function runSignalReview() {
     return;
   }
   signalReviewRunning = true;
-  const child = spawn(
+  const child = spawnT(
     process.execPath,
     ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/review-auction.ts"],
     { stdio: "inherit" },
@@ -310,14 +352,15 @@ function runSignalReview() {
 let pushBuysRunning = false;
 function runPushBuys() {
   if (pushBuysRunning) return;
-  const day = new Date().toLocaleDateString("sv-SE");
+  const day = shDay();
   if (!isMarketOpen(day)) return;
   const now = new Date();
-  const hour = now.getHours();
-  const min = now.getMinutes();
+  const _m = shMinutes(now);
+  const hour = Math.floor(_m / 60);
+  const min = _m % 60;
   if (hour < 9 || (hour === 9 && min < 26) || hour >= 12) return; // 9:26~12:00
   pushBuysRunning = true;
-  const child = spawn(
+  const child = spawnT(
     process.execPath,
     ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/push-buys.ts"],
     { stdio: "inherit" },
@@ -328,19 +371,19 @@ function runPushBuys() {
     if (code) console.error(`买单推送失败（exit ${code}），下个 tick 重试`);
   });
 }
-const pushBuysTimer = setInterval(runPushBuys, 60_000);
+every(runPushBuys, 60_000);
 
 // ── 盘中无新仓说明推送（2026-12-15 任务书 003）：10:30 仍无新仓时说清挂单状态。
 // 脚本内部卡 10:30~11:30 窗口 + stamp 每日一条，这里只管每分钟拉起（失败下轮重试）。
 let pushNoOpenRunning = false;
 function runPushNoOpen() {
   if (pushNoOpenRunning) return;
-  const day = new Date().toLocaleDateString("sv-SE");
+  const day = shDay();
   if (!isMarketOpen(day)) return;
-  const hour = new Date().getHours();
+  const hour = Math.floor(shMinutes() / 60);
   if (hour < 10 || hour > 11) return; // 脚本再精确卡 10:30~11:30
   pushNoOpenRunning = true;
-  const child = spawn(
+  const child = spawnT(
     process.execPath,
     ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/push-no-open.ts"],
     { stdio: "inherit" },
@@ -351,15 +394,15 @@ function runPushNoOpen() {
     if (code) console.error(`无新仓说明推送失败（exit ${code}），下个 tick 重试`);
   });
 }
-const pushNoOpenTimer = setInterval(runPushNoOpen, 60_000);
+every(runPushNoOpen, 60_000);
 
 // ── 信号跟踪：每天收盘后（15:10）跑，拉昨日信号的次日涨跌
 let signalTrackRanDay = "";
 function runSignalTrack() {
-  const day = new Date().toLocaleDateString("sv-SE");
+  const day = shDay();
   if (signalTrackRanDay === day) return;
   if (!isMarketOpen(day)) return; // 休市无次日涨跌，不跟踪
-  const hour = new Date().getHours();
+  const hour = Math.floor(shMinutes() / 60);
   if (hour < 15) return;
   // 跨重启去重：trackedDate 是今天、且信号日不是今天 = 今天已经跟踪过了。
   // 两个条件都要（只看 trackedDate 会把「同日比较」那种脏数据也当成已完成）。
@@ -370,7 +413,7 @@ function runSignalTrack() {
     return;
   }
   signalTrackRanDay = day;
-  const child = spawn(
+  const child = spawnT(
     process.execPath,
     ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/track-signals.ts"],
     { stdio: "inherit" },
@@ -386,14 +429,15 @@ function runSignalTrack() {
 // 形态台账读这些截面补最近日期，避免 kline 缓存「攒够 800 根就再也不更新」的滞后。
 let tdxDailyRanDay = "";
 function runTdxDaily() {
-  const day = new Date().toLocaleDateString("sv-SE");
+  const day = shDay();
   if (tdxDailyRanDay === day) return;
   if (!isMarketOpen(day)) return;
-  const hour = new Date().getHours();
-  const min = new Date().getMinutes();
+  const _m = shMinutes();
+  const hour = Math.floor(_m / 60);
+  const min = _m % 60;
   if (hour < 15 || (hour === 15 && min < 12)) return;
   tdxDailyRanDay = day;
-  const child = spawn("python3", ["scripts/fetch-tdx-package.py", "--back", "2"], { stdio: "inherit" });
+  const child = spawnT("python3", ["scripts/fetch-tdx-package.py", "--back", "2"], { stdio: "inherit" });
   child.on("exit", (code) => {
     if (code) console.error("通达信盘后包没补成，形态台账会退回旧缓存（覆盖度会如实写进产出）");
   });
@@ -409,10 +453,10 @@ function runTdxDaily() {
 let lastIntradayAt = 0;
 let intradayRunning = false;
 function runIntradayPools() {
-  const day = new Date().toLocaleDateString("sv-SE");
+  const day = shDay();
   if (!isMarketOpen(day)) return;
   const now = new Date();
-  const hm = now.getHours() * 60 + now.getMinutes();
+  const hm = shMinutes(now);
   const inSession = (hm >= 9 * 60 + 30 && hm <= 11 * 60 + 30) || (hm >= 13 * 60 && hm < 15 * 60);
   if (!inSession) return;
   if (Date.now() - lastIntradayAt < 3 * 60_000) return;
@@ -420,7 +464,7 @@ function runIntradayPools() {
   if (intradayRunning) return;
   lastIntradayAt = Date.now();
   intradayRunning = true;
-  const child = spawn(
+  const child = spawnT(
     process.execPath,
     ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/capture-intraday-pools.ts"],
     { stdio: "inherit" },
@@ -435,16 +479,18 @@ function runIntradayPools() {
 // ── 盘中打板扫描（2026-11-18）：读盘中涨停池，筛「封死无炸板+封单≥0.3亿」实时推送。
 // 回测958笔 +1.52%/笔 胜率57.9% t=11.5（scripts/daban.ts）。盘中每3分钟一次，stamp防重。
 let dabanScanRunning = false;
+// 已停用（2026-12-14 判决下线）。函数保留备查。
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 function runDabanScan() {
   if (dabanScanRunning) return;
-  const day = new Date().toLocaleDateString("sv-SE");
+  const day = shDay();
   if (!isMarketOpen(day)) return;
   const now = new Date();
-  const hm = now.getHours() * 60 + now.getMinutes();
+  const hm = shMinutes(now);
   const inSession = (hm >= 9 * 60 + 30 && hm <= 11 * 60 + 30) || (hm >= 13 * 60 && hm < 15 * 60);
   if (!inSession) return;
   dabanScanRunning = true;
-  const child = spawn(
+  const child = spawnT(
     process.execPath,
     ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/daban-scan.ts"],
     { stdio: "inherit" },
@@ -463,11 +509,12 @@ function runDabanScan() {
 // 跨重启去重：当日归档若已是 sealed=true 就跳过；盘中采的 sealed=false 收盘后重采覆盖。
 let marketSnapshotRanDay = "";
 function runMarketSnapshot() {
-  const day = new Date().toLocaleDateString("sv-SE");
+  const day = shDay();
   if (marketSnapshotRanDay === day) return;
   if (!isMarketOpen(day)) return;
-  const hour = new Date().getHours();
-  const min = new Date().getMinutes();
+  const _m = shMinutes();
+  const hour = Math.floor(_m / 60);
+  const min = _m % 60;
   if (hour < 15 || (hour === 15 && min < 12)) return;
   try {
     const archive = join(ROOT, "data", "history", "limit-pools", `${day}.json`);
@@ -482,7 +529,7 @@ function runMarketSnapshot() {
     // 归档读不懂就正常重采，不静默跳过
   }
   marketSnapshotRanDay = day;
-  const child = spawn(
+  const child = spawnT(
     process.execPath,
     ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/capture-market-snapshot.ts"],
     { stdio: "inherit" },
@@ -517,7 +564,7 @@ function runAfterSnapshot() {
   ];
   const next = (i) => {
     if (i >= steps.length) return;
-    const c = spawn(process.execPath, ["--experimental-strip-types", "--import", "./scripts/alias.mjs", steps[i]], {
+    const c = spawnT(process.execPath, ["--experimental-strip-types", "--import", "./scripts/alias.mjs", steps[i]], {
       stdio: "inherit",
     });
     c.on("exit", (code) => {
@@ -539,14 +586,14 @@ function runAfterSnapshot() {
 // 早上看的时候正好要下单。过了 9:30 就不发了——发出来也来不及下单。
 let forecastMorningDay = "";
 function runForecastMorning() {
-  const day = new Date().toLocaleDateString("sv-SE");
+  const day = shDay();
   if (forecastMorningDay === day) return;
   if (!isMarketOpen(day)) return;
   const now = new Date();
-  const hm = now.getHours() * 60 + now.getMinutes();
+  const hm = shMinutes(now);
   if (hm < 9 * 60 + 20 || hm > 9 * 60 + 30) return;
   forecastMorningDay = day;
-  const child = spawn(
+  const child = spawnT(
     process.execPath,
     ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/forecast.ts", "--push-morning"],
     { stdio: "inherit" },
@@ -563,17 +610,17 @@ function runForecastMorning() {
 // 明明 9:30 就该买了、价也已经有了，页面却说不知道。
 let forecastLiveStamp = "";
 function runForecastLive() {
-  const day = new Date().toLocaleDateString("sv-SE");
+  const day = shDay();
   if (!isMarketOpen(day)) return;
   const now = new Date();
-  const hm = now.getHours() * 60 + now.getMinutes();
+  const hm = shMinutes(now);
   if (hm < 9 * 60 + 35) return; // 开盘前拿不到今日开盘价
   if (hm > 15 * 60 + 5) return; // 收盘后交给 forecast.ts 真结算
-  if (now.getMinutes() % 10 !== 0) return; // 每 10 分钟一次
-  const stamp = `${day} ${now.getHours()}:${now.getMinutes()}`;
+  if (shMinutes(now) % 10 !== 0) return; // 每 10 分钟一次
+  const stamp = `${day} ${Math.floor(shMinutes(now) / 60)}:${String(shMinutes(now) % 60).padStart(2, "0")}`;
   if (forecastLiveStamp === stamp) return;
   forecastLiveStamp = stamp;
-  const child = spawn(
+  const child = spawnT(
     process.execPath,
     ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/forecast-live.ts"],
     { stdio: "inherit" },
@@ -586,14 +633,15 @@ function runForecastLive() {
 // ── 题材轮动：收盘后 15:15 算（快照 15:12 之后）——从 K 线算题材动量+轮动方向，自算零外部源──
 let rotationRanDay = "";
 function runThemeRotation() {
-  const day = new Date().toLocaleDateString("sv-SE");
+  const day = shDay();
   if (rotationRanDay === day) return;
   if (!isMarketOpen(day)) return;
-  const hour = new Date().getHours();
-  const min = new Date().getMinutes();
+  const _m = shMinutes();
+  const hour = Math.floor(_m / 60);
+  const min = _m % 60;
   if (hour < 15 || (hour === 15 && min < 15)) return;
   rotationRanDay = day;
-  const child = spawn(
+  const child = spawnT(
     process.execPath,
     ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/theme-rotation.ts"],
     { stdio: "inherit" },
@@ -606,14 +654,15 @@ function runThemeRotation() {
 // ── 市场情报：收盘后 15:30 采（新闻解读→题材→个股传导，转发弈盘 hotspot 公开接口）──
 let marketIntelRanDay = "";
 function runMarketIntel() {
-  const day = new Date().toLocaleDateString("sv-SE");
+  const day = shDay();
   if (marketIntelRanDay === day) return;
   if (!isMarketOpen(day)) return;
-  const hour = new Date().getHours();
-  const min = new Date().getMinutes();
+  const _m = shMinutes();
+  const hour = Math.floor(_m / 60);
+  const min = _m % 60;
   if (hour < 15 || (hour === 15 && min < 30)) return;
   marketIntelRanDay = day;
-  const child = spawn(
+  const child = spawnT(
     process.execPath,
     ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/fetch-market-intel.ts"],
     { stdio: "inherit" },
@@ -627,15 +676,15 @@ function runMarketIntel() {
 // 页面 getHotMoney 是现拉缓存的，这里是补历史归档（回测用）。去重看当日文件是否已落。
 let hotmoneyRanDay = "";
 function runHotmoneyFetch() {
-  const day = new Date().toLocaleDateString("sv-SE");
+  const day = shDay();
   if (hotmoneyRanDay === day) return;
   if (!isMarketOpen(day)) return;
-  const hour = new Date().getHours();
+  const hour = Math.floor(shMinutes() / 60);
   if (hour < 17) return;
   const f = join(ROOT, "data", "risk", "hotmoney", `${day}.json`);
   if (existsSync(f)) { hotmoneyRanDay = day; return; }
   hotmoneyRanDay = day;
-  const child = spawn(
+  const child = spawnT(
     process.execPath,
     ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/fetch-hotmoney-history.ts"],
     { stdio: "inherit" },
@@ -652,10 +701,10 @@ function runHotmoneyFetch() {
 // 再跑 seats-build 聚合。去重看 data/history/seats/latest.json 的 sourceLast。
 let seatsRanDay = "";
 function runSeatsArchive() {
-  const day = new Date().toLocaleDateString("sv-SE");
+  const day = shDay();
   if (seatsRanDay === day) return;
   if (!isMarketOpen(day)) return;
-  const hour = new Date().getHours();
+  const hour = Math.floor(shMinutes() / 60);
   if (hour < 18) return;
   // 注意不能用 readSignalField：它固定读 data/signals/，席位档案在 data/history/seats/。
   let lastBuilt = null;
@@ -669,7 +718,7 @@ function runSeatsArchive() {
   const steps = ["scripts/record-hotmoney.ts", "scripts/seats-build.ts"];
   const next = (i) => {
     if (i >= steps.length) return;
-    const c = spawn(process.execPath, ["--experimental-strip-types", "--import", "./scripts/alias.mjs", steps[i]], {
+    const c = spawnT(process.execPath, ["--experimental-strip-types", "--import", "./scripts/alias.mjs", steps[i]], {
       stdio: "inherit",
     });
     c.on("exit", (code) => {
@@ -684,16 +733,17 @@ function runSeatsArchive() {
 // 纯计算零外部源。去重看 data/history/regulatory/<date>.json 是否已落。
 let regulatoryRanDay = "";
 function runRegulatoryRadar() {
-  const day = new Date().toLocaleDateString("sv-SE");
+  const day = shDay();
   if (regulatoryRanDay === day) return;
   if (!isMarketOpen(day)) return;
-  const hour = new Date().getHours();
-  const min = new Date().getMinutes();
+  const _m = shMinutes();
+  const hour = Math.floor(_m / 60);
+  const min = _m % 60;
   if (hour < 15 || (hour === 15 && min < 15)) return;
   const archive = join(ROOT, "data", "history", "regulatory", `${day}.json`);
   if (existsSync(archive)) { regulatoryRanDay = day; return; }
   regulatoryRanDay = day;
-  const child = spawn(
+  const child = spawnT(
     process.execPath,
     ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/regulatory-radar.ts"],
     { stdio: "inherit" },
@@ -708,14 +758,15 @@ function runRegulatoryRadar() {
 // 采 85 只 ×250ms ≈ 25s，串行不急。
 let limitUpReasonRanDay = "";
 function runLimitUpReason() {
-  const day = new Date().toLocaleDateString("sv-SE");
+  const day = shDay();
   if (limitUpReasonRanDay === day) return;
   if (!isMarketOpen(day)) return;
-  const hour = new Date().getHours();
-  const min = new Date().getMinutes();
+  const _m = shMinutes();
+  const hour = Math.floor(_m / 60);
+  const min = _m % 60;
   if (hour < 15 || (hour === 15 && min < 20)) return;
   limitUpReasonRanDay = day;
-  const child = spawn(
+  const child = spawnT(
     process.execPath,
     ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/fetch-limit-up-reason.ts"],
     { stdio: "inherit" },
@@ -730,18 +781,19 @@ function runLimitUpReason() {
 // 跨重启去重看 summary.json 的 generatedFor，跟其它每日任务同一套规矩。
 let shortFormsRanDay = "";
 function runShortFormsScan() {
-  const day = new Date().toLocaleDateString("sv-SE");
+  const day = shDay();
   if (shortFormsRanDay === day) return;
   if (!isMarketOpen(day)) return; // 休市没有新 K 线
-  const hour = new Date().getHours();
-  const min = new Date().getMinutes();
+  const _m = shMinutes();
+  const hour = Math.floor(_m / 60);
+  const min = _m % 60;
   if (hour < 15 || (hour === 15 && min < 35)) return;
   if (readSignalField("forms/summary.json", "generatedFor") === day) {
     shortFormsRanDay = day;
     return;
   }
   shortFormsRanDay = day;
-  const child = spawn(
+  const child = spawnT(
     process.execPath,
     ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/scan-short-forms.ts"],
     { stdio: "inherit" },
@@ -759,15 +811,16 @@ function runShortFormsScan() {
 let announcementsRunning = false;
 function runAnnouncementsFetch() {
   if (announcementsRunning) return;
-  const hour = new Date().getHours();
-  const min = new Date().getMinutes();
+  const _m = shMinutes();
+  const hour = Math.floor(_m / 60);
+  const min = _m % 60;
   if (hour < 15 || (hour === 15 && min < 40)) return;
   announcementsRunning = true;
   // 补采最近 3 天（含今天）：倒序，一天一个子进程；脚本内部自己校验已有账本跳过。
   const days = [];
   for (let back = 0; back < 3; back++) {
     const d = new Date(Date.now() - back * 86_400_000);
-    days.push(d.toLocaleDateString("sv-SE"));
+    days.push(shDay(d));
   }
   let idx = 0;
   const next = () => {
@@ -776,7 +829,7 @@ function runAnnouncementsFetch() {
       return;
     }
     const day = days[idx++];
-    const child = spawn(
+    const child = spawnT(
       process.execPath,
       ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/fetch-announcements.ts", day],
       { stdio: "inherit" },
@@ -798,18 +851,19 @@ function runAnnouncementsFetch() {
 // 跨重启去重看 data/signals/preflight.json 的 date，跟其它每日任务同一套规矩。
 let preflightRanDay = "";
 function runPreflight() {
-  const day = new Date().toLocaleDateString("sv-SE");
+  const day = shDay();
   if (preflightRanDay === day) return;
   if (!isMarketOpen(day)) return;
-  const hour = new Date().getHours();
-  const min = new Date().getMinutes();
+  const _m = shMinutes();
+  const hour = Math.floor(_m / 60);
+  const min = _m % 60;
   if (hour < 9 || (hour === 9 && min < 20) || hour >= 12) return;
   if (readSignalField("preflight.json", "date") === day) {
     preflightRanDay = day;
     return;
   }
   preflightRanDay = day;
-  const child = spawn(
+  const child = spawnT(
     process.execPath,
     ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/preflight.ts", "--push"],
     { stdio: "inherit" },
@@ -827,14 +881,15 @@ runKlineRefresh();
 // ── 绝望底仓因子（2026-12-14 策略化上线）：15:12 K 线刷新后构建，供 15:30 信号生成用。
 let despairFacRanDay = "";
 function runDespairFactors() {
-  const day = new Date().toLocaleDateString("sv-SE");
+  const day = shDay();
   if (despairFacRanDay === day) return;
   if (!isMarketOpen(day)) return;
-  const hour = new Date().getHours();
-  const min = new Date().getMinutes();
+  const _m = shMinutes();
+  const hour = Math.floor(_m / 60);
+  const min = _m % 60;
   if (hour < 15 || (hour === 15 && min < 12)) return;
   despairFacRanDay = day;
-  const child = spawn(
+  const child = spawnT(
     process.execPath,
     ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/build-despair-factors.ts"],
     { stdio: "inherit" },
@@ -844,7 +899,7 @@ function runDespairFactors() {
   });
 }
 runDespairFactors();
-const despairFacTimer = setInterval(runDespairFactors, 60_000);
+every(runDespairFactors, 60_000);
 runTdxDaily();
 runMarketSnapshot();
 runLimitUpReason();
@@ -870,7 +925,7 @@ let agentTickRunning = false;
 function runAgentScheduleTick() {
   if (agentTickRunning) return; // 上一次还没跑完（agent 在干活），跳过本 tick
   agentTickRunning = true;
-  const child = spawn(
+  const child = spawnT(
     process.execPath,
     ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "-e",
       "import('/Volumes/colorful/chiheng/src/lib/market/agent-scheduler.ts').then(m => m.tickAgentSchedules()).then(r => { if (r.dispatched) console.log('[agent] 定时任务已派:', r.dispatched); }).catch(e => { console.error('[agent] tick 失败:', e?.message ?? e); process.exitCode = 1; })"],
@@ -878,15 +933,15 @@ function runAgentScheduleTick() {
   );
   child.on("exit", () => { agentTickRunning = false; });
 }
-const agentScheduleTimer = setInterval(runAgentScheduleTick, 60_000);
+every(runAgentScheduleTick, 60_000);
 
-// const dabanScanTimer = setInterval(runDabanScan, 60_000); // 2026-12-14 判决下线
-const klineRefreshTimer = setInterval(runKlineRefresh, 60_000);
-const tdxDailyTimer = setInterval(runTdxDaily, 60_000);
+// every(runDabanScan, 60_000); // 2026-12-14 判决下线
+every(runKlineRefresh, 60_000);
+every(runTdxDaily, 60_000);
 // 两个都挂在同一个 60 秒 tick 上，别另起一个 timer：
 // runMarketSnapshot 只在 15:12 后跑、runIntradayPools 只在 15:00 前跑，同一个 tick
 // 里最多只有一个会真的起子进程，不会出现两路同时打东财。
-const marketSnapshotTimer = setInterval(() => {
+every(() => {
   runMarketSnapshot();
   runIntradayPools();
   // 2026-11-27 停用打板推送：其回测假设「涨停日收盘价买入」在A股不存在（盘后无法下单），
@@ -894,31 +949,32 @@ const marketSnapshotTimer = setInterval(() => {
   // 竞价买单（reviewed.json 9:26审核+竞价价挂单）。函数保留备查，不再调用。
   // runDabanScan();
 }, 60_000);
-const limitUpReasonTimer = setInterval(runLimitUpReason, 60_000);
-const regulatoryTimer = setInterval(runRegulatoryRadar, 60_000);
-const hotmoneyTimer = setInterval(runHotmoneyFetch, 60_000);
-const marketIntelTimer = setInterval(runMarketIntel, 60_000);
-const rotationTimer = setInterval(runThemeRotation, 60_000);
-const forecastLiveTimer = setInterval(runForecastLive, 60_000);
-const forecastMorningTimer = setInterval(runForecastMorning, 60_000);
-const strategyVerdictTimer = setInterval(runStrategyVerdict, 60_000);
-const signalGenTimer = setInterval(runSignalGen, 60_000);
-const signalReviewTimer = setInterval(runSignalReview, 60_000);
-const signalTrackTimer = setInterval(runSignalTrack, 60_000);
-const shortFormsTimer = setInterval(runShortFormsScan, 60_000);
+every(runLimitUpReason, 60_000);
+every(runRegulatoryRadar, 60_000);
+every(runHotmoneyFetch, 60_000);
+every(runMarketIntel, 60_000);
+every(runThemeRotation, 60_000);
+every(runForecastLive, 60_000);
+every(runForecastMorning, 60_000);
+every(runStrategyVerdict, 60_000);
+every(runSignalGen, 60_000);
+every(runSignalReview, 60_000);
+every(runSignalTrack, 60_000);
+every(runShortFormsScan, 60_000);
 // ── D-RESUME 恢复实验进度推送（2026-11-17）：15:45 后每天一次，stamp 防重。
 // ── 主线抄底扫描（2026-11-18）：回测160笔+0.47%/笔胜率55.6%，
 // 但 2026-12-09 判决台账 t=1.36 未过闸（strategy-verdicts.json），
 // 同打板一样归入「停了却还在跑」的僵尸任务：函数保留备查，不再调用。
 let mainlineDipRunning = false;
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 function runMainlineDipScan() {
   if (mainlineDipRunning) return;
-  const hour = new Date().getHours();
+  const hour = Math.floor(shMinutes() / 60);
   if (hour < 15) return;
-  const stampPath = `data/.mainline-dip-${new Date().toLocaleDateString("sv-SE")}.stamp`;
+  const stampPath = `data/.mainline-dip-${shDay()}.stamp`;
   if (existsSync(stampPath)) return;
   mainlineDipRunning = true;
-  const child = spawn(
+  const child = spawnT(
     process.execPath,
     ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/mainline-dip-scan.ts"],
     { stdio: "inherit" },
@@ -932,23 +988,24 @@ function runMainlineDipScan() {
 }
 // 2026-12-11 停用：判决未过闸，不再每天扫描。
 // runMainlineDipScan();
-// const mainlineDipTimer = setInterval(runMainlineDipScan, 60_000);
+// every(runMainlineDipScan, 60_000);
 
 // ── 日频信号判决闸门（2026-11-27）：每天收盘后扫所有候选信号，只认 t≥2 的。
 // 打板模拟盘（daban-paper）已随打板废弃停掉——「盘后买入」在A股不存在。
 let dailySignalGateRunning = false;
 function runDailySignalGate() {
   // 休市不跑：周末/假日没有新行情，跑出来的 stamp 是伪新鲜数据。
-  const _day = new Date().toLocaleDateString("sv-SE");
+  const _day = shDay();
   if (!isMarketOpen(_day)) return;
   if (dailySignalGateRunning) return;
-  const hour = new Date().getHours();
-  const min = new Date().getMinutes();
+  const _m = shMinutes();
+  const hour = Math.floor(_m / 60);
+  const min = _m % 60;
   if (hour < 15 || (hour === 15 && min < 20)) return; // 等 15:12 收盘归档涨停池先落盘
-  const stampPath = `data/.daily-signal-${new Date().toLocaleDateString("sv-SE")}.stamp`;
+  const stampPath = `data/.daily-signal-${shDay()}.stamp`;
   if (existsSync(stampPath)) return;
   dailySignalGateRunning = true;
-  const child = spawn(
+  const child = spawnT(
     process.execPath,
     ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/daily-signal-gate.ts"],
     { stdio: "inherit" },
@@ -961,24 +1018,26 @@ function runDailySignalGate() {
   });
 }
 runDailySignalGate();
-const dailySignalGateTimer = setInterval(runDailySignalGate, 60_000);
+every(runDailySignalGate, 60_000);
 
 // ── 可转债快照抓取（2026-11-28）：每天收盘后抓全市场可转债，攒 T+0 研究数据。
 // 只落盘真实数据，东财抓失败记 why 不拿旧值冒充。stamp 防重。
 let captureCBRunning = false;
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 function runCaptureConvertible() {
   // 休市不跑：周末/假日没有新行情，跑出来的 stamp 是伪新鲜数据。
-  const _day = new Date().toLocaleDateString("sv-SE");
+  const _day = shDay();
   if (!isMarketOpen(_day)) return;
   if (captureCBRunning) return;
-  const hour = new Date().getHours();
-  const min = new Date().getMinutes();
+  const _m = shMinutes();
+  const hour = Math.floor(_m / 60);
+  const min = _m % 60;
   if (hour < 15 || (hour === 15 && min < 20)) return;
-  const day = new Date().toLocaleDateString("sv-SE");
+  const day = shDay();
   const stampPath = `data/.cb-capture-${day}.stamp`;
   if (existsSync(stampPath)) return;
   captureCBRunning = true;
-  const child = spawn(
+  const child = spawnT(
     process.execPath,
     ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/capture-convertible.ts"],
     { stdio: "inherit" },
@@ -993,7 +1052,7 @@ function runCaptureConvertible() {
 // 2026-12-14 停：可转债 T+0 已随「快钱证伪」下线（与打板/主线抄底一致）。
 // 函数保留备查，但不再调度——周末/假日也跑只是徒增伪新鲜数据。
 // runCaptureConvertible();
-// const captureCBTimer = setInterval(runCaptureConvertible, 60_000);
+// every(runCaptureConvertible, 60_000);
 
 // ── 指数收盘刷新（2026-11-28）：修 index-closes 停更10天的假新鲜——
 // 它是温度计→决策引擎→判决闸门的输入源头，停更=全链路决策建立在过期行情上。
@@ -1001,17 +1060,18 @@ function runCaptureConvertible() {
 let idxClosesRunning = false;
 function runIdxCloses() {
   // 休市不跑：周末/假日没有新行情，跑出来的 stamp 是伪新鲜数据。
-  const _day = new Date().toLocaleDateString("sv-SE");
+  const _day = shDay();
   if (!isMarketOpen(_day)) return;
   if (idxClosesRunning) return;
-  const hour = new Date().getHours();
-  const min = new Date().getMinutes();
+  const _m = shMinutes();
+  const hour = Math.floor(_m / 60);
+  const min = _m % 60;
   if (hour < 15 || (hour === 15 && min < 5)) return;
-  const day = new Date().toLocaleDateString("sv-SE");
+  const day = shDay();
   const stampPath = `data/.idx-closes-${day}.stamp`;
   if (existsSync(stampPath)) return;
   idxClosesRunning = true;
-  const child = spawn(
+  const child = spawnT(
     process.execPath,
     ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/refresh-index-closes.ts"],
     { stdio: "inherit" },
@@ -1024,26 +1084,27 @@ function runIdxCloses() {
   });
 }
 runIdxCloses();
-const idxClosesTimer = setInterval(runIdxCloses, 60_000);
+every(runIdxCloses, 60_000);
 
 // ── 定投计划刷新（2026-11-28）：两步链式——先抓不复权ETF全历史更新数据，
 // 再重算 dca-plan（IRR/回撤）。只重算不抓数据 = 拿旧数据重算 = 假新鲜。
 let dcaPlanRunning = false;
 function runDcaPlan() {
   // 休市不跑：周末/假日没有新行情，跑出来的 stamp 是伪新鲜数据。
-  const _day = new Date().toLocaleDateString("sv-SE");
+  const _day = shDay();
   if (!isMarketOpen(_day)) return;
   if (dcaPlanRunning) return;
-  const hour = new Date().getHours();
-  const min = new Date().getMinutes();
+  const _m = shMinutes();
+  const hour = Math.floor(_m / 60);
+  const min = _m % 60;
   if (hour < 15 || (hour === 15 && min < 25)) return; // 等 ETF 日K 先刷新
-  const day = new Date().toLocaleDateString("sv-SE");
+  const day = shDay();
   const stampPath = `data/.dca-plan-${day}.stamp`;
   if (existsSync(stampPath)) return;
   dcaPlanRunning = true;
   const spawnStep = (script, args = []) =>
     new Promise((resolve) => {
-      const child = spawn(
+      const child = spawnT(
         process.execPath,
         ["--experimental-strip-types", "--import", "./scripts/alias.mjs", script, ...args],
         { stdio: "inherit" },
@@ -1063,24 +1124,25 @@ function runDcaPlan() {
   })();
 }
 runDcaPlan();
-const dcaPlanTimer = setInterval(runDcaPlan, 60_000);
+every(runDcaPlan, 60_000);
 
 // ── 明日执行单（2026-11-19）：把候选 + 止血卖出合成可执行下单指令，推微信。
 // 依赖主线抄底候选（15:10 后落盘），故 15:15 后跑；stamp 防重。
-let dailyOrderRunning = false;
+
 // 每日执行单/真实券商链路已删除（2026-12-14 用户拍板，见 DECISIONS）。git 历史可恢复。
 
 // ── 游资追踪扫描（2026-11-18）：龙虎榜公布后（17:30 后）每天跑一次，stamp 防重。
 // 回测次日超额 +0.975pp、胜率 63.3%（scripts/seat-signal-backtest.ts，237 天）。
 let seatSignalRunning = false;
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 function runSeatSignalScan() {
   if (seatSignalRunning) return;
-  const hour = new Date().getHours();
+  const hour = Math.floor(shMinutes() / 60);
   if (hour < 17) return; // 龙虎榜一般 17:00 后才出全
-  const stampPath = `data/.seat-signal-${new Date().toLocaleDateString("sv-SE")}.stamp`;
+  const stampPath = `data/.seat-signal-${shDay()}.stamp`;
   if (existsSync(stampPath)) return;
   seatSignalRunning = true;
-  const child = spawn(
+  const child = spawnT(
     process.execPath,
     ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/seat-signal-scan.ts"],
     { stdio: "inherit" },
@@ -1099,19 +1161,20 @@ function runSeatSignalScan() {
 // 原 +0.975pp 超额来自未来函数（收盘价买入）+ 违反 T+1（当日买当日卖）。
 // 不再自动扫描，避免推送会亏钱的名单。脚本保留供重新验证。
 // runSeatSignalScan();
-// const seatSignalTimer = setInterval(runSeatSignalScan, 60_000);
+// every(runSeatSignalScan, 60_000);
 
 // ── 启动前兆扫描（2026-11-18）：15:30 后每天一次，stamp 防重。
 // 找「还没大涨但有启动迹象」的票，输出观察名单（未验证，不建仓）。
 let earlySignalRunning = false;
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 function runEarlySignalScan() {
   if (earlySignalRunning) return;
-  const hour = new Date().getHours();
+  const hour = Math.floor(shMinutes() / 60);
   if (hour < 15) return;
-  const stampPath = `data/.early-signal-${new Date().toLocaleDateString("sv-SE")}.stamp`;
+  const stampPath = `data/.early-signal-${shDay()}.stamp`;
   if (existsSync(stampPath)) return;
   earlySignalRunning = true;
-  const child = spawn(
+  const child = spawnT(
     process.execPath,
     ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/early-signal-scan.ts"],
     { stdio: "inherit" },
@@ -1132,21 +1195,21 @@ function runEarlySignalScan() {
 // 2026-11-18 停用：回测（价格形态口径）超额 +0.007pp ≈ 0，且原回测用信号日
 // 收盘价买入属未来函数。修正口径后无超额，不再自动扫描。
 // runEarlySignalScan();
-// const earlySignalTimer = setInterval(runEarlySignalScan, 60_000);
+// every(runEarlySignalScan, 60_000);
 
 // ── 每日赚钱研究名单（2026-11-17）：15:35 后每天一次，stamp 防重。
 let dailyCandidatesRunning = false;
 function runDailyCandidates() {
   // 休市不跑：周末/假日没有新行情，跑出来的 stamp 是伪新鲜数据。
-  const _day = new Date().toLocaleDateString("sv-SE");
+  const _day = shDay();
   if (!isMarketOpen(_day)) return;
   if (dailyCandidatesRunning) return;
-  const hour = new Date().getHours();
+  const hour = Math.floor(shMinutes() / 60);
   if (hour < 15) return;
-  const stampPath = `data/.daily-candidates-${new Date().toLocaleDateString("sv-SE")}.stamp`;
+  const stampPath = `data/.daily-candidates-${shDay()}.stamp`;
   if (existsSync(stampPath)) return;
   dailyCandidatesRunning = true;
-  const child = spawn(
+  const child = spawnT(
     process.execPath,
     ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/daily-candidates.ts"],
     { stdio: "inherit" },
@@ -1165,21 +1228,22 @@ function runDailyCandidates() {
   });
 }
 runDailyCandidates();
-const dailyCandidatesTimer = setInterval(runDailyCandidates, 60_000);
+every(runDailyCandidates, 60_000);
 
 let resumeProgressRunning = false;
 function runResumeProgress() {
   // 休市不跑：周末/假日没有新行情，跑出来的 stamp 是伪新鲜数据。
-  const _day = new Date().toLocaleDateString("sv-SE");
+  const _day = shDay();
   if (!isMarketOpen(_day)) return;
   if (resumeProgressRunning) return;
-  const hour = new Date().getHours();
-  const min = new Date().getMinutes();
+  const _m = shMinutes();
+  const hour = Math.floor(_m / 60);
+  const min = _m % 60;
   if (hour < 15 || (hour === 15 && min < 45)) return;
-  const stampPath = `data/.resume-progress-${new Date().toLocaleDateString("sv-SE")}.stamp`;
+  const stampPath = `data/.resume-progress-${shDay()}.stamp`;
   if (existsSync(stampPath)) return;
   resumeProgressRunning = true;
-  const child = spawn(
+  const child = spawnT(
     process.execPath,
     ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/resume-progress.ts"],
     { stdio: "inherit" },
@@ -1198,10 +1262,10 @@ function runResumeProgress() {
   });
 }
 runResumeProgress();
-const resumeProgressTimer = setInterval(runResumeProgress, 60_000);
+every(runResumeProgress, 60_000);
 
-const announcementsTimer = setInterval(runAnnouncementsFetch, 60_000);
-const preflightTimer = setInterval(runPreflight, 60_000);
+every(runAnnouncementsFetch, 60_000);
+every(runPreflight, 60_000);
 
 /**
  * 拉起真正的网页服务，并在它意外退出时再拉一次。
@@ -1234,7 +1298,7 @@ function spawnDSH() {
     return;
   }
   const startedAt = Date.now();
-  const child = spawn(process.execPath, [DSH_BIN, "web", "--port", dshPort, "--no-open"], {
+  const child = spawnT(process.execPath, [DSH_BIN, "web", "--port", dshPort, "--no-open"], {
     stdio: "inherit",
     env: { ...process.env, DSH_HOME },
   });
@@ -1289,7 +1353,7 @@ function spawnServer() {
   // 要强制用哪一个：--dev 或 --prod。
   const dev = pickDev();
   const child = dev
-    ? spawn(process.execPath, [join("scripts", "with-app-env.mjs"), "vite", "dev", "--host", host, "--port", port], {
+    ? spawnT(process.execPath, [join("scripts", "with-app-env.mjs"), "vite", "dev", "--host", host, "--port", port], {
         stdio: "inherit",
         // **PATH 要自己补两段**，否则 launchd 拉不起来（2026-10-15 实测踩了两次）：
         // 1. node_modules/.bin —— 裸名 `vite` 找不到，with-app-env.mjs 报
@@ -1308,7 +1372,7 @@ function spawnServer() {
           ].join(":"),
         },
       })
-    : spawn(process.execPath, [entry], {
+    : spawnT(process.execPath, [entry], {
         stdio: "inherit",
         env: { ...process.env, PORT: port, HOST: host, NITRO_PORT: port, NITRO_HOST: host, CHIHENG_DSH_URL: DSH_URL },
       });
@@ -1321,18 +1385,23 @@ function spawnServer() {
     // 所以连续三次起不来就放弃，把原因说清楚，让人去处理，而不是装死。
     if (Date.now() - startedAt < 60_000) {
       failures += 1;
+      // 任务书 007：启动自愈优先于退出。原来连续 3 次起不来就 clearInterval + exit(1)，
+      // 而 launchd KeepAlive 每 60 秒又重拉 → 「起不来→退出→重拉」无限崩溃循环
+      //（launchctl 显示上次退出码 127）。现在不退出：清掉占端口的自己人、指数退避后继续重试，
+      // 保证盘中崩溃后 2 分钟内自愈。
       if (failures >= 3) {
         console.error(
-          `${clock()} 服务连续 ${failures} 次没起来就退出（最后一次：${code != null ? `退出码 ${code}` : `信号 ${signal ?? "未知"}`}）。` +
-            `上面几行是原因。修好之前 8787 是空的，别当成还在跑。`,
+          `${clock()} 服务连续 ${failures} 次没起来（最后一次：${code != null ? `退出码 ${code}` : `信号 ${signal ?? "未知"}`}）。` +
+            `已进入自愈重试：先清理残留再按退避重拉，不退出（盘中恢复优先）。`,
         );
-        clearInterval(timer);
-        process.exit(1);
+        // 自愈第一步：清理可能残留的旧子进程/端口占用
+        void ensureSoleInstance().catch(() => { /* 清理失败继续重试 */ });
       }
     } else {
       failures = 0;
     }
-    const wait = Math.min(60, 5 * Math.max(1, failures));
+    // 退避：5s → 10s → 20s → 40s → 60s 封顶
+    const wait = Math.min(60, 5 * Math.pow(2, Math.min(4, Math.max(0, failures - 1))));
     const why = code != null ? `退出码 ${code}` : `信号 ${signal ?? "未知"}`;
     console.log(`${clock()} 服务进程没了（${why}），${wait} 秒后重新拉起`);
     setTimeout(spawnServer, wait * 1000);
@@ -1385,7 +1454,6 @@ async function main() {
 
 main();
 
-let shuttingDown = false;
 function shutdown() {
   try { unlinkSync(PID_FILE); } catch { /* pid 文件已不在 */ }
   // 收到停止信号就把自己也带走。早先这里只 kill 子进程、自己不退出，
@@ -1398,17 +1466,18 @@ function shutdown() {
   }
   shuttingDown = true;
   stopping = true;
-  clearInterval(timer);
-  clearInterval(alertTimer);
-  clearInterval(klineRefreshTimer);
-  clearInterval(tdxDailyTimer);
-  clearInterval(strategyVerdictTimer);
-  clearInterval(signalGenTimer);
-  clearInterval(signalReviewTimer);
-  clearInterval(signalTrackTimer);
-  clearInterval(shortFormsTimer);
-  clearInterval(preflightTimer);
-  clearInterval(despairFacTimer);
+  // 任务书 007：清**全部**定时器（原来只清了 11 个，漏 21 个）+ 闸住后续 spawn。
+  for (const t of _timers) clearInterval(t);
+  _timers.clear();
+  // 在飞子进程（记账/采集/推送脚本）全部终止，不留僵尸。
+  const kids = [..._children].filter((c) => c !== server && c !== dsh);
+  for (const c of kids) {
+    try { c.kill("SIGTERM"); } catch { /* 已退 */ }
+  }
+  // 给 3 秒体面退出，到点强杀——但只杀子进程，不含 server/dsh（它们下面有各自的退出路径）。
+  setTimeout(() => {
+    for (const c of kids) { try { if (c.exitCode == null) c.kill("SIGKILL"); } catch { /* 已退 */ } }
+  }, 3000).unref();
   // 子进程会自己打印 "Stopping server gracefully" 并等 5 秒；
   // 到点还没走就强杀。它先退出的话我们跟着退出，不留残骸。
   const hard = setTimeout(() => {
