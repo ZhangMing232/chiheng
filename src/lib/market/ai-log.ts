@@ -98,7 +98,7 @@ function outcomeOfQueue(e: QueueEntry | undefined): string {
 
 function outcomeOfChallenger(c: Challenger | undefined): string {
   if (!c) return "没进名单（校验被拒或本轮没提）";
-  if (c.status === "promoted") return "已转正为冠军";
+  if (c.status === "promoted") return "已转正（独立策略）";
   if (c.status === "rejected") return "已淘汰（Welch 判决质量不过关）";
   if (c.status === "inconclusive") return "停跑·未分胜负";
   return "在跑（攒样本中）";

@@ -152,6 +152,7 @@ export function parseAIChallengerProposals(raw: string, existing: Challenger[]):
   const rejected: ChallengerCheck["rejected"] = [];
   const ids = new Set(existing.map((c) => c.id));
   const runningByStyle = new Map<string, (Challenger | ChallengerProposal)[]>();
+  // 名额只算 running：promoted 变体已毕业（独立策略继续跑），不占挑战者名额。
   for (const c of existing.filter((item) => item.status === "running")) {
     runningByStyle.set(c.style, [...(runningByStyle.get(c.style) ?? []), c]);
   }
@@ -522,7 +523,8 @@ export async function runStrategyAILoop(trigger: "manual" | "auto" = "manual"): 
     const existingIds = new Set(chalFile.list.map((c) => c.id));
     const today = new Date().toISOString().slice(0, 10);
     for (const style of ACTIVE_STYLES) {
-      const running = chalFile.list.filter((c) => c.style === style && c.status === "running").length;
+      // 名额只算 running：promoted 变体已转正（独立策略继续跑），不再占挑战者名额。
+    const running = chalFile.list.filter((c) => c.style === style && c.status === "running").length;
       if (running > 0) continue;
       const id = `cold-${style}-v1`;
       if (existingIds.has(id)) continue; // 上一任被判决掉了，不重复用同一个 id
@@ -563,6 +565,7 @@ export async function runStrategyAILoop(trigger: "manual" | "auto" = "manual"): 
   // 空返回（accepted/rejected 都是 0）先分清是「失职」还是「名额满，本来就该空」：
   // 每套在跑策略的挑战者名额都占满时，按铁律 2 本轮不提名是守规矩，不是摸鱼。
   const slotsFull = ACTIVE_STYLES.every(
+    // 名额只算 running：promoted 毕业不占名额（推进新挑战者不被已转正者挤掉）。
     (style) => chalFile.list.filter((c) => c.style === style && c.status === "running").length >= MAX_RUNNING_PER_STYLE,
   );
   // 行情源降级（腾讯失败退回新浪）会让依赖近 5/20/60 日涨幅、量比的策略名单为空，

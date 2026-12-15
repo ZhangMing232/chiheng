@@ -143,7 +143,7 @@ test("strategySelfHistory：提名按名单现状报下场", () => {
   const chals = [challenger({ id: "c_promoted", status: "promoted" })];
   const lines = strategySelfHistory(log, chals);
   assert.equal(lines.length, 2);
-  assert.match(lines[0], /转正者.*已转正为冠军/);
+  assert.match(lines[0], /转正者.*已转正（独立策略）/);
   assert.match(lines[1], /落选者.*没进名单/);
 });
 

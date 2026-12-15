@@ -1231,7 +1231,8 @@ export const getChallengerSamples = createServerFn({ method: "GET" }).handler(as
   const { list } = await readChallengers();
   const counts: Record<string, { n: number; target: number; champN: number }> = {};
   for (const c of list) {
-    if (c.status !== "running") continue;
+    // 2026-12-15：promoted 变体仍在独立建仓，样本进度照显示（面板行要读 counts）。
+    if (c.status !== "running" && c.status !== "promoted") continue;
     const key = `${c.style}:${c.id}`;
     // D-RESUME 解冻变体：n 从解冻日起算（预登记）；冠军对照与其他变体：全量
     const n = exemptVariants.has(c.id) && bucketsSince

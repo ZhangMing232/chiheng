@@ -600,8 +600,10 @@ if (phase.date) {
       // 已淘汰家族的 own-champion 基准有两问题——trend:champion 只有 10 笔 < minTrades
       // 判决永远 none；rebound:champion 66 笔全是高位接盘的 -11.78%，基准过松
       // （亏得比它少就算赢）。改用现役 value 冠军同期收益作对照。
+      // 2026-12-15 修：豁免变体的对照必须也是「同期」（从解冻日起算）——
+      // 原代码用全量 retsByBucket，注释写同期、实现却是全量，口径不一致。
       const champRets = dresExempt.has(chal.id)
-        ? (retsByBucket.get(`value:champion`) ?? [])
+        ? ((retsByBucketSince ?? retsByBucket).get(`value:champion`) ?? [])
         : retsByBucket.get(`${chal.style}:champion`) ?? [];
       const decision = judgeChallenger(
         champRets,
