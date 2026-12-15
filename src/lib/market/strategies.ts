@@ -376,7 +376,10 @@ export function styleOf(trade: { style?: string }): StyleId | null {
     trade.style === "breakout" ||
     trade.style === "value" ||
     trade.style === "relay" ||
-    trade.style === "rebound"
+    trade.style === "rebound" ||
+    // 2026-12-15 任务书 006：despair 上线后 styleOf 漏了它 → record-journal 开头
+    // filter(styleOf!=null) 把今天的 despair 交易全删掉再重买一遍，每分钟重写账本。
+    trade.style === "despair"
   )
     return trade.style;
   return null;

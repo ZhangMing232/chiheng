@@ -76,9 +76,9 @@ type Reviewed = {
   signals: {
     id: string; code: string; name: string; strategy: string; leg?: string;
     verdict?: string; auctionPrice?: number | null; auctionGap?: number | null;
-    /** 挂单价（=昨收口径），作价格笼子/涨停校验的基准价。 */
+    /** 策略计划价（quoteOrder 的 buy = 昨收限价），作价格笼子/涨停校验基准 + 推送"挂"价。 */
     buyPrice?: number;
-    stop?: number | null; target?: number | null; reason?: string;
+    stop?: number | null; target?: number | null; holdDays?: number; reason?: string;
   }[];
 };
 type LastList = { date: string; codes: string[] };
@@ -260,12 +260,14 @@ async function main() {
   }
 
   const codeToBuy = new Map(buys.map((s) => [s.code, s]));
-  const fmt = (s: typeof buys[number]) => {
-    const price = s.auctionPrice!;
-    const stop = s.stop ?? +(price * 0.95).toFixed(2);
-    const gap = s.auctionGap != null ? `${s.auctionGap > 0 ? "+" : ""}${s.auctionGap.toFixed(2)}%` : "—";
-    return `🟢 ${s.name} ${s.code} | 挂 ${price} | 止损 ${stop} | 竞价 ${gap}`;
-  };
+  // 2026-12-15 任务书 006 追加：推送用**策略计划价**（buyPrice/stop/target/holdDays），
+  // 不再把竞价审核价（auctionPrice）标成「挂」——那是审核参考价，不是执行价。
+  const { formatPlanLine } = await import("../src/lib/market/plan-format.ts");
+  const fmt = (s: typeof buys[number]) => formatPlanLine({
+    name: s.name, code: s.code, strategy: s.strategy,
+    buyPrice: s.buyPrice, stop: s.stop, target: s.target, holdDays: s.holdDays,
+    auctionPrice: s.auctionPrice, auctionGap: s.auctionGap,
+  });
 
   const lines: string[] = [];
   // 用户 2026-12-14「推送预测 + 持仓账本里开仓的股票」：两块置顶。
@@ -366,7 +368,8 @@ async function main() {
   } catch {
     lines.push("【今日判决】日频判决闸门未就绪，低估值仅作底仓，不追高。");
   }
-  lines.push("注：低估值是长期固定股票池（本质银行beta），不是每日新机会——名单不变就不推。挂单价=竞价出清价（能成交）。");
+  lines.push("注：低估值是长期固定股票池（本质银行beta），不是每日新机会——名单不变就不推。");
+  lines.push("注：挂单/止损/目标/持有期均为策略计划价（quoteOrder 单一出处）；竞价审核价仅作审核参考，不是执行价。");
   // 挂单预期管理（任务书 003）：change/weekly/first 三种都走这里（同一 lines 数组），
   // 让用户分清「在等触价」和「已成交」——成交瞬间会另推「赤轨开仓」。
   lines.push("挂单价是限价等触价，触到才成交；成交瞬间会推『赤轨开仓』（含价格/止损/目标）。");
