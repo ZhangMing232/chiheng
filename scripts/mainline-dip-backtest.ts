@@ -10,7 +10,7 @@
  *   1. T+1：买入日 = 信号日之后第一个交易日；卖出日 = 买入日之后（holdDays=1 = 再次日开盘卖）
  *   2. 无未来函数：信号日收盘才知道信号，买入价只能是次日开盘价，绝不用信号日收盘价
  *   3. 一字涨停买不进：次日开盘一字涨停 → 剔除（limitUpSealed）
- *   4. 扣成本 ROUND_TRIP_COST_PCT=0.15%
+ *   4. 扣成本 ROUND_TRIP_COST_PCT（fill-model 权威 0.302%/往返）
  *
  * 数据源（真实历史，可复现）：
  *   - data/history/limit-pools/<date>.json：每日涨停池（18 天）
@@ -29,6 +29,19 @@ import { join } from "node:path";
 import { legalReturn, limitUpSealed, ROUND_TRIP_COST_PCT, type LegalBar } from "../src/lib/market/backtest-legality.ts";
 
 const DATA = join(process.cwd(), "data");
+
+/** 代码→名称（只用于涨停幅度判 ST；读不到就传空串，板块幅度仍按 id 前缀判）。 */
+let _idToName: Map<string, string> | null = null;
+async function nameOf(id: string): Promise<string> {
+  if (!_idToName) {
+    _idToName = new Map<string, string>();
+    try {
+      const raw = JSON.parse(await readFile(join(DATA, "history", "closes", "names.json"), "utf8")) as Record<string, string>;
+      for (const [k, v] of Object.entries(raw)) _idToName.set(k.replace(/^[a-z]+/i, ""), v);
+    } catch { /* 没有名称表不影响板块判定，只影响 ST 识别 */ }
+  }
+  return _idToName.get(id.replace(/^[a-z]+/i, "")) ?? "";
+}
 
 /** 假题材：不是「题材」而是统计/属性/财务标签，剔除。
  *  这类标签成员基数大（机构重仓1500、央国企改革1451、专精特新1253、标准普尔1047），
@@ -136,7 +149,7 @@ async function main() {
       }
       // 次日开盘一字涨停 → 买不进，剔除
       const buyIdx = bars.findIndex((b) => b.date === r.buyDate);
-      if (buyIdx >= 0 && limitUpSealed(bars[buyIdx], bars[buyIdx - 1]?.c ?? 0)) {
+      if (buyIdx >= 0 && limitUpSealed(bars[buyIdx], bars[buyIdx - 1]?.c ?? 0, id, await nameOf(id))) {
         skippedSealed++;
         continue;
       }
@@ -169,7 +182,7 @@ async function main() {
 
   const out = {
     at: new Date().toISOString(),
-    legality: "T+1开盘买→再次日开盘卖，扣成本0.15%，一字涨停剔除，未来函数/T+1违规由代码强制禁止",
+    legality: `T+1开盘买→再次日开盘卖，扣成本${ROUND_TRIP_COST_PCT.toFixed(3)}%，一字涨停剔除，未来函数/T+1违规由代码强制禁止`,
     params: { MAINLINE_MIN_LIMITUP, VOL_RATIO_MAX, DIP_MAX, FAKE_THEMES: FAKE_THEMES.source },
     datesRange: [dates[0], dates[dates.length - 1]],
     days: dates.length,

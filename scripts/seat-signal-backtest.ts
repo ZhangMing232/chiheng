@@ -41,9 +41,11 @@ async function main() {
   // 2. 读收盘价（只读龙虎榜覆盖范围内的日期）
   const namesRaw = JSON.parse(await readFile("data/history/closes/names.json", "utf8")) as Record<string, string>;
   const nameToId = new Map<string, string>();
+  const idToName = new Map<string, string>();
   for (const [id, name] of Object.entries(namesRaw)) {
     const clean = name.replace(/\s+/g, "");
     if (!nameToId.has(clean)) nameToId.set(clean, id);
+    idToName.set(id.replace(/^[a-z]+/i, ""), name);
   }
 
   const datesRaw = JSON.parse(await readFile("data/history/closes/dates.json", "utf8")) as { dates?: string[] };
@@ -103,7 +105,7 @@ async function main() {
         const sigIdx = legalBars.findIndex((b) => b.date === date);
         if (sigIdx < 0 || sigIdx + 1 >= legalBars.length) continue;
         // 一字板买不进
-        if (limitUpSealed(legalBars[sigIdx + 1], legalBars[sigIdx].c)) {
+        if (limitUpSealed(legalBars[sigIdx + 1], legalBars[sigIdx].c, id, idToName.get(id.replace(/^[a-z]+/i, "")) ?? "")) {
           skippedSealed++;
           continue;
         }

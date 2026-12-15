@@ -274,6 +274,22 @@ export function checkOrder(input: {
     reasons.push(`买入 ${input.qty} 股不是 ${LOT_SIZE} 股整数倍`);
   }
   if (!(input.price > 0)) reasons.push("价格不合法");
+
+  // 价格笼子（2026-12-15 任务书 004）：连续竞价阶段买入申报价 ≤ 基准价×102%，
+  // 卖出 ≥ 基准价×98%（还有 ±0.10 元的孰低/孰高口径）。
+  // 基准价权威是最低卖价/最高买价，本系统没有逐笔盘口，退回昨收作基准并在原因里写清。
+  // 收盘集合竞价阶段不适用（PRICE_CAGE.appliesInCallAuction=false），竞价时段也不套。
+  if (inCont && input.prevClose > 0 && !PRICE_CAGE.appliesInCallAuction) {
+    const buyCap = Math.min(input.prevClose * PRICE_CAGE.buyUpPct, input.prevClose + PRICE_CAGE.priceBandYuan);
+    const sellFloor = Math.max(input.prevClose * PRICE_CAGE.sellDownPct, input.prevClose - PRICE_CAGE.priceBandYuan);
+    if (input.side === "buy" && input.price > buyCap + 0.001) {
+      reasons.push(`买价 ${input.price} 超价格笼子上限 ${buyCap.toFixed(2)}（基准=昨收 ${input.prevClose}，连续竞价 ≤102% 或 +0.10 孰低）`);
+    }
+    if (input.side === "sell" && input.price < sellFloor - 0.001) {
+      reasons.push(`卖价 ${input.price} 低于价格笼子下限 ${sellFloor.toFixed(2)}（基准=昨收 ${input.prevClose}，连续竞价 ≥98% 或 -0.10 孰高）`);
+    }
+  }
+
   const limit = limitPctOf(input.id, input.name);
   if (limit != null && input.prevClose > 0) {
     const up = Math.round(input.prevClose * (1 + limit / 100) * 100) / 100;

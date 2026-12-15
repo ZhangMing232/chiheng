@@ -90,7 +90,7 @@ async function main() {
         const buy = bars[sigIdx + 1];
         if (!buy || !(buy.o > 0)) continue;
         // 一字板买不进
-        if (limitUpSealed(buy, b.c)) continue;
+        if (limitUpSealed(buy, b.c, q.id, q.name)) continue;
         const r = legalReturn(sigDate, bars, 1, "open");
         if (!("pct" in r) || r.pct == null) continue;
         const ret = r.pct - ROUND_TRIP_COST_PCT;
@@ -129,7 +129,7 @@ async function main() {
   const base = stat(acc.base);
   const out = {
     at: new Date().toISOString(),
-    legality: "T+1开盘买→T+2开盘卖，扣成本 0.15%，一字板剔除，未来函数/T+1违规由代码强制禁止",
+    legality: "T+1开盘买→T+2开盘卖，扣成本 ${ROUND_TRIP_COST_PCT.toFixed(3)}%，一字板剔除，未来函数/T+1违规由代码强制禁止",
     processed,
     totalSignals,
     base,

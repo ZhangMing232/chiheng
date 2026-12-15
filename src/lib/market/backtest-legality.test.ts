@@ -7,7 +7,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkLegality, legalReturn, limitUpSealed, ROUND_TRIP_COST_PCT, type LegalBar } from "./backtest-legality.ts";
+import { checkLegality, checkBarsOrdered, legalReturn, limitUpSealed, ROUND_TRIP_COST_PCT, type LegalBar } from "./backtest-legality.ts";
 
 const bars: LegalBar[] = [
   { date: "2026-11-14", o: 10, h: 10.5, l: 9.8, c: 10.2 },
@@ -77,4 +77,82 @@ test("任务书001：费用口径统一 fill-model 权威 0.302%/往返，旧 0.
   assert.ok(Math.abs(ROUND_TRIP_COST_PCT - expected) < 1e-9, `常量应从 fill-model 派生：${ROUND_TRIP_COST_PCT} vs ${expected}`);
   assert.ok(Math.abs(ROUND_TRIP_COST_PCT - 0.302) < 0.001, `权威口径应约 0.302%，实际 ${ROUND_TRIP_COST_PCT}`);
   assert.ok(ROUND_TRIP_COST_PCT > 0.15, "旧 0.15% 会系统性高估收益，已废除");
+});
+
+
+// ── 任务书 004：P0 规则层修复 ────────────────────────────────────
+
+test("任务书004-修复2：checkLegality 拒绝异常日期格式（防未来数据）", () => {
+  const bad = { ...bars[2], date: "not-a-date" };
+  const r = checkLegality("2026-11-17", bad, bars[3]);
+  assert.equal(r.ok, false);
+  assert.match(r.why ?? "", /日期格式异常/);
+});
+
+test("任务书004-修复2：checkBarsOrdered 拒绝乱序与重复 K 线", () => {
+  assert.equal(checkBarsOrdered(bars).ok, true, "正序 bars 通过");
+  const shuffled = [bars[0], bars[2], bars[1], bars[3]]; // 17 在 18 后面
+  const r = checkBarsOrdered(shuffled);
+  assert.equal(r.ok, false);
+  assert.match(r.why ?? "", /乱序/);
+  const dup = [bars[0], bars[1], { ...bars[1] }];
+  assert.equal(checkBarsOrdered(dup).ok, false, "重复日期也拒绝");
+});
+
+test("任务书004-修复2：legalReturn 遇乱序 bars 直接返回原因，不编收益", () => {
+  const shuffled = [bars[0], bars[2], bars[1], bars[3]];
+  const r = legalReturn("2026-11-17", shuffled, 1, "open");
+  assert.ok("pct" in r && r.pct == null);
+  assert.match(("why" in r ? r.why : "") ?? "", /乱序/);
+});
+
+test("任务书004-修复3：一字板涨停幅度按板块——主板10% / 创业科创20% / 北交30% / ST5%", () => {
+  // 主板：昨收10 → 涨停11（10%）
+  const main = { date: "2026-12-15", o: 11, h: 11, l: 11, c: 11 };
+  assert.equal(limitUpSealed(main, 10, "sh600000", "某主板"), true, "主板 10% 封死");
+  // 创业板 20%：昨收10 → 涨停12；11 不是涨停，不应判一字板
+  assert.equal(limitUpSealed(main, 10, "sz300001", "某创业"), false, "创业板 20%，11 不是涨停");
+  const chinext = { date: "2026-12-15", o: 12, h: 12, l: 12, c: 12 };
+  assert.equal(limitUpSealed(chinext, 10, "sz300001", "某创业"), true, "创业板 12 才是涨停");
+  // 科创 20%
+  assert.equal(limitUpSealed(chinext, 10, "sh688001", "某科创"), true, "科创 20%");
+  // 北交 30%：昨收10 → 13
+  const bse = { date: "2026-12-15", o: 13, h: 13, l: 13, c: 13 };
+  assert.equal(limitUpSealed(bse, 10, "bj430001", "某北交"), true, "北交 30%");
+  assert.equal(limitUpSealed(chinext, 10, "bj430001", "某北交"), false, "北交 20% 不是涨停");
+  // ST 5%：昨收10 → 10.5
+  const st = { date: "2026-12-15", o: 10.5, h: 10.5, l: 10.5, c: 10.5 };
+  assert.equal(limitUpSealed(st, 10, "sh600000", "ST某某"), true, "ST 5%");
+  // ST 股只涨 2%（10→10.2）不算一字板——低于 5% 涨停价
+  const stSmall = { date: "2026-12-15", o: 10.2, h: 10.2, l: 10.2, c: 10.2 };
+  assert.equal(limitUpSealed(stSmall, 10, "sh600000", "ST某某"), false, "ST 只涨2%不是涨停");
+});
+
+test("任务书004-修复3：不传 id/name 时退回 10%（向后兼容）", () => {
+  const main = { date: "2026-12-15", o: 11, h: 11, l: 11, c: 11 };
+  assert.equal(limitUpSealed(main, 10), true, "老调用方仍按 10%");
+});
+
+test("任务书004-修复4：价格笼子生效——连续竞价超买价上限被拒", async () => {
+  const { checkOrder } = await import("./a-share-rules.ts");
+  // 2026-12-15 周一 10:00 上海 = 02:00 UTC，连续竞价
+  const now = new Date("2026-12-15T02:00:00Z");
+  const base = { side: "buy" as const, now, qty: 100, id: "sh600000", name: "主板票", prevClose: 10 };
+  // 买入上限 min(10*1.02, 10+0.1)=10.1
+  assert.equal(checkOrder({ ...base, price: 10.1 }).ok, true, "正好上限通过");
+  const capped = checkOrder({ ...base, price: 11 });
+  assert.equal(capped.ok, false, "超上限被拒");
+  assert.match(capped.reasons.join(" "), /价格笼子/);
+  // 卖出下限 max(10*0.98, 10-0.1)=9.9
+  const sold = checkOrder({ ...base, side: "sell", price: 9 });
+  assert.equal(sold.ok, false);
+  assert.match(sold.reasons.join(" "), /价格笼子/);
+});
+
+test("任务书004-修复4：价格笼子不适用于收盘集合竞价", async () => {
+  const { checkOrder } = await import("./a-share-rules.ts");
+  // 14:58 上海 = 06:58 UTC，收盘集合竞价
+  const now = new Date("2026-12-15T06:58:00Z");
+  const r = checkOrder({ side: "buy", now, price: 10.5, qty: 100, id: "sh600000", name: "主板票", prevClose: 10 });
+  assert.equal(r.ok, true, "收盘竞价阶段不套价格笼子（但 10.5 没超涨停 11）");
 });

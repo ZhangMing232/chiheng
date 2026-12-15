@@ -93,7 +93,7 @@ async function main() {
 
   const out = {
     at: new Date().toISOString(),
-    legality: "T+1开盘买→再次日开盘卖，扣成本0.15%",
+    legality: `T+1开盘买→再次日开盘卖，扣成本${ROUND_TRIP_COST_PCT.toFixed(3)}%`,
     base: stat(base),
     A_缩量回踩: stat(A),
     B_横盘蓄势: stat(B),

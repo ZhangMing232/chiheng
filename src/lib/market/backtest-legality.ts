@@ -1,4 +1,5 @@
 import { roundTripFee, CAPITAL_PER_TRADE } from "./fill-model.ts";
+import { limitPctOf } from "./a-share-rules.ts";
 
 /**
  * 这个文件是干什么的：
@@ -39,13 +40,38 @@ export type TradeLegality = {
  * @param sell 卖出那根 bar
  */
 export function checkLegality(signalDate: string, buy: LegalBar, sell: LegalBar): TradeLegality {
+  // ⓪ 日期格式与先后：三条日期必须严格递增（信号 < 买入 < 卖出）。
+  //    2026-12-15 任务书 004：原来只比字符串大小，bars 乱序/日期格式异常时
+  //    仍可能用未来交易日成交。这里用 Date.parse 校验是真日期且严格递增。
+  const tSignal = Date.parse(`${signalDate}T00:00:00+08:00`);
+  const tBuy = Date.parse(`${buy.date}T00:00:00+08:00`);
+  const tSell = Date.parse(`${sell.date}T00:00:00+08:00`);
+  if (!Number.isFinite(tSignal) || !Number.isFinite(tBuy) || !Number.isFinite(tSell)) {
+    return { ok: false, why: `日期格式异常（signal=${signalDate} buy=${buy.date} sell=${sell.date}）——拒绝成交，防未来数据` };
+  }
   // ① 买入必须在信号日之后（信号日当天/之前买入 = 未来函数）
-  if (!(buy.date > signalDate)) {
+  if (!(tBuy > tSignal)) {
     return { ok: false, why: `买入日 ${buy.date} 不晚于信号日 ${signalDate}——用到了当时拿不到的价格（未来函数）` };
   }
   // ② T+1：卖出日期必须晚于买入日期（同一天卖 = 违规）
-  if (!(sell.date > buy.date)) {
+  if (!(tSell > tBuy)) {
     return { ok: false, why: `卖出日 ${sell.date} 不晚于买入日 ${buy.date}——A股 T+1，当天买不能当天卖` };
+  }
+  return { ok: true, why: null };
+}
+
+/**
+ * 校验 bars 本身按交易日严格升序（任务书 004）。
+ * legalReturn 依赖 bars[i] 的索引顺序代表时间先后——乱序会让 sigIdx+1 取到"过去"的 bar，
+ * 制造未来函数。所有回测在把 bars 传进 legalReturn 之前必须过这一关。
+ */
+export function checkBarsOrdered(bars: readonly LegalBar[]): TradeLegality {
+  let prev = -Infinity;
+  for (const b of bars) {
+    const t = Date.parse(`${b.date}T00:00:00+08:00`);
+    if (!Number.isFinite(t)) return { ok: false, why: `K 线日期格式异常：${b.date}` };
+    if (!(t > prev)) return { ok: false, why: `K 线乱序或重复：${b.date} 不晚于前一根——拒绝回测，防未来数据` };
+    prev = t;
   }
   return { ok: true, why: null };
 }
@@ -66,6 +92,10 @@ export function legalReturn(
   holdDays: number,
   exitAt: "open" | "close" = "open",
 ): { pct: number; buyDate: string; sellDate: string; buyPrice: number; sellPrice: number } | { pct: null; why: string } {
+  // bars 乱序 = 索引不代表时间先后，sigIdx+1 可能取到过去的 bar（未来函数）。
+  const ordered = checkBarsOrdered(bars);
+  if (!ordered.ok) return { pct: null, why: ordered.why ?? "K 线乱序" };
+
   const sigIdx = bars.findIndex((b) => b.date === signalDate);
   if (sigIdx < 0) return { pct: null, why: `K 线里没有信号日 ${signalDate}` };
 
@@ -94,10 +124,22 @@ export function legalReturn(
   };
 }
 
-/** 一字涨停买不进：开盘价贴在涨停价、且全天最高也在涨停（没有更低价可成交）。 */
-export function limitUpSealed(bar: LegalBar, prevClose: number, limitPct = 10): boolean {
+/**
+ * 一字涨停买不进：开盘价贴在涨停价、且全天最低也在涨停（没有更低价可成交）。
+ *
+ * 2026-12-15 任务书 004：涨停幅度不再硬编码 10%——按代码前缀与 ST 标识分板块：
+ * 主板 10% / 创业板·科创板 20% / 北交所 30% / ST 5%（权威函数在 a-share-rules.limitPctOf）。
+ * 不传 id/name 时退回 10%（向后兼容老调用方），但新代码必须传。
+ */
+export function limitUpSealed(
+  bar: LegalBar,
+  prevClose: number,
+  id?: string,
+  name?: string,
+): boolean {
   if (!(prevClose > 0)) return false;
-  const up = Math.round(prevClose * (1 + limitPct / 100) * 100) / 100;
+  const pct = id && name ? limitPctOf(id, name) ?? 10 : 10;
+  const up = Math.round(prevClose * (1 + pct / 100) * 100) / 100;
   // 一字板 = 开盘就在涨停 且 **全天最低也在涨停**（没人能在这个价以下买到）
   return bar.o >= up - 0.005 && bar.l >= up - 0.005;
 }

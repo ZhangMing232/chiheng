@@ -89,7 +89,7 @@ async function main() {
       if (!("pct" in r) || r.pct == null) { skippedNoKline++; continue; }
       // 次日一字涨停买不进
       const buyIdx = bars.findIndex((b) => b.date === r.buyDate);
-      if (buyIdx >= 0 && limitUpSealed(bars[buyIdx], bars[buyIdx - 1]?.c ?? 0)) { skippedSealed++; continue; }
+      if (buyIdx >= 0 && limitUpSealed(bars[buyIdx], bars[buyIdx - 1]?.c ?? 0, row.id, row.name)) { skippedSealed++; continue; }
 
       const net = r.pct - ROUND_TRIP_COST_PCT;
       total++;
@@ -157,7 +157,7 @@ async function main() {
 
   await writeFile(join(DATA, "limitup-rhythm.json"), JSON.stringify({
     at: new Date().toISOString(),
-    legality: "T+1开盘买→再次日开盘卖，扣成本0.15%，一字涨停剔除",
+    legality: `T+1开盘买→再次日开盘卖，扣成本${ROUND_TRIP_COST_PCT.toFixed(3)}%，一字涨停剔除`,
     datesRange: [dates[0], dates[dates.length - 1]],
     total, skippedSealed, skippedNoKline,
     buckets: out,

@@ -76,6 +76,8 @@ type Reviewed = {
   signals: {
     id: string; code: string; name: string; strategy: string; leg?: string;
     verdict?: string; auctionPrice?: number | null; auctionGap?: number | null;
+    /** 挂单价（=昨收口径），作价格笼子/涨停校验的基准价。 */
+    buyPrice?: number;
     stop?: number | null; target?: number | null; reason?: string;
   }[];
 };
@@ -161,10 +163,12 @@ async function main() {
   // A股规则闸门（2026-11-28）：所有拟推送买单必须过 checkOrder——
   // 盘后价、非整手、超涨停、一字板一律挡掉，不让不可执行的信号出门。
   const { validateBuySignals } = await import("../src/lib/market/a-share-rules.ts");
+  // prevClose 用候选自带的 buyPrice（挂单价=昨收口径）——
+  // 2026-12-15 任务书 004：原来传 undefined 会让超涨停/一字板/价格笼子校验全部失效。
   const { valid, rejected } = validateBuySignals(
     candidates.map((s) => ({ ...s, id: s.id || s.code, price: s.auctionPrice! })),
     new Date(),
-    undefined,
+    (s) => (typeof (s as typeof s & { buyPrice?: number }).buyPrice === "number" ? (s as typeof s & { buyPrice: number }).buyPrice : null),
     { skipTimeCheck: true }, // 推的是「开盘后执行」的计划，非实时下单；其余规则全挡
   );
   // 已持仓挡（2026-12-10 用户点破「买过就不重复挂」）：账本未结的票不进今日挂单。

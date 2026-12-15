@@ -89,7 +89,7 @@ async function main() {
   const out = {
     at: new Date().toISOString(),
     mode: "前向模拟盘（当天封死无炸板+封单≥0.3亿打1只，次日开盘卖，单笔20%仓位）",
-    legality: "T+1合法，扣成本0.15%，无未来函数",
+    legality: `T+1合法，扣成本${ROUND_TRIP_COST_PCT.toFixed(3)}%，无未来函数`,
     startDate,
     trades: verdict.trades,
     wins: verdict.wins,

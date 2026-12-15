@@ -132,7 +132,7 @@ async function main() {
 
   await writeFile(join(DATA, "daban.json"), JSON.stringify({
     at: new Date().toISOString(),
-    legality: "涨停日收盘价买入(打板)→次日开盘卖，扣成本0.15%，剔除一字板",
+    legality: `涨停日收盘价买入(打板)→次日开盘卖，扣成本${ROUND_TRIP_COST_PCT.toFixed(3)}%，剔除一字板`,
     datesRange: [dates[0], dates[dates.length - 1]],
     total, skippedYizi, buckets: out,
   }, null, 2));
