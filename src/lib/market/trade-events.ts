@@ -167,7 +167,7 @@ export function formatExit(p: PendingExit, styleName: (id?: string) => string = 
 }
 
 /** 批量卖出文案。 */
-export function formatExitsBatch(items: PendingExit[], styleName: (id?: string) => string = (id) => id ?? "未标"): { title: string; body: string } {
+export function formatExitsBatch(items: PendingExit[], _styleName: (id?: string) => string = (id) => id ?? "未标"): { title: string; body: string } {
   const lines = items.map(({ trade: t }) => {
     const pct = exitPct(t);
     return `🔴 ${t.name} ${t.code ?? ""} @ ${t.exit} · ${exitReasonLabel(t.exitReason)} · ${pct >= 0 ? "+" : ""}${pct}%`;

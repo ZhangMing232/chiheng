@@ -11,10 +11,9 @@
 import { useMemo } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { Frame } from "@/components/screener/nav";
-import { SectionTabs } from "@/components/section-tabs";
 import { StateBlock } from "@/components/state-block";
 import { getFactorRuns } from "@/lib/market/quotes.functions";
-import { factorRows } from "@/lib/market/factors-view";
+import { batchSummary, factorRows } from "@/lib/market/factors-view";
 import { FactorGateTable } from "@/components/screener/factor-gate-table";
 import type { FactorRunsPayload } from "@/lib/market/factor-runs-file";
 import {
@@ -27,7 +26,6 @@ import {
 } from "@/components/factor-sections";
 import { PixelHeader } from "@/components/pixel-header";
 import { PixelSummary } from "@/components/pixel-summary";
-import { batchSummary } from "@/lib/market/factors-view";
 
 export const Route = createFileRoute("/factors/gates")({
   validateSearch: (search: Record<string, unknown>) => ({ batch: parseBatch(search) }),

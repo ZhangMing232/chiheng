@@ -57,8 +57,7 @@ test("满 8 次 → 给平均（含 n 和胜率）", () => {
 
 test("停牌日不进平均（窗口内个股缺价）", () => {
   // 12 次事件；其中一次所在窗口挖掉一天 → 该次 haltedDays>0 → 不进平均
-  const stock = series(300, 100, 2).map((r, i) => (i >= 96 && i <= 96 ? { ...r, close: NaN as unknown as number } : r));
-  // 上面造 NaN 不行——直接删掉那一天来模拟停牌
+  // 造 NaN 不行——直接删掉那一天来模拟停牌
   const stockWithHalt = series(300, 100, 2).filter((_, i) => i !== 97);
   const events: StudyEvent[] = Array.from({ length: EVENT_MIN + 4 }, (_, i) => ({ date: LONG[50 + i * 10]!.date, label: `事件${i}` }));
   const r = studyEvents(events, stockWithHalt, LONG);

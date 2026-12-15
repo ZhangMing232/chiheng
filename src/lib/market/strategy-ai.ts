@@ -27,7 +27,7 @@ import { CHALLENGER_RULE, MAX_RUNNING_PER_STYLE, loadChallengerRule, readChallen
 // 常量的权威定义在 challenger.ts（客户端安全）；这里 re-export 保住老导入路径（测试与潜在调用方）。
 export { MAX_RUNNING_PER_STYLE };
 import { readStrategyGates, type GatesFile } from "./strategy-gate.ts";
-import { ACTIVE_STYLES, RETIRED_STYLES, STYLES, STYLE_IDS, holdOf } from "./strategies.ts";
+import { ACTIVE_STYLES, STYLES, STYLE_IDS, holdOf } from "./strategies.ts";
 import { RED_LINE_PROMPT } from "./red-line.ts";
 import { minDetectableEffectPp } from "./rule-power.ts";
 import { readMarketDegraded } from "./providers/index.ts";

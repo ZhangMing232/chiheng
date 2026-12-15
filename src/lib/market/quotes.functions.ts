@@ -862,7 +862,7 @@ async function readPushToken(): Promise<string | null> {
 /** 推送配置状态。谁都能调（铃铛人人可见），非主人只回 allowed: false。 */
 export const getPushStatus = createServerFn({ method: "GET" }).handler(async () => {
   const { requirePrincipal } = await import("@/lib/auth/verify.server");
-  const { userId, isOwner } = await requirePrincipal();
+  const { isOwner } = await requirePrincipal();
   if (!isOwner) return { allowed: false as const, configured: false, tail: null as string | null };
   const token = await readPushToken();
   return { allowed: true as const, configured: token != null, tail: token ? token.slice(-4) : null };
@@ -877,7 +877,7 @@ export const getPushStatus = createServerFn({ method: "GET" }).handler(async () 
   })
   .handler(async ({ data }) => {
     const { requirePrincipal } = await import("@/lib/auth/verify.server");
-    const { userId, isOwner } = await requirePrincipal();
+    const { isOwner } = await requirePrincipal();
     if (!isOwner) throw new Error("只有主人账号能改推送配置");
     await mkdirp(dataPath("data"));
     await writeText(pushConfigPath(), JSON.stringify({ token: data.token }, null, 2));
@@ -897,7 +897,7 @@ export const getAIStatus = createServerFn({ method: "GET" }).handler(async () =>
   const { requirePrincipal } = await import("@/lib/auth/verify.server");
   const { readAIPrefs } = await import("@/lib/market/ai-prefs");
   const { getActiveConfig } = await import("@/lib/market/ai-profiles");
-  const { userId, isOwner } = await requirePrincipal();
+  const { isOwner } = await requirePrincipal();
   const [prefs, profiles] = await Promise.all([readAIPrefs(), readProfiles()]);
   const { fallbackCandidates } = await import("@/lib/market/factor-queue");
   const base = {
@@ -949,7 +949,7 @@ export const saveAIProfile = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const { requirePrincipal } = await import("@/lib/auth/verify.server");
     const { upsertProfile, writeProfiles } = await import("@/lib/market/ai-profiles");
-    const { userId, isOwner } = await requirePrincipal();
+    const { isOwner } = await requirePrincipal();
     if (!isOwner) throw new Error("只有主人账号能改 AI 接口档案");
     const result = upsertProfile(await readProfiles(), data, new Date().toISOString());
     if (!result.ok) throw new Error(result.error);
@@ -967,7 +967,7 @@ export const deleteAIProfile = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const { requirePrincipal } = await import("@/lib/auth/verify.server");
     const { removeProfile, writeProfiles } = await import("@/lib/market/ai-profiles");
-    const { userId, isOwner } = await requirePrincipal();
+    const { isOwner } = await requirePrincipal();
     if (!isOwner) throw new Error("只有主人账号能改 AI 接口档案");
     const file = removeProfile(await readProfiles(), data.id);
     await writeProfiles(file);
@@ -984,7 +984,7 @@ export const setActiveAIProfile = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const { requirePrincipal } = await import("@/lib/auth/verify.server");
     const { setActiveProfile, writeProfiles } = await import("@/lib/market/ai-profiles");
-    const { userId, isOwner } = await requirePrincipal();
+    const { isOwner } = await requirePrincipal();
     if (!isOwner) throw new Error("只有主人账号能改 AI 接口档案");
     const file = setActiveProfile(await readProfiles(), data.id);
     await writeProfiles(file);
@@ -1000,7 +1000,7 @@ export const listAIModels = createServerFn({ method: "POST" })
   })
   .handler(async ({ data }) => {
     const { requirePrincipal } = await import("@/lib/auth/verify.server");
-    const { userId, isOwner } = await requirePrincipal();
+    const { isOwner } = await requirePrincipal();
     if (!isOwner) throw new Error("只有主人账号能拉模型清单");
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 15_000);
@@ -1041,7 +1041,7 @@ export const testAIProfile = createServerFn({ method: "POST" })
   })
   .handler(async ({ data }) => {
     const { requirePrincipal } = await import("@/lib/auth/verify.server");
-    const { userId, isOwner } = await requirePrincipal();
+    const { isOwner } = await requirePrincipal();
     if (!isOwner) throw new Error("只有主人账号能测接口");
     const { callAI } = await import("@/lib/market/factor-queue");
     const started = Date.now();
@@ -1284,7 +1284,7 @@ export const runEvolve = createServerFn({ method: "POST" }).handler(async () => 
 /** AI 运行账本（自我进化历史）。非主人只回 allowed: false。 */
 export const getAILog = createServerFn({ method: "GET" }).handler(async () => {
   const { requirePrincipal } = await import("@/lib/auth/verify.server");
-  const { userId, isOwner } = await requirePrincipal();
+  const { isOwner } = await requirePrincipal();
   if (!isOwner) return { allowed: false as const, entries: [] as Awaited<ReturnType<typeof readAILog>> };
   return { allowed: true as const, entries: await readAILog() };
 });
@@ -1295,7 +1295,7 @@ export const getAILog = createServerFn({ method: "GET" }).handler(async () => {
 /** 最近一次全局诊断报告（agent-diagnosis.json）。非主人回 null。 */
 export const getAgentDiagnosis = createServerFn({ method: "GET" }).handler(async () => {
   const { requirePrincipal } = await import("@/lib/auth/verify.server");
-  const { userId, isOwner } = await requirePrincipal();
+  const { isOwner } = await requirePrincipal();
   if (!isOwner) return null;
   const { readAgentDiagnosis } = await import("@/lib/market/agent-loop");
   return readAgentDiagnosis();
@@ -1316,7 +1316,7 @@ export const runAgentDiagnose = createServerFn({ method: "POST" }).handler(async
 /** VT 工具矿山状态（在线 / 工具数 / 清单）。非主人回 allowed: false。带 5 分钟缓存。 */
 export const getVTToolsStatus = createServerFn({ method: "GET" }).handler(async () => {
   const { requirePrincipal } = await import("@/lib/auth/verify.server");
-  const { userId, isOwner } = await requirePrincipal();
+  const { isOwner } = await requirePrincipal();
   if (!isOwner) return { allowed: false as const };
   const { probeVtTools } = await import("./vt-tools.ts");
   return { allowed: true as const, status: await probeVtTools() };
@@ -1328,7 +1328,7 @@ export const getAIUsage = createServerFn({ method: "GET" }).handler(async () => 
   const { readAIUsage, usageStats } = await import("@/lib/market/ai-usage");
   const { readProfiles } = await import("@/lib/market/ai-profiles");
   const { referencePriceOf } = await import("@/lib/market/ai-prices");
-  const { userId, isOwner } = await requirePrincipal();
+  const { isOwner } = await requirePrincipal();
   if (!isOwner) return { allowed: false as const, entries: [], stats: null };
   const entries = await readAIUsage();
   // 历史未计价条目的现价估算：先按条目记的 profileId 找档案现价（模型名对得上
@@ -1350,7 +1350,7 @@ export const getAIUsage = createServerFn({ method: "GET" }).handler(async () => 
 export const getDecisionLedger = createServerFn({ method: "GET" }).handler(async () => {
   const { requirePrincipal } = await import("@/lib/auth/verify.server");
   const { readDecisionLedger } = await import("@/lib/market/decision-ledger");
-  const { userId, isOwner } = await requirePrincipal();
+  const { isOwner } = await requirePrincipal();
   if (!isOwner) return { allowed: false as const, ledger: null };
   return { allowed: true as const, ledger: await readDecisionLedger() };
 });
@@ -1372,7 +1372,7 @@ export const runFactorTest = createServerFn({ method: "POST" })
   .validator((data: unknown) => sanitizeParams(data))
   .handler(async ({ data }) => {
     const { requirePrincipal } = await import("@/lib/auth/verify.server");
-    const { userId, isOwner } = await requirePrincipal();
+    const { isOwner } = await requirePrincipal();
     if (!isOwner) throw new Error("只有主人账号能发起因子检验");
     const { runFactorTest: run } = await import("@/lib/market/factor-test-runner");
     return run(data);
@@ -1394,7 +1394,7 @@ export const saveAIPrefs = createServerFn({ method: "POST" })
     const { requirePrincipal } = await import("@/lib/auth/verify.server");
     const { writeAIPrefs } = await import("@/lib/market/ai-prefs");
     const { resetBreaker } = await import("@/lib/market/evolve-breaker");
-    const { userId, isOwner } = await requirePrincipal();
+    const { isOwner } = await requirePrincipal();
     if (!isOwner) throw new Error("只有主人账号能改 AI 开关");
     await writeAIPrefs(data);
     // 重新打开自动进化 = 人来看过了。清零熔断计数、解除断电记录，
@@ -2389,7 +2389,7 @@ export const getAgentJobs = createServerFn({ method: "GET" }).handler(async () =
   const { requirePrincipal } = await import("@/lib/auth/verify.server");
   const { readAgentJobs, readAgentBudget, DEFAULT_BUDGET, readMasterSwitch } = await import("@/lib/market/agent-jobs");
   const master = await readMasterSwitch();
-  const { userId, isOwner } = await requirePrincipal();
+  const { isOwner } = await requirePrincipal();
   if (!isOwner) return { allowed: false as const, master, jobs: [], budget: null };
   return { allowed: true as const, master, jobs: await readAgentJobs(), budget: await readAgentBudget().catch(() => DEFAULT_BUDGET) };
 });
@@ -2405,7 +2405,7 @@ export const dispatchAgentJob = createServerFn({ method: "POST" })
   })
   .handler(async ({ data }) => {
   const { requirePrincipal } = await import("@/lib/auth/verify.server");
-  const { userId, isOwner } = await requirePrincipal();
+  const { isOwner } = await requirePrincipal();
   if (!isOwner) return { ok: false as const, error: "只有主人能派活" };
   // 总开关（口子①）：off 时手动派活也拒——一个开关管全部三个口子。
   const { readMasterSwitch } = await import("@/lib/market/agent-jobs");
@@ -2452,7 +2452,7 @@ export const saveAgentBudget = createServerFn({ method: "POST" })
   })
   .handler(async ({ data }) => {
     const { requirePrincipal } = await import("@/lib/auth/verify.server");
-    const { userId, isOwner } = await requirePrincipal();
+    const { isOwner } = await requirePrincipal();
     if (!isOwner) return { ok: false as const, error: "只有主人能改预算" };
     const { writeAgentBudget } = await import("@/lib/market/agent-jobs");
     await writeAgentBudget({ perTaskCny: data.perTaskCny, perDayCny: data.perDayCny, perMonthCny: data.perMonthCny });
@@ -2463,7 +2463,7 @@ export const saveAgentBudget = createServerFn({ method: "POST" })
  *  纯读取；桌宠只是渲染器，没数据就显示睡觉——页面不编状态。 */
 export const getAgentState = createServerFn({ method: "GET" }).handler(async () => {
   const { requirePrincipal } = await import("@/lib/auth/verify.server");
-  const { userId, isOwner } = await requirePrincipal();
+  const { isOwner } = await requirePrincipal();
   if (!isOwner) return { allowed: false as const, state: null };
   const { readAgentJobs, readMasterSwitch } = await import("@/lib/market/agent-jobs");
   const master = await readMasterSwitch();
@@ -2517,7 +2517,7 @@ export const getAgentState = createServerFn({ method: "GET" }).handler(async () 
 /** 任务清单 + 工单收件箱（/ai/agent 页的「自动化」区）。 */
 export const getAgentSchedules = createServerFn({ method: "GET" }).handler(async () => {
   const { requirePrincipal } = await import("@/lib/auth/verify.server");
-  const { userId, isOwner } = await requirePrincipal();
+  const { isOwner } = await requirePrincipal();
   if (!isOwner) return { allowed: false as const, schedules: [], proposals: [] };
   const { readAgentSchedules, readAgentProposals } = await import("@/lib/market/agent-schedules");
   return { allowed: true as const, schedules: await readAgentSchedules(), proposals: await readAgentProposals() };
@@ -2535,7 +2535,7 @@ export const saveAgentSchedule = createServerFn({ method: "POST" })
   })
   .handler(async ({ data }) => {
     const { requirePrincipal } = await import("@/lib/auth/verify.server");
-    const { userId, isOwner } = await requirePrincipal();
+    const { isOwner } = await requirePrincipal();
     if (!isOwner) return { ok: false as const, error: "只有主人能改任务清单" };
     const { readAgentSchedules, writeAgentSchedules } = await import("@/lib/market/agent-schedules");
     const list = await readAgentSchedules();
@@ -2554,7 +2554,7 @@ export const decideAgentProposal = createServerFn({ method: "POST" })
   })
   .handler(async ({ data }) => {
     const { requirePrincipal } = await import("@/lib/auth/verify.server");
-    const { userId, isOwner } = await requirePrincipal();
+    const { isOwner } = await requirePrincipal();
     if (!isOwner) return { ok: false as const, error: "只有主人能批工单" };
     const { readAgentProposals, writeAgentProposalsFile, decideProposal } = await import("@/lib/market/agent-schedules");
     const list = await readAgentProposals();
@@ -2573,7 +2573,7 @@ export const setAgentMasterSwitch = createServerFn({ method: "POST" })
   })
   .handler(async ({ data }) => {
     const { requirePrincipal } = await import("@/lib/auth/verify.server");
-    const { userId, isOwner } = await requirePrincipal();
+    const { isOwner } = await requirePrincipal();
     if (!isOwner) return { ok: false as const, error: "只有主人能动总开关" };
     const { writeMasterSwitch } = await import("@/lib/market/agent-jobs");
     await writeMasterSwitch(data.enabled);

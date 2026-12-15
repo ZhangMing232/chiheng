@@ -33,11 +33,6 @@ function dshBin(): string {
   return posixJoin(process.cwd(), "harness", "node_modules", "@deepseek-ai", "dsh", "lib", "bin.js");
 }
 
-/** headless 会话持久化目录（--session-id 续接记忆用）。 */
-function sessionDir(): string {
-  return posixJoin(harnessHome(), "sessions");
-}
-
 /** 派活前的项目事实快照。读不到就如实标未知，绝不编。 */
 export async function collectProjectFacts(): Promise<ReturnType<typeof buildAgentSystemPrompt> extends string ? import("./agent-charter.ts").AgentProjectFacts : never> {
   type Facts = import("./agent-charter.ts").AgentProjectFacts;
@@ -134,7 +129,7 @@ export async function runAgentTask(opts: {
   const timeoutMs = Math.max(5 * 60_000, Math.min(30 * 60_000, Math.round(taskBudget / DEFAULT_BUDGET.perTaskCny * 20 * 60_000)));
   const args = ["--profile", "headless", "--json", `${system}\n\n## 任务\n${opts.task}`];
   const result = await new Promise<SpawnResult>((resolve) => {
-    const child = execFile(
+    execFile(
       process.execPath,
       [dshBin(), ...args],
       {

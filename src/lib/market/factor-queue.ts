@@ -149,7 +149,6 @@ export type QueueVerdict = {
 export const TOMBSTONE_AFTER = 2;
 
 import {
-  decaysIntoBacktest,
   evaluateDecay,
   nextDecayStatus,
   type DecayBaseline,

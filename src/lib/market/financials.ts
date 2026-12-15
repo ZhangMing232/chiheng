@@ -85,10 +85,6 @@ function sub(a: number | null, b: number | null): number | null {
   return a != null && b != null ? a - b : null;
 }
 
-function ratio(a: number | null, b: number | null): number | null {
-  return a != null && b != null && b !== 0 ? a / b : null;
-}
-
 /** 按报告期（statDate）升序。报告期是 YYYY-MM-DD，字典序即时间序。 */
 export function sortByStatDate(rows: readonly FinancialRow[]): FinancialRow[] {
   return [...rows].sort((a, b) => a.statDate.localeCompare(b.statDate));

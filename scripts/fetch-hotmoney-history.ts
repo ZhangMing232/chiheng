@@ -8,7 +8,7 @@
  * 渐进式：文件已存在就跳过（中断后继续）。
  */
 
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { eastmoneyFetch } from "../src/lib/market/eastmoney-fetch.ts";
 
 const BASE = "https://datacenter-web.eastmoney.com/api/data/v1/get";

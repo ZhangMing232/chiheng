@@ -6,7 +6,7 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { learnDirection, MIN_FAMILY_N, MIN_CHAMP_N, type TradeLike } from "./direction-learn.ts";
+import { learnDirection, MIN_CHAMP_N, type TradeLike } from "./direction-learn.ts";
 
 /** 造一笔。 */
 const t = (variant: string | null, stopPct: number | null, ret: number, holdDays: number | null = null): TradeLike => ({

@@ -18,6 +18,7 @@
 import type { ReactNode } from "react";
 
 /** 涨跌幅 → 文字颜色。A 股约定：红涨绿跌。 */
+// eslint-disable-next-line react-refresh/only-export-components -- 既有共享常量/函数导出，单独拆文件超出本次机械清理
 export function pctClass(value: number | null | undefined): string {
   if (value == null || !Number.isFinite(value) || value === 0) return "text-muted";
   return value > 0 ? "text-up" : "text-down";
@@ -220,10 +221,12 @@ export function Table({
   );
 }
 
+// eslint-disable-next-line react-refresh/only-export-components -- 既有共享常量/函数导出，单独拆文件超出本次机械清理
 export function thClass(extra = ""): string {
   return `px-2.5 py-1.5 text-right text-xs font-normal text-muted ${extra}`;
 }
 
+// eslint-disable-next-line react-refresh/only-export-components -- 既有共享常量/函数导出，单独拆文件超出本次机械清理
 export function tdClass(extra = ""): string {
   return `px-2.5 py-1.5 text-right tabular-nums ${extra}`;
 }

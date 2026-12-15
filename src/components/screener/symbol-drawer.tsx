@@ -28,7 +28,6 @@ import {
 } from "@/lib/market/format";
 import { BOARD_LABEL, boardOf, limitTag } from "@/lib/market/model";
 import { currencyLabelOf, marketOf } from "@/lib/market/markets";
-import type { Board } from "@/lib/market/types";
 import { getKline, getHolders, getLifts, getOverseasQuote } from "@/lib/market/quotes.functions";
 import { getSymbolPanel } from "@/lib/market/symbol-panel.functions";
 import { useSymbolUi } from "@/lib/ui/symbol-store";

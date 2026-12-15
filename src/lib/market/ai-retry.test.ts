@@ -16,7 +16,6 @@ import {
 } from "@/lib/market/ai-retry";
 
 const NOW = Date.parse("2026-10-10T08:00:00Z");
-const at = (offsetMs: number) => new Date(NOW + offsetMs).toISOString();
 
 test("fingerprint：同一个 model+prompt 必须稳定，不同的必须换", async () => {
   const a = await fingerprint("deepseek-flash", "回测 20 日动量");

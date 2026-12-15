@@ -11,7 +11,6 @@
 import { useMemo } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { Frame } from "@/components/screener/nav";
-import { SectionTabs } from "@/components/section-tabs";
 import { StateBlock } from "@/components/state-block";
 import { getFactorDiag } from "@/lib/market/quotes.functions";
 import { flowStress } from "@/lib/market/factors-view";
@@ -19,7 +18,6 @@ import { FlowProbePanel } from "@/components/screener/factor-diag-panels";
 import type { FactorDiagPayload } from "@/lib/market/factor-runs-file";
 import { FactorSectionTabs, messageOf, Section } from "@/components/factor-sections";
 import { PixelHeader } from "@/components/pixel-header";
-import { batchSummary } from "@/lib/market/factors-view";
 import { PixelSummary } from "@/components/pixel-summary";
 
 export const Route = createFileRoute("/factors/flow")({

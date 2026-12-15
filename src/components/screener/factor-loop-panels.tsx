@@ -13,7 +13,7 @@
 
 import { useEffect, useState } from "react";
 import { Link, useRouter } from "@tanstack/react-router";
-import { Table, tdClass, thClass } from "@/components/terminal";
+import { Table, thClass } from "@/components/terminal";
 import { StateBlock } from "@/components/state-block";
 import { CollapsibleSection } from "@/components/collapsible";
 import {

@@ -17,13 +17,8 @@
  *    stroke/fill/opacity 都行；不支持 CSS 复杂选择器（所以样式都写成属性）。
  */
 
-import { STUDIO_GREEN, STUDIO_INK, STUDIO_MUTED, STUDIO_RED, type StudioSpec } from "./studio-poster.ts";
+import { STUDIO_GREEN, STUDIO_INK, STUDIO_RED, type StudioSpec } from "./studio-poster.ts";
 import { baseRowHeight, FOOT_ROOM, rankRowHeights } from "./studio-layout.ts";
-
-const BG_TOP = "#171b26";
-const BG_BOTTOM = "#0b0d13";
-const CARD = "#1e2432";
-const GOLD = "#f5b544";
 
 /** 估算文本宽度（CJK 全宽、西文半宽）。 */
 export function textWidth(text: string, fontSize: number): number {

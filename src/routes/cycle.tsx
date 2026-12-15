@@ -57,6 +57,7 @@ function cellTextColor(alpha: number): string {
  * 2026-11-13 实测 #188494 上两色同 failing）。把这段的 α 提到 0.58 —— 深字 5.07:1，
  * 视觉上色深差异微乎其微。传给 background 和 cellTextColor 用同一个值，永不脱节。
  */
+// eslint-disable-next-line react-refresh/only-export-components -- 既有共享常量/函数导出，单独拆文件超出本次机械清理
 export function heatAlpha(raw: number): number {
   if (raw > 0.5 && raw < 0.58) return 0.58;
   return raw;

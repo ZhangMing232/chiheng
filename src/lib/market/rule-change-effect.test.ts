@@ -10,7 +10,6 @@ import { test } from "node:test";
 import {
   evaluateRuleChangeEffect,
   MIN_DAYS_AFTER,
-  MIN_TRADES_PER_SIDE,
   EFFECT_THRESHOLD_PP,
   tradingDayCalendar,
 } from "./rule-change-effect.ts";

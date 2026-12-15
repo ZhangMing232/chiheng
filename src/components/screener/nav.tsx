@@ -38,10 +38,6 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { getAILog, getFactorQueue, getQuickSearch, getRecorder, getStrategyGates, getUniverse } from "@/lib/market/quotes.functions";
-import { getMailStatus } from "@/lib/market/mail.functions";
-import { MailConfigCard } from "@/components/mail-config-card";
-import { useMountedNow } from "@/lib/ui/relative-time";
-import { getAlerts } from "@/lib/market/alerts.functions";
 import { FreshnessBar } from "@/components/status-widgets";
 import type { StatusSnapshot } from "@/lib/ui/app-status";
 import { isPaidPlan, planLabel } from "@/lib/auth/plan";
@@ -671,6 +667,7 @@ function applyTheme(mode: string) {
  * 所以改完 localStorage 之后必须**再发一个事件通知**「显示」那排按钮更新选中态——
  * 否则主题已经换了、按钮还停在旧的一档，看起来像没生效。
  */
+// eslint-disable-next-line react-refresh/only-export-components -- 既有共享常量/函数导出，单独拆文件超出本次机械清理
 export function cycleTheme(): void {
   const order = THEMES.map((item) => item.id);
   const current = localStorage.getItem("chiheng-theme") ?? "system";

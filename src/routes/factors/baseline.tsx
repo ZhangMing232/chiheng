@@ -10,13 +10,11 @@
 
 import { createFileRoute } from "@tanstack/react-router";
 import { Frame } from "@/components/screener/nav";
-import { SectionTabs } from "@/components/section-tabs";
 import { StateBlock } from "@/components/state-block";
 import { getFactorBaseline } from "@/lib/market/quotes.functions";
 import type { FactorBaselinePayload } from "@/lib/market/factor-runs-file";
 import { FactorSectionTabs, messageOf, Section } from "@/components/factor-sections";
 import { PixelHeader } from "@/components/pixel-header";
-import { batchSummary } from "@/lib/market/factors-view";
 import { PixelSummary } from "@/components/pixel-summary";
 
 export const Route = createFileRoute("/factors/baseline")({

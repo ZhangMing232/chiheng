@@ -120,8 +120,6 @@ function inRanges(pos, ranges) {
   return false;
 }
 
-const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
 const EXT_CANDIDATES = ["", ".ts", ".tsx", ".mjs", ".js", "/index.ts", "/index.tsx", "/index.mjs", "/index.js"];
 
 /** 解析 import 说明符到 src 内的绝对路径。包名（react 等）返回 null——node_modules 不是我们的雷区。 */

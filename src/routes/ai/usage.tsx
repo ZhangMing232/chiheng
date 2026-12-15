@@ -15,7 +15,7 @@
 import { useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { Frame } from "@/components/screener/nav";
-import { Table, tdClass, thClass } from "@/components/terminal";
+import { Table, thClass } from "@/components/terminal";
 import { AiStat, StackedArea } from "@/components/ai-kit";
 import { getAIUsage } from "@/lib/market/quotes.functions";
 import { AISectionTabs, Section, type UsagePayload } from "@/components/ai-panels";

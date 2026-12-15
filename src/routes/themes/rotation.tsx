@@ -45,21 +45,13 @@ const NOISE = new Set([
  */
 const TAG_BOARD = /^(昨日|最近多板)|QFII|东方财富热股|^高市净率$|^破发股$|^次新股$|^低价股$|中报|年报|季报|预告|首亏|扭亏|破增发价|破净/;
 
-const rotTone = { 加速: "up", 减速: "down", 平稳: "muted" } as const;
-
 function RotationPage() {
   const { rot, th } = Route.useLoaderData();
   const date = rot.date || th.date;
   // 合并：题材（涨停/龙头来自 theme-heat，轮动方向/5日来自 theme-rotation）
   const [members, setMembers] = useState<ThemeMembersPayload | null>(null);
-  const [loading, setLoading] = useState<string | null>(null);
   const openMembers = async (name: string) => {
-    setLoading(name);
-    try {
-      setMembers(await getThemeMembers({ data: { name } }));
-    } finally {
-      setLoading(null);
-    }
+    setMembers(await getThemeMembers({ data: { name } }));
   };
   const heatByName = new Map(th.hot.map((h) => [h.name, h]));
   const rows = rot.rows.map((r) => ({ ...r, heat: heatByName.get(r.name) ?? null }));

@@ -21,7 +21,6 @@ import { join } from "node:path";
 type Closes = Record<string, number>;
 
 async function main() {
-  const lookbackDays = Number(process.argv[2] ?? 40);
 
   // 读交易日列表
   const datesRaw = JSON.parse(await readFile("data/history/closes/dates.json", "utf8")) as { dates?: string[] };

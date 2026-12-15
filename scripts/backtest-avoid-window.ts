@@ -149,7 +149,7 @@ async function main() {
     for (const T of benchDates) {
       const winStart = shiftDate(T, -W);
       let cnt = 0;
-      for (const [code, dates] of idxEvents) {
+      for (const [, dates] of idxEvents) {
         if (dates.some((d) => d >= winStart && d <= T)) cnt++;
       }
       cntSum += cnt;

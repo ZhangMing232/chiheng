@@ -23,11 +23,10 @@ import { Panel, Stat, Tag, Prog, Table, tdClass, thClass, pctClass } from "@/com
 import { signedPct, fmtPrice, fmtMoney, toneClass } from "@/lib/market/format";
 import { dayReliable, liveGate, recentMean } from "@/lib/market/journal-book";
 import { TRACK_NEED } from "@/lib/market/model";
-import { limitTag, planExit } from "@/lib/market/model";
+import { planExit } from "@/lib/market/model";
 import { dayHeading, groupByDay, needsAction, overallOf, rowReturn, sortByUrgency, tradeState, type PositionRow } from "@/lib/market/positions";
 import { ACTIVE_STYLES, STYLES, styleOf } from "@/lib/market/strategies";
 import { MAX_RUNNING_PER_STYLE } from "@/lib/market/challenger";
-import { SectionTabs } from "@/components/section-tabs";
 import { Term } from "@/components/term";
 import { DEFAULT_RULES, type EarlyRules } from "@/lib/market/rules";
 import { shanghaiDate } from "@/lib/market/session";
@@ -777,7 +776,7 @@ function Positions() {
         worst: Math.min(...rets),
       };
     });
-  }, [scored]);
+  }, [scored, chal]);
 
   // 2026-10-21：下线策略（不在 ACTIVE_STYLES 里）的归因默认收起——不再开新仓，
   // 历史战绩保留备查，不和现役策略混在一张表里抢注意力。

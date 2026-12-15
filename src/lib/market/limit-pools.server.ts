@@ -20,7 +20,6 @@ import { rateLimitOf } from "./fetch-policy.ts";
 import { shanghaiDate } from "./session.ts";
 import { eastmoneyFetch } from "./eastmoney-fetch.ts";
 
-const UA = "Mozilla/5.0";
 const UT = "7eea3edcaed734bea9cbfc24409ed989";
 export const POOLS: { kind: "limitUp" | "broken" | "limitDown"; endpoint: string; sort: string }[] = [
   { kind: "limitUp", endpoint: "getTopicZTPool", sort: "fbt:asc" },

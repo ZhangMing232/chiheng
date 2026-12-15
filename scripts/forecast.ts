@@ -30,7 +30,6 @@ import { boardLimitRatio } from "../src/lib/market/model.ts";
 
 const OUT = "data/history/forecast";
 const BACKTEST_DAYS = Number(process.env.FORECAST_DAYS ?? 60);
-const TOP_N = 3;
 
 type Pick = {
   code: string;

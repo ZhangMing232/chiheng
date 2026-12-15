@@ -13,7 +13,7 @@
  * 用法：node --experimental-strip-types --import ./scripts/alias.mjs scripts/fetch-market-intel.ts
  */
 
-import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { writeFile, mkdir } from "node:fs/promises";
 
 const UA = "Mozilla/5.0";
 const BASE = "https://www.yipanai.com/api/hotspot";

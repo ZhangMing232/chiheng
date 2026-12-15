@@ -7,7 +7,7 @@
  * 这里只展示。打到买入价才进股票池，当天不能卖。生成图片不会改变买入价。
  */
 
-import { Link, useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { PosterButton } from "@/components/screener/poster-button";
 import { RowMenuPortal, useRowMenu, type RowMenuItem } from "@/components/row-menu";
 import { fmtPrice, signedPct } from "@/lib/market/format";

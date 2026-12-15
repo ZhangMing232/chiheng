@@ -28,7 +28,6 @@ async function main() {
   const mset = new Set<string>();
   for (const [, b] of boards) for (const m of b.months) if (typeof m.close === "number") mset.add(m.month);
   const months = [...mset].sort();
-  const mi = new Map(months.map((m, i) => [m, i]));
 
   const closeMap = new Map<string, Map<string, number>>();
   for (const [code, b] of boards) {

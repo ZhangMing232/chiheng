@@ -18,7 +18,7 @@
  * 用法：node --experimental-strip-types --import ./scripts/alias.mjs scripts/daily-signal-gate.ts
  */
 
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 

@@ -18,7 +18,6 @@ import {
   parseSurveys,
   parseForecast,
   yoyOf,
-  type ForecastRow,
 } from "@/lib/market/events";
 
 /** 实测的一行（2026-10-15 新北洋 002376，略增）。 */

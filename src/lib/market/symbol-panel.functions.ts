@@ -22,7 +22,6 @@ import { readUserBook } from "@/lib/market/book-file";
 import { readRules } from "@/lib/market/rules-file";
 import { shanghaiDate } from "@/lib/market/session";
 import { tradeState } from "@/lib/market/positions";
-import { STYLES } from "@/lib/market/strategies";
 import { netReturn } from "@/lib/market/journal-book";
 import { DEFAULT_RULES } from "@/lib/market/rules";
 import type { Quote } from "@/lib/market/types";

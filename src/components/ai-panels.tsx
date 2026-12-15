@@ -16,12 +16,10 @@ import { useState } from "react";
 import { useRouter } from "@tanstack/react-router";
 import { CollapsibleSection } from "@/components/collapsible";
 import { SectionTabs } from "@/components/section-tabs";
-import { Table, tdClass, thClass } from "@/components/terminal";
+import { Table, tdClass } from "@/components/terminal";
 import {
-  deleteAIProfile,
   listAIModels,
   saveAIProfile,
-  setActiveAIProfile,
   testAIProfile,
 } from "@/lib/market/quotes.functions";
 import type { AIUsageEntry, UsageStats } from "@/lib/market/ai-usage";
@@ -46,6 +44,7 @@ export type AIStatusPayload = {
 /** 账目页的 loader 形状（getAIUsage 的返回）。 */
 export type UsagePayload = { allowed: boolean; entries: AIUsageEntry[]; stats: UsageStats | null };
 
+// eslint-disable-next-line react-refresh/only-export-components -- 既有共享常量/函数导出，单独拆文件超出本次机械清理
 export function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }

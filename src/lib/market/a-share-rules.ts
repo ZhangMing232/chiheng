@@ -227,7 +227,6 @@ export const ADJUSTMENT_RULE = {
 /** 把某品种的 volume（行情字段原值）换算成实际股数/张数。 */
 export function volumeToShares(volume: number, id: string): number {
   if (!Number.isFinite(volume)) return 0;
-  const bare = id.replace(/^(sh|sz|bj)/i, "");
   // 科创板股票 688/689（注意：科创ETF 588 不是股票，走 100）
   if (/^(sh688|sh689)/i.test(id)) return volume * VOLUME_UNITS.starStockSharesPerUnit;
   if (/^(sh11|sz12)/i.test(id)) return volume * VOLUME_UNITS.convertibleNotesPerLot; // 可转债

@@ -58,7 +58,6 @@ async function main(): Promise<void> {
   // 2. 收集每个文件里的 date 和个股 name
   //    date → 当天 JSON 里出现的 name 集合（只收集还没有 code 的）
   const dateNames = new Map<string, Set<string>>();
-  let totalNames = 0;
 
   for (const file of files) {
     const path = join(HOTMONEY_DIR, file);
@@ -79,7 +78,6 @@ async function main(): Promise<void> {
       for (const stock of seat.stocks) {
         if (stock.name) {
           names.add(stock.name);
-          totalNames++;
         }
       }
     }

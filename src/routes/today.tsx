@@ -15,14 +15,11 @@
 import { createFileRoute, Link, useSearch } from "@tanstack/react-router";
 import { useStockDetail } from "@/components/stock-detail-modal";
 import { Frame } from "@/components/screener/nav";
-import { Panel, Tag, thClass, tdClass } from "@/components/terminal";
-import { StateBlock } from "@/components/state-block";
 import { getMarketSnapshot } from "@/lib/market/limit-up.functions";
-import { getRegulatoryRadar, getLadder3Day, type RegulatoryRow, type LadderRow } from "@/lib/market/quotes.functions";
-import { getThemeHeat, getLimitUpReasons, getSignalReviewed, getServerJournal, getRegimeThermometer, getDabanSignals, getStrategyPerf, getDailySignal, getDcaPlan, setHorizonPref, type ThemeHeatItem, type SignalReviewed, type LimitUpReasonsPayload } from "@/lib/market/quotes.functions";
-import { routeStrategy, describeEnvironment } from "@/lib/market/strategy-router";
 import { getForecast, type ForecastPeriod } from "@/lib/market/archive.functions";
-import { getFlow } from "@/lib/market/quotes.functions";
+import { getRegulatoryRadar, getLadder3Day, type RegulatoryRow, type LadderRow } from "@/lib/market/quotes.functions";
+import { getThemeHeat, getSignalReviewed, getServerJournal, getRegimeThermometer, getStrategyPerf, getDailySignal, getDcaPlan, setHorizonPref, type ThemeHeatItem, type SignalReviewed } from "@/lib/market/quotes.functions";
+import { routeStrategy, describeEnvironment } from "@/lib/market/strategy-router";
 import { ScopeNote, scopeNoteLinkClass } from "@/components/scope-note";
 import { splitMatrixRows } from "@/lib/market/matrix-split";
 import { FILL_STATUS_LABEL, fillStatusTone, type FilledStatus } from "@/lib/market/fill-status";
@@ -36,19 +33,16 @@ export const Route = createFileRoute("/today")({
     horizon: search.horizon === "long" || search.horizon === "short" ? search.horizon : undefined,
   }),
   loader: async () => {
-    const [snap, themes, reasons, reviewed, reg, ladder3, forecast, flow, journal, regime, daban, perf, dailySignal, dcaPlan] = await Promise.all([
+    const [snap, themes, reviewed, reg, ladder3, forecast, journal, regime, perf, dailySignal, dcaPlan] = await Promise.all([
       getMarketSnapshot().catch(() => ({ snapshot: null, why: "快照读不到" })),
       getThemeHeat().catch(() => ({ date: "", hot: [] as ThemeHeatItem[] })),
-      getLimitUpReasons().catch(() => ({ date: "", reasons: {}, sectors: {} }) as LimitUpReasonsPayload),
       getSignalReviewed().catch(() => ({ date: "", ok: 0, warn: 0, skip: 0, signals: [] as SignalReviewed[] })),
       getRegulatoryRadar().catch(() => ({ date: "", rows: [] as RegulatoryRow[] })),
       getLadder3Day().catch(() => ({ dates: [] as string[], ladder: {} as Record<string, Record<string, LadderRow[]>>, promotion: {} })),
       getForecast().catch(() => ({ locked: [] as ForecastPeriod[], backtest: null })),
-      getFlow().catch(() => null),
       // 账本只取对账要用的精简字段，不把整本账（22 天 354 笔）塞进 SSR HTML。
       getServerJournal().catch(() => null),
       getRegimeThermometer().catch(() => null),
-      getDabanSignals().catch(() => null),
       getStrategyPerf().catch(() => null),
       getDailySignal().catch(() => null),
       getDcaPlan().catch(() => null),
@@ -63,9 +57,8 @@ export const Route = createFileRoute("/today")({
         }))
       : null;
     return {
-      snap, themes, reasons, reviewed, reg, ladder3, forecast, flow,
+      snap, themes, reviewed, reg, ladder3, forecast,
       regime,
-      daban,
       perf,
       dailySignal,
       dcaPlan,
@@ -159,7 +152,7 @@ function stageAfter532(): boolean {
 }
 
 function DecisionPage() {
-  const { snap, themes, reasons, reviewed, reg, ladder3, forecast, flow, journalDays, journalWhy, regime, daban, perf, dailySignal, dcaPlan } = Route.useLoaderData();
+  const { snap, themes, reviewed, reg, ladder3, forecast, journalDays, journalWhy, regime, perf, dailySignal, dcaPlan } = Route.useLoaderData();
   const search = useSearch({ from: "/today" });
   const horizon: "long" | "short" = search.horizon ?? "short";
   const { openDetail, modal } = useStockDetail();
@@ -370,10 +363,6 @@ function DecisionPage() {
       bookTone: "ok",
     });
   }
-  // 观察行（短线·已淘汰策略）既不算「可买」也不算「放弃」——它不是今天的买入计划。
-  const buyable = rows.filter((r) => !r.dead && !r.observeOnly).length;
-  const givenUp = rows.filter((r) => r.dead).length;
-  const observing = rows.filter((r) => r.observeOnly).length;
   const promo1 = (() => {
     const ds = ladder3.dates;
     const d = ds[ds.length - 1];

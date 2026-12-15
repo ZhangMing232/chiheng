@@ -26,14 +26,6 @@ const ETF_DIR = "data/history/etf";
 const COST = 0.0003;
 type Bar = { date: string; o: number; c: number; h: number; l: number; v: number };
 
-function stat(returns: number[]) {
-  const equity = returns.reduce((v, r) => v * (1 + r), 1);
-  const m = returns.reduce((a, b) => a + b, 0) / (returns.length || 1);
-  const sd = Math.sqrt(returns.reduce((a, b) => a + (b - m) ** 2, 0) / (returns.length - 1 || 1));
-  const t = sd > 0 ? m / (sd / Math.sqrt(returns.length)) : null;
-  return { periods: returns.length, totalReturnPct: (equity - 1) * 100, meanPct: m * 100, t };
-}
-
 function main() {
   const files = readdirSync(ETF_DIR).filter((f) => f.endsWith(".json"));
   const etfs = files.map((f) => {
@@ -53,9 +45,7 @@ function main() {
   let equity = 1;
   let held = etfs[0];
   let entryPrice = 0;
-  let entryDate = "";
   let switches = 0;
-  let prevSignalIdx = -1;
 
   for (let i = LOOKBACK + 1; i < n - 1; i += REBALANCE) {
     const sigDate = axis[i];
@@ -83,11 +73,9 @@ function main() {
     const buyIdx = target.dateIdx.get(execDate);
     if (buyIdx != null) {
       entryPrice = target.bars[buyIdx].o;
-      entryDate = execDate;
       held = target;
       switches++;
     }
-    prevSignalIdx = i;
   }
   // 最后一段平仓（用最后一天收盘）
   const lastIdx = held.dateIdx.get(axis[n - 2]);

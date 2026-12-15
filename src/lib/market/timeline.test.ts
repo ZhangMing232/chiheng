@@ -3,7 +3,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildTimeline, spentOn, type TimelineItem } from "./timeline.ts";
+import { buildTimeline, spentOn } from "./timeline.ts";
 import type { AILogEntry } from "./ai-log.ts";
 import type { AgentJob } from "./agent-jobs.ts";
 import type { AIUsageEntry } from "./ai-usage.ts";

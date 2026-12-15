@@ -9,7 +9,7 @@
  * 用法：node --experimental-strip-types --import ./scripts/alias.mjs scripts/refresh-index-closes.ts [--force]
  * 输出：更新 data/index-closes.json（去重追加）
  */
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));

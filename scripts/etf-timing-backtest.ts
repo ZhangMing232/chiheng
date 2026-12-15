@@ -42,7 +42,6 @@ function main() {
 
   // i = 信号日（收盘后确认）；i+1 = 执行日（开盘调仓）
   for (let i = 21; i < n - 1; i++) {
-    const sigDate = bars[i].date;
     const execBar = bars[i + 1];
     const sig = regimeAt(closes, i);
 

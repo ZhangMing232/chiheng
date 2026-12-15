@@ -31,7 +31,6 @@ import { currencyLabelOf } from "./markets.ts";
 import { OVERSEAS_INDICES, parseOverseasIndexBatch, type OverseasIndexQuote } from "@/lib/market/overseas-index-batch";
 import { eastmoneyFetch } from "./eastmoney-fetch.ts";
 
-const UA = "Mozilla/5.0";
 const LIST_URL = "https://push2.eastmoney.com/api/qt/clist/get";
 const KLINE_URL = "https://push2.eastmoney.com/api/qt/stock/kline/get";
 

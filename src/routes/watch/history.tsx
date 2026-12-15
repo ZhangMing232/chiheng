@@ -15,7 +15,7 @@
  */
 
 import { useState } from "react";
-import { Link, createFileRoute } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { Frame } from "@/components/screener/nav";
 import { SectionTabs, WATCH_TABS } from "@/components/section-tabs";
 import { Panel, Tag } from "@/components/terminal";

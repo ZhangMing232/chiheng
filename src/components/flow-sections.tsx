@@ -26,7 +26,7 @@ import { GapList } from "@/components/source-line";
 import type { FutBook } from "@/lib/market/index-futures";
 import { minuteCandles, hhmm } from "@/lib/market/minute-candles";
 import type { Trend } from "@/lib/market/types";
-import { marketBreadth, type Breadth } from "@/lib/market/slim-universe";
+import type { Breadth } from "@/lib/market/slim-universe";
 import type { getCloseSnapshot } from "@/lib/market/tdx-daily.functions";
 
 /** 这一区统一的二级 tab：/flow 下所有子页面共用，增删子页只改这里。 */
@@ -109,6 +109,7 @@ export function FlowDerivedTabs({ active }: { active: "north" | "margin" | "futu
   );
 }
 
+// eslint-disable-next-line react-refresh/only-export-components -- 既有共享常量/函数导出，单独拆文件超出本次机械清理
 export function cx(...parts: Array<string | false | null | undefined>) {
   return parts.filter(Boolean).join(" ");
 }
@@ -286,6 +287,7 @@ export function Overview({ tape, parts, north, breadth, hasBreadth, northDegrade
  * **净流出必须带负号**：装饰件上「-876 万」写成「876 万」会被读成流入——
  * 2026-10-23 在海报层（studio）踩过同款坑，那次是绿字无负号。
  */
+// eslint-disable-next-line react-refresh/only-export-components -- 既有共享常量/函数导出，单独拆文件超出本次机械清理
 export function flowAmount(wan: number): string {
   const abs = Math.abs(wan);
   const sign = wan < 0 ? "-" : "+";
@@ -293,6 +295,7 @@ export function flowAmount(wan: number): string {
   return `${sign}${Math.round(abs)} 万`;
 }
 
+// eslint-disable-next-line react-refresh/only-export-components -- 既有共享常量/函数导出，单独拆文件超出本次机械清理
 export function flowWord(value: number): string {
   if (value > 0) return "净流入";
   if (value < 0) return "净流出";

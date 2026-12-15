@@ -16,7 +16,7 @@
  *
  * 用法：node --experimental-strip-types --import ./scripts/alias.mjs scripts/blog-audit.ts
  */
-import { readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
+import { readFileSync, existsSync, readdirSync } from "node:fs";
 
 type View = { date: string; source: string; title: string; theme: string; board: string; direction: string; note?: string };
 type AuditRow = {

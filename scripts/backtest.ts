@@ -1155,7 +1155,6 @@ function eventStrategy(kind: EventKind) {
         if (!isLimitUp) return null;
         const f = slowFacOf(id, m.date);
         const s = f?.limitStreak ?? 0;
-        const want = kind === "streak1" ? 1 : kind === "streak2" ? 2 : 3;
         if (kind === "streak2" ? s !== 2 : kind === "streak3" ? s < 3 : s !== 1) return null;
         score = s;
         break;
@@ -1609,7 +1608,7 @@ function reversal3(m: ReturnType<typeof metrics>, stopPct?: number): Signal | nu
  * PE/PB 用 baostock 真实逐日序列，不是市值快照回填，所以「按当时拿得到的 PE 算买卖价」
  * 这条无前视铁律守得住。拿不到 PE/PB 的交易日直接不入选——宁可少样本，不把「未知」当「便宜」。
  */
-function valueBacktest(m: ReturnType<typeof metrics>, stopPct?: number): Signal | null {
+function valueBacktest(m: ReturnType<typeof metrics>, _stopPct?: number): Signal | null {
   if (m.isST === true) return null;
   if (m.pe == null || m.pb == null || m.pe <= 0 || m.pb <= 0) return null;
   if (m.pe > 18 || m.pb > 2) return null;
@@ -2198,7 +2197,6 @@ async function main() {
     }
 
     // 龙虎榜：name → code → prefixed id
-    const hotDates = 0;
     for (const f of await readDirSafe(hotDir)) {
       if (!f.endsWith(".json")) continue;
       try {
@@ -3151,7 +3149,6 @@ async function main() {
       // 在 verdict 里依然会标出来，方便审计。
       if (f >= ACTIVE_FACTORS.length) {
         const corePassed = [g1, g2, g3, g4].every((g) => g.pass);
-        const allPassed = corePassed && g5.pass && g6.pass;
         queueVerdicts.push({
           id: factor.id,
           passed: corePassed,

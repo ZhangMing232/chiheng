@@ -22,7 +22,7 @@ import { SCREENER_SUB_TABS } from "@/lib/ui/strategy-tabs";
 import { runningStyles, type GateLike } from "@/lib/ui/running-styles";
 import { useHotkeys } from "@/lib/ui/hotkeys";
 import { useSymbolUi } from "@/lib/ui/symbol-store";
-import { cycleStyle, watchList, ACTIVE_STYLES, STYLES, styleOf, type Listed, type StyleId } from "@/lib/market/strategies";
+import { cycleStyle, watchList, ACTIVE_STYLES, STYLES, styleOf, type Listed } from "@/lib/market/strategies";
 import { CollapsibleSection } from "@/components/collapsible";
 import { matchPrefs, type Prefs } from "@/lib/market/prefs";
 import { getIndices, getRecorder, getRelay, getServerJournal, getStrategyGates, getUniverse, savePrefs } from "@/lib/market/quotes.functions";
@@ -70,6 +70,7 @@ function resetPrefDim(prefs: Prefs, dim: "board" | "price" | "cap"): Prefs {
   return { ...prefs, cap: "all" };
 }
 
+// eslint-disable-next-line react-refresh/only-export-components -- 既有共享常量/函数导出，单独拆文件超出本次机械清理
 export const INDEX_LABEL: Record<string, string> = {
   sh510300: "沪深300ETF",
   sh000300: "沪深300",
@@ -201,6 +202,7 @@ export function Screener({ initial }: { initial: ScreenerInitial }) {
     },
   });
 
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- universe?.quotes ?? [] 每次渲染新建数组是既有逻辑，改引用会改变缓存刷新时机，本次只做机械清理
   const quotes = universe?.quotes ?? [];
   const ranked = useMemo(() => {
     if (prefs.style === "relay") return relay.filter((row) => matchPrefs(row.quote, prefs));

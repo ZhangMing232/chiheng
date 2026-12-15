@@ -14,7 +14,6 @@ import {
   STAGE_IDS,
   runResearch,
   type Evidence,
-  type ResearchInput,
 } from "@/lib/market/research";
 import type { Quote } from "@/lib/market/types";
 import type { StockArticle } from "@/lib/market/news";

@@ -9,7 +9,7 @@
  * 用法：node ... scripts/capture-etf-raw.ts [--force]
  * 输出：data/history/etf-raw/<code>.json（dca-plan.ts 读这里）
  */
-import { mkdirSync, writeFileSync, existsSync, readdirSync } from "node:fs";
+import { mkdirSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));

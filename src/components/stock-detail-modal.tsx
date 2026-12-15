@@ -75,6 +75,7 @@ export function StockDetailBody({ detail, onClose }: { detail: StockDetailPayloa
 }
 
 /** 点股名用的钩子：返回 openDetail + 当前弹层（null 不渲染）。 */
+// eslint-disable-next-line react-refresh/only-export-components -- 既有共享常量/函数导出，单独拆文件超出本次机械清理
 export function useStockDetail() {
   const [detail, setDetail] = useState<StockDetailPayload | null>(null);
   const [loading, setLoading] = useState<string | null>(null);
@@ -101,4 +102,5 @@ export function useStockDetail() {
   return { openDetail, loading, modal };
 }
 
+// eslint-disable-next-line react-refresh/only-export-components -- 既有共享常量/函数导出，单独拆文件超出本次机械清理
 export { fmt };

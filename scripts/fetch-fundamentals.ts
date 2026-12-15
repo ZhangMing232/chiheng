@@ -23,7 +23,6 @@ import { callTushare } from "@/lib/market/tushare";
 import { recentQuarters, type FundamentalFile, type FundamentalRecord } from "@/lib/market/fundamentals";
 
 /** 回看多少个季度。8 个季度 ≈ 两年，覆盖回测窗口（250 个交易日）绰绰有余。 */
-const QUARTERS = 8;
 
 const FIELDS = "ts_code,ann_date,end_date,roe,dt_netprofit_yoy,debt_to_assets";
 

@@ -8,7 +8,7 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildVersusBrief, moneyOf, validatePosterSVG, type VersusKind } from "@/lib/market/studio-ai";
+import { buildVersusBrief, moneyOf, validatePosterSVG } from "@/lib/market/studio-ai";
 import type { FlowBook } from "@/lib/market/flow";
 
 const BOOK: FlowBook = {

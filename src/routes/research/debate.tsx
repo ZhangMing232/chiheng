@@ -14,11 +14,11 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { createServerFn } from "@tanstack/react-start";
 import { Frame } from "@/components/screener/nav";
 import { RESEARCH_TABS, SectionTabs } from "@/components/section-tabs";
-import { Panel, Tag } from "@/components/terminal";
+import { Panel } from "@/components/terminal";
 import { StateBlock } from "@/components/state-block";
 import { qParam } from "@/lib/search-params";
 import { runResearch } from "@/lib/market/research";
-import { collectEvidence, runAiSynthesis } from "@/lib/market/research-ai";
+import { collectEvidence } from "@/lib/market/research-ai";
 import { runDebate, type DebateSide } from "@/lib/market/debate";
 import { loadValuationHistory, valuationPosition } from "@/lib/market/pe-history";
 import { getSymbolNews, getUniverse } from "@/lib/market/quotes.functions";
@@ -88,6 +88,7 @@ const runDebatePage = createServerFn({ method: "GET" })
   });
 
 /** 显式按钮：点「生成多空辩论」才调两方 AI，主人 + 总开关双闸。 */
+// eslint-disable-next-line react-refresh/only-export-components -- 既有共享常量/函数导出，单独拆文件超出本次机械清理
 export const runDebateAI = createServerFn({ method: "POST" })
   .validator((q: unknown) => (typeof q === "string" ? q.trim().slice(0, 20) : ""))
   .handler(async ({ data: q }) => {

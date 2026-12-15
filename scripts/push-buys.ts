@@ -259,7 +259,6 @@ async function main() {
     return;
   }
 
-  const codeToBuy = new Map(buys.map((s) => [s.code, s]));
   // 2026-12-15 任务书 006 追加：推送用**策略计划价**（buyPrice/stop/target/holdDays），
   // 不再把竞价审核价（auctionPrice）标成「挂」——那是审核参考价，不是执行价。
   const { formatPlanLine } = await import("../src/lib/market/plan-format.ts");

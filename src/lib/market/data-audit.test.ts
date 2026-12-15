@@ -1,5 +1,5 @@
 /** data-audit 的测试。纯函数吃构造的事实；IO 走 CHIHENG_DATA_DIR 临时目录。 */
-import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
+import { mkdtemp, rm, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";

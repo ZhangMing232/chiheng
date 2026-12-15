@@ -29,7 +29,7 @@ async function main() {
   for (const b of boards) {
     const members: string[] = (b.members ?? []).filter((m: string) => /^(sh|sz)\d{6}$/.test(m));
     if (members.length < 8) continue;
-    let lu = 0, chgSum = 0, chgN = 0, chg5Sum = 0, chg5N = 0, luHistSum = 0, luHistN = 0;
+    let lu = 0, chgSum = 0, chgN = 0, chg5Sum = 0, chg5N = 0, luHistSum = 0;
     for (const id of members) {
       let kl: KRow[] = [];
       try {
@@ -55,14 +55,12 @@ async function main() {
         const pre = kl[kl.length - i - 1];
         if (cur?.c > 0 && pre?.c > 0) {
           if (cur.c / pre.c - 1 >= thr) { luHistSum += 1; }
-          luHistN += 1;
         }
       }
     }
     if (chgN < 5) continue;
     const avgChg = chgSum / chgN;
     const chg5d = chg5N ? chg5Sum / chg5N : 0;
-    const avgLimitUp5d = luHistN ? luHistSum / (luHistN / chgN) : 0; // 每只票近5日的日均涨停概率 × 成分数 ≈ 5日均涨停家数
     // 简化：5日均涨停家数 ≈ luHistSum / 5（每只票5天里涨停的天数之和 / 5）
     const avgLu5d = luHistSum / 5;
     const rot = lu >= 3 && lu >= avgLu5d * 1.5 ? "加速" : lu < avgLu5d * 0.6 ? "减速" : "平稳";

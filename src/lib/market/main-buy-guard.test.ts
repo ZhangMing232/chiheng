@@ -12,7 +12,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { takeBuys, MAX_POSITIONS, type Listed } from "./strategies.ts";
+import { takeBuys, type Listed } from "./strategies.ts";
 
 const src = readFileSync("scripts/record-journal.ts", "utf8");
 

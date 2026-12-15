@@ -55,7 +55,7 @@ import { readPrefs } from "../src/lib/market/prefs-file.ts";
 import { matchPrefs } from "../src/lib/market/prefs.ts";
 import { loadIndices, loadKline, loadUniverse } from "../src/lib/market/quotes.functions.ts";
 import { HOLD_SESSIONS, limitTag, planExit } from "../src/lib/market/model.ts";
-import { ACTIVE_STYLES, DEEP_SCAN_TOP, deepScanChallengerBuy, holdOf, RETIRED_STYLES, STYLES, styleOf, takeBuys, takeChallengerBuy, watchList } from "../src/lib/market/strategies.ts";
+import { ACTIVE_STYLES, DEEP_SCAN_TOP, deepScanChallengerBuy, holdOf, STYLES, styleOf, takeBuys, takeChallengerBuy, watchList } from "../src/lib/market/strategies.ts";
 import { planForesightBuys } from "../src/lib/market/foresight-book.ts";
 import { loadAvoidIndex } from "../src/lib/market/lhb-avoid-index.server.ts";
 import { loadRelay } from "../src/lib/market/sectors.ts";
@@ -884,11 +884,11 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
     if (hard.ok) {
       // 受控解冻豁免名单（2026-11-17 预登记 D-RESUME）：家族级焊死不动，
       // 只有被点名的变体 id 豁免。文件不存在=无豁免（fail-closed）。
-      let exemptVariants = new Set<string>();
+      let _exemptVariants = new Set<string>();
       try {
         const exemptRaw = JSON.parse(await readFile(join(process.cwd(), "data", "experiment-allowlist.json"), "utf8")) as { variants?: unknown };
         if (Array.isArray(exemptRaw.variants)) {
-          exemptVariants = new Set(exemptRaw.variants.filter((v): v is string => typeof v === "string"));
+          _exemptVariants = new Set(exemptRaw.variants.filter((v): v is string => typeof v === "string"));
         }
       } catch { /* 无文件=无豁免，正常 */ }
 

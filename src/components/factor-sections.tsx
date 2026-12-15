@@ -56,6 +56,7 @@ export function Section({
   );
 }
 
+// eslint-disable-next-line react-refresh/only-export-components -- 既有共享常量/函数导出，单独拆文件超出本次机械清理
 export function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -78,6 +79,7 @@ export const RERUN_COMMAND =
  * 注意：路由器默认把纯数字参数 JSON 解析成 number（?batch=5 → 5），只认 string 会
  * 退回 -1、307 清回 ?batch=-1（2026-10-21 与辩论页 q 吞参同根因）。
  */
+// eslint-disable-next-line react-refresh/only-export-components -- 既有共享常量/函数导出，单独拆文件超出本次机械清理
 export { parseBatch } from "@/lib/search-params";
 
 /**

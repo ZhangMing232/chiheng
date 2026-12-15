@@ -121,6 +121,7 @@ const runResearchPage = createServerFn({ method: "GET" })
   });
 
 /** 显式按钮：点「生成 AI 研判」才调，主人 + 总开关双重闸。 */
+// eslint-disable-next-line react-refresh/only-export-components -- 既有共享常量/函数导出，单独拆文件超出本次机械清理
 export const runResearchAI = createServerFn({ method: "POST" })
   .validator((q: unknown) => (typeof q === "string" ? q.trim().slice(0, 20) : ""))
   .handler(async ({ data: q }) => {
@@ -545,7 +546,7 @@ function StructuredView({ stages, gaps }: { stages: StageResult[]; gaps: string[
                 <div className="mt-0.5 text-[12px] text-muted">{e.source}</div>
               </div>
             ))}
-            {derived.map(({ s, d }) => (
+            {derived.map(({ d }) => (
               <div key={d.calcId} id={d.evidenceId} className="scroll-mt-16 border-b border-dashed border-line py-2">
                 <div className="flex items-baseline gap-2 text-sm">
                   <span className="h-3 w-[3px] shrink-0 rounded-full bg-brand" aria-hidden />

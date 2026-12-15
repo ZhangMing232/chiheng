@@ -291,6 +291,7 @@ function OrnamentBody({ kind, children }: { kind: OrnamentKind; children?: React
 }
 
 /** 装在 Frame 里的便捷出口：一次拿到当前路径的装饰配置。 */
+// eslint-disable-next-line react-refresh/only-export-components -- 既有共享常量/函数导出，单独拆文件超出本次机械清理
 export function usePageDecor(path: string): PageDecor | null {
   return decorFor(path);
 }

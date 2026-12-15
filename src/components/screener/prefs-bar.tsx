@@ -10,6 +10,7 @@ import type { Prefs } from "@/lib/market/prefs";
 
 // 这三个数组是板块/股价/市值选项的唯一来源（中文标签也在这里）。
 // 选股页要渲染「已激活筛选」芯片时直接引用，别在别处另写一套标签。
+// eslint-disable-next-line react-refresh/only-export-components -- 既有共享常量/函数导出，单独拆文件超出本次机械清理
 export const BOARDS: { id: Prefs["board"]; label: string }[] = [
   { id: "all", label: "不限" },
   { id: "main", label: "沪深主板" },
@@ -17,6 +18,7 @@ export const BOARDS: { id: Prefs["board"]; label: string }[] = [
   { id: "kcb", label: "科创板" },
 ];
 
+// eslint-disable-next-line react-refresh/only-export-components -- 既有共享常量/函数导出，单独拆文件超出本次机械清理
 export const PRICES: { id: Prefs["price"]; label: string }[] = [
   { id: "all", label: "不限" },
   { id: "low", label: "10元以下" },
@@ -24,6 +26,7 @@ export const PRICES: { id: Prefs["price"]; label: string }[] = [
   { id: "high", label: "30元以上" },
 ];
 
+// eslint-disable-next-line react-refresh/only-export-components -- 既有共享常量/函数导出，单独拆文件超出本次机械清理
 export const CAPS: { id: Prefs["cap"]; label: string }[] = [
   { id: "all", label: "不限" },
   { id: "small", label: "100亿以下" },

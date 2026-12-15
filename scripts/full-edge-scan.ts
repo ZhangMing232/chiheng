@@ -17,7 +17,7 @@
  * 用法：node --experimental-strip-types --import ./scripts/alias.mjs scripts/full-edge-scan.ts [限速ms] [起始偏移]
  * 输出：data/full-edge-scan.json（结果追加，可断点续跑）
  */
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { legalReturn, limitUpSealed, ROUND_TRIP_COST_PCT, type LegalBar } from "../src/lib/market/backtest-legality.ts";
 

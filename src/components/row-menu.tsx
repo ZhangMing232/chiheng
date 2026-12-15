@@ -22,6 +22,7 @@ export type RowMenuState = {
 };
 
 /** 从表格行的 onContextMenu 事件开菜单：e.preventDefault() 掉系统菜单，再 openFor(e, items)。 */
+// eslint-disable-next-line react-refresh/only-export-components -- 既有共享常量/函数导出，单独拆文件超出本次机械清理
 export function useRowMenu() {
   const [menu, setMenu] = useState<RowMenuState | null>(null);
 

@@ -12,7 +12,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { breakRate, parsePool, rowIdOf, streakLadder, summarize, type LimitUpRow } from "@/lib/market/limit-up";
+import { breakRate, parsePool, rowIdOf, streakLadder, summarize } from "@/lib/market/limit-up";
 
 const upPayload = {
   data: {

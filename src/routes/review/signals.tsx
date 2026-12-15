@@ -15,7 +15,7 @@
  * 5. 非交易日东财返回空 → 页面说"这天不是交易日"，不显示全 0。
  */
 
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { Frame } from "@/components/screener/nav";
 import { SectionTabs, REVIEW_TABS } from "@/components/section-tabs";
 import { Panel, Stat, Tag, thClass, tdClass } from "@/components/terminal";

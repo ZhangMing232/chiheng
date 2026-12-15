@@ -12,7 +12,7 @@ import { test } from "node:test";
 import { healthChecks, type HealthInput } from "@/lib/market/portfolio-health";
 
 /** 一行持仓：默认未平仓、有现价。 */
-function open(id: string, price = 10): { id: string; name: string; exit: number | null } {
+function open(id: string, _price = 10): { id: string; name: string; exit: number | null } {
   return { id, name: id.toUpperCase(), exit: null };
 }
 

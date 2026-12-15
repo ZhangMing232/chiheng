@@ -82,7 +82,7 @@ async function main() {
   const ladder: Record<string, Record<string, Row[]>> = {};
   for (const d of show) {
     const byStreak: Record<string, Row[]> = {};
-    for (const [id, st] of streakByStockDate) {
+    for (const [, st] of streakByStockDate) {
       const s = st.get(d) ?? 0;
       if (s < 1) continue;
       const key = String(s);
@@ -98,7 +98,7 @@ async function main() {
     const today = show[k];
     const yday = show[k - 1];
     const p: Record<string, { total: number; promoted: number }> = {};
-    for (const [id, st] of streakByStockDate) {
+    for (const [, st] of streakByStockDate) {
       const ys = st.get(yday) ?? 0;
       const ts = st.get(today) ?? 0;
       if (ys < 1) continue;

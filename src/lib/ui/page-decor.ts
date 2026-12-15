@@ -22,7 +22,6 @@ import {
   Bell,
   CalendarRange,
   CheckCircle2,
-  Compass,
   BrainCircuit,
   Coins,
   CreditCard,

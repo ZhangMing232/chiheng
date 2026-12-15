@@ -154,7 +154,7 @@ export function buildStrategyBoard(
   days: BookDay[],
   variants: VariantDef[],
   retFn: ReturnFn,
-  priceById: Map<string, number> = new Map(),
+  _priceById: Map<string, number> = new Map(),
 ): StrategyStat[] {
   const defById = new Map(variants.map((v) => [v.id, v]));
   const acc = new Map<string, {

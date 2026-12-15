@@ -11,12 +11,11 @@
 import { useMemo } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { Frame } from "@/components/screener/nav";
-import { SectionTabs } from "@/components/section-tabs";
 import { StateBlock } from "@/components/state-block";
 import { Table, tdClass, thClass, pctClass } from "@/components/terminal";
 import { signedPct } from "@/lib/market/format";
 import { getFactorRuns } from "@/lib/market/quotes.functions";
-import { factorRows } from "@/lib/market/factors-view";
+import { batchSummary, factorRows } from "@/lib/market/factors-view";
 import type { FactorRunsPayload } from "@/lib/market/factor-runs-file";
 import {
   BatchPicker,
@@ -28,7 +27,6 @@ import {
 } from "@/components/factor-sections";
 import { PixelHeader } from "@/components/pixel-header";
 import { PixelSummary } from "@/components/pixel-summary";
-import { batchSummary } from "@/lib/market/factors-view";
 
 export const Route = createFileRoute("/factors/buckets")({
   validateSearch: (search: Record<string, unknown>) => ({ batch: parseBatch(search) }),

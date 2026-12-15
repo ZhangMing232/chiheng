@@ -487,7 +487,6 @@ async function checkAll(): Promise<{ checks: Check[]; trading: boolean; level: L
 
 function render(checks: Check[], trading: boolean, level: Level, brief = false): string {
   if (brief) {
-    const pick = (n: string) => checks.find((c) => c.name === n);
     return (
       `${formatClock(Date.now())} ` +
       checks

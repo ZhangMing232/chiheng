@@ -15,14 +15,12 @@
  */
 
 import { useMemo, useState } from "react";
-import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
+import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { Frame } from "@/components/screener/nav";
-import { SectionTabs } from "@/components/section-tabs";
 import { FactorLoopPanels } from "@/components/screener/factor-loop-panels";
 import { Stat, Panel, Tag, Prog } from "@/components/terminal";
 import { StateBlock } from "@/components/state-block";
 import { SourceLine } from "@/components/source-line";
-import { signedPct } from "@/lib/market/format";
 import { getFactorRuns, getGenomeView, getTombstones, runFactorTest } from "@/lib/market/quotes.functions";
 import { PARAM_BOUNDS } from "@/lib/market/factor-test-runner";
 import { batchSummary, factorRows, GATE_LEGEND, type BatchSummary, type FactorRowView } from "@/lib/market/factors-view";
@@ -301,7 +299,7 @@ function GateCards({ rows }: { rows: NonNullable<FactorRunsPayload["batch"]>["ro
  * 赤轨没有这些数，硬填=编假数，违反纪律；所以第二栏换成真实可算的成色指标，
  * 第三栏接真实死因档案（factor-tombstones.ts）的前 3 条。
  */
-function FactorLabCard({ summary, tombstones, batchIndex }: { summary: BatchSummary; tombstones: TombstoneRecord[]; batchIndex: number }) {
+function FactorLabCard({ summary, tombstones, batchIndex: _batchIndex }: { summary: BatchSummary; tombstones: TombstoneRecord[]; batchIndex: number }) {
   const { total, passed, strongest, nearMiss, familyClashes } = summary;
   const passRate = total > 0 ? passed / total : 0;
   const nearRate = total > 0 ? nearMiss.length / total : 0;

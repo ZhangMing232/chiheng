@@ -48,6 +48,7 @@ export function SectionTabs({ tabs, ariaLabel }: { tabs: SectionTab[]; ariaLabel
 /** 「研究」区的二级 tab（2026-10-26 四个平级页合成一页：个股研判/多空辩论/研报库/笔记）。 */
 /** 「复盘」区的二级 tab（2026-11-11 把 /overview 涨跌分布并进来；同一天把
  *  资金流向拆出去成平级的 /flow——它自己有 8 个子页，再挂在这里就是三层导航）。 */
+// eslint-disable-next-line react-refresh/only-export-components -- 既有共享常量/函数导出，单独拆文件超出本次机械清理
 export const REVIEW_TABS: SectionTab[] = [
   { to: "/review/", label: "每日复盘" },
   { to: "/review/breadth", label: "涨跌分布" },
@@ -55,6 +56,7 @@ export const REVIEW_TABS: SectionTab[] = [
   { to: "/review/events", label: "公司事件" },
 ];
 
+// eslint-disable-next-line react-refresh/only-export-components -- 既有共享常量/函数导出，单独拆文件超出本次机械清理
 export const RESEARCH_TABS: SectionTab[] = [
   { to: "/research/", label: "个股研判" },
   { to: "/research/debate", label: "多空辩论" },
@@ -63,6 +65,7 @@ export const RESEARCH_TABS: SectionTab[] = [
 ];
 
 /** 「题材」区（2026-11-11 三个平级页合成一页）：消息从哪来 → 钱在往哪去 → 里面哪几只。 */
+// eslint-disable-next-line react-refresh/only-export-components -- 既有共享常量/函数导出，单独拆文件超出本次机械清理
 export const THEME_TABS: SectionTab[] = [
   { to: "/themes/intel", label: "市场情报" },
   { to: "/themes/rotation", label: "题材轮动" },
@@ -70,6 +73,7 @@ export const THEME_TABS: SectionTab[] = [
 ];
 
 /** 「游资与席位」区（2026-11-11 合并）：今天谁在买 → 跟这些席位买到底赚不赚。 */
+// eslint-disable-next-line react-refresh/only-export-components -- 既有共享常量/函数导出，单独拆文件超出本次机械清理
 export const YOUZI_TABS: SectionTab[] = [
   { to: "/youzi/track", label: "游资追踪" },
   { to: "/youzi/seats", label: "席位档案" },
@@ -83,6 +87,7 @@ export const YOUZI_TABS: SectionTab[] = [
  * 合完的分工：今天的位置与封单看「今日梯队」，三天怎么变与晋级率看「三日演变」，
  * 今天那列的明细只在今日梯队出现一次。
  */
+// eslint-disable-next-line react-refresh/only-export-components -- 既有共享常量/函数导出，单独拆文件超出本次机械清理
 export const WATCH_TABS: SectionTab[] = [
   { to: "/watch/", label: "今日梯队" },
   { to: "/watch/history", label: "三日演变" },
@@ -101,6 +106,7 @@ export const WATCH_TABS: SectionTab[] = [
  *   基线证据 → 对照组本身是什么
  * 注意：因子层只做研究，不产生实盘信号。
  */
+// eslint-disable-next-line react-refresh/only-export-components -- 既有共享常量/函数导出，单独拆文件超出本次机械清理
 export const FACTOR_TABS: SectionTab[] = [
   { to: "/factors", label: "结论总览" },
   { to: "/factors/gates", label: "六关门控" },

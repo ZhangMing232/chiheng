@@ -38,6 +38,7 @@ export type HotkeyHandlers = {
  * 键位表。`?` 面板渲染它，实现也按它注册——**改这里就等于改了快捷键**，
  * 不要在别处另写一份文案。
  */
+// eslint-disable-next-line react-refresh/only-export-components -- 既有共享常量/函数导出，单独拆文件超出本次机械清理
 export const HOTKEYS: { keys: string[]; label: string; desc: string; group: string }[] = [
   { keys: ["⌘", "K"], label: "全局搜索", desc: "跳到顶栏搜索框，输入代码或名称搜全市场", group: "页面" },
   { keys: ["F5"], label: "刷新", desc: "重跑当前页的 loader，复用行情缓存", group: "页面" },
@@ -152,6 +153,7 @@ export function HotkeyProvider({ children }: { children: ReactNode }) {
  *
  * 传对象字面量就行——每次渲染重建没关系，handlers 最终存在 ref 里。
  */
+// eslint-disable-next-line react-refresh/only-export-components -- 既有共享常量/函数导出，单独拆文件超出本次机械清理
 export function useHotkeys(target: HotkeyHandlers): void {
   const { setTarget } = useContext(HotkeyContext);
   useEffect(() => {
