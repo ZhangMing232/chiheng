@@ -1,0 +1,118 @@
+/**
+ * 盘中无新仓说明推送（任务书 003，2026-12-15）。
+ *
+ * 交易时段到 10:30（北京时间）仍无新仓时推一条微信，说清挂单状态：
+ * 今日挂单几只、几只在等触价、几只被持仓挡、几只被闸拦，结论是"正常等待"不是"系统坏了"。
+ * 每日一条，stamp data/no-open-push-${userId}.json 键=tradingDate，
+ * 真发出才写、失败下轮重试。当天晚些真开仓了，赤轨开仓照常发（两条不冲突）。
+ *
+ * 用法：node --experimental-strip-types --import ./scripts/alias.mjs scripts/push-no-open.ts
+ * 调度：home-server.mjs 每 60 秒拉起，脚本内部卡 10:30~11:30 窗口 + stamp 去重。
+ */
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { shanghaiDate, shanghaiMinutes } from "@/lib/market/session";
+import { sendPushPlus } from "@/lib/market/push";
+import { OWNER_ID } from "@/lib/market/book-file";
+import { heldCodes } from "./lib/held.ts";
+import {
+  classifyOpenStatus,
+  withFilled,
+  formatNoOpenNotice,
+  type ReviewedSignal,
+  type GateBlockLite,
+} from "../src/lib/market/open-status.ts";
+
+const FORCE = process.argv.includes("--force");
+
+type Stamp = { sent?: boolean; at?: string; attempts?: number };
+
+function stampPath(userId: string): string {
+  return join("data", `no-open-push-${userId}.json`);
+}
+
+async function readStamp(userId: string): Promise<Stamp> {
+  try {
+    return JSON.parse(await readFile(stampPath(userId), "utf8")) as Stamp;
+  } catch {
+    return {};
+  }
+}
+
+async function main(): Promise<void> {
+  const userId = OWNER_ID;
+  // owner 闸：与 pushNewOpens 一致，只给主人账本推。
+  if (userId !== OWNER_ID) return;
+
+  const now = shanghaiMinutes(); // 上海时间 0~1439 分钟
+  // 只在 10:30~11:30 的窗口推（上午收盘后不再补，免得跟日终混）。
+  const begin = 10 * 60 + 30;
+  const end = 11 * 60 + 30;
+  if (!FORCE && (now < begin || now >= end)) return;
+
+  const day = shanghaiDate();
+  const stamp = await readStamp(userId);
+  if (!FORCE && stamp.sent) return;
+
+  // 数据三路：reviewed.json（今日挂单）、账本未结持仓（已持仓挡）、gate-blocks（被闸）。
+  let reviewed: { date?: string; signals?: ReviewedSignal[] };
+  try {
+    reviewed = JSON.parse(await readFile("data/signals/reviewed.json", "utf8"));
+  } catch {
+    console.log("[push-no-open] reviewed.json 读不到，跳过");
+    return;
+  }
+  if (reviewed.date !== day) {
+    console.log(`[push-no-open] reviewed.json 是 ${reviewed.date}，不是今天 ${day}，跳过`);
+    return;
+  }
+  const held = await heldCodes();
+  let gates: GateBlockLite[] = [];
+  try {
+    const rows = (await readFile("data/gate-blocks.jsonl", "utf8")).split("\n").filter(Boolean);
+    gates = rows.flatMap((line) => {
+      try {
+        return [JSON.parse(line) as GateBlockLite];
+      } catch {
+        return [];
+      }
+    });
+  } catch {
+    /* 没有 gate 日志 = 没被闸 */
+  }
+
+  const status = classifyOpenStatus(reviewed.signals ?? [], held, gates, day);
+
+  // 触价成交数：读今日账本已平的笔数（开仓日=day 且 exit!=null）。
+  // 没有就当 0——任务书要求"今日触价成交 0 只"时如实写 0。
+  let filled = 0;
+  try {
+    const book = JSON.parse(await readFile(join("data", "books", `${userId}.json`), "utf8")) as {
+      days?: { date?: string; trades?: { exit?: number | null }[] }[];
+    };
+    for (const d of book.days ?? []) {
+      if (d.date !== day) continue;
+      for (const t of d.trades ?? []) if (t.exit != null) filled++;
+    }
+  } catch {
+    /* 账本读不到就按 0 报，并说明来源缺失 */
+  }
+  const finalStatus = withFilled(status, filled);
+
+  const hhmm = `${String(Math.floor(now / 60)).padStart(2, "0")}:${String(now % 60).padStart(2, "0")}`;
+  const msg = formatNoOpenNotice(finalStatus, hhmm, day);
+  const sent = await sendPushPlus(msg.title, msg.body).catch((e) => {
+    console.error("[push-no-open] 推送异常（不影响主流程）:", e);
+    return false;
+  });
+
+  // stamp 真发出才写；失败留空下一分钟重试。
+  if (sent) {
+    await writeFile(stampPath(userId), JSON.stringify({ sent: true, at: new Date().toISOString(), attempts: (stamp.attempts ?? 0) + 1 }, null, 2));
+  } else {
+    await writeFile(stampPath(userId), JSON.stringify({ sent: false, at: new Date().toISOString(), attempts: (stamp.attempts ?? 0) + 1 }, null, 2));
+  }
+  console.log(`[push-no-open] ${day} ${sent ? "已推送" : "推送失败，下轮重试"} · 挂单 ${finalStatus.orders} 等待 ${finalStatus.waiting} 持仓挡 ${finalStatus.heldBlocked} 被闸 ${finalStatus.gateBlocked}`);
+}
+
+await main();

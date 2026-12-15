@@ -363,6 +363,9 @@ async function main() {
     lines.push("【今日判决】日频判决闸门未就绪，低估值仅作底仓，不追高。");
   }
   lines.push("注：低估值是长期固定股票池（本质银行beta），不是每日新机会——名单不变就不推。挂单价=竞价出清价（能成交）。");
+  // 挂单预期管理（任务书 003）：change/weekly/first 三种都走这里（同一 lines 数组），
+  // 让用户分清「在等触价」和「已成交」——成交瞬间会另推「赤轨开仓」。
+  lines.push("挂单价是限价等触价，触到才成交；成交瞬间会推『赤轨开仓』（含价格/止损/目标）。");
 
   const title = pushType === "change" ? `🔄 买单变化 ${day} +${added.length}` :
     pushType === "weekly" ? `📅 本周底仓 ${day}` : `🟢 今日买单 ${day}`;

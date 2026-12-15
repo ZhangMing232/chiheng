@@ -123,6 +123,20 @@ export function shanghaiHour(now = Date.now()): number {
   return Number(s);
 }
 
+/** 上海时间当天的分钟数（0~1439）。与 shanghaiDate/shanghaiHour 同一口径，
+ *  用于把「10:30 这种分钟级窗口」钉死在上海时区，不受主机时区漂移影响。 */
+export function shanghaiMinutes(now = Date.now()): number {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Shanghai",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date(now));
+  const h = Number(parts.find((p) => p.type === "hour")?.value ?? 0);
+  const m = Number(parts.find((p) => p.type === "minute")?.value ?? 0);
+  return h * 60 + m;
+}
+
 function entryOf(date: string, weekday: string, mins: number): "none" | "open" | "close" {
   if (!isTradingDay(date, weekday)) return "none";
   if (mins >= 9 * 60 + 25 && mins <= 9 * 60 + 30) return "open";

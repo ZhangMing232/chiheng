@@ -330,6 +330,29 @@ function runPushBuys() {
 }
 const pushBuysTimer = setInterval(runPushBuys, 60_000);
 
+// ── 盘中无新仓说明推送（2026-12-15 任务书 003）：10:30 仍无新仓时说清挂单状态。
+// 脚本内部卡 10:30~11:30 窗口 + stamp 每日一条，这里只管每分钟拉起（失败下轮重试）。
+let pushNoOpenRunning = false;
+function runPushNoOpen() {
+  if (pushNoOpenRunning) return;
+  const day = new Date().toLocaleDateString("sv-SE");
+  if (!isMarketOpen(day)) return;
+  const hour = new Date().getHours();
+  if (hour < 10 || hour > 11) return; // 脚本再精确卡 10:30~11:30
+  pushNoOpenRunning = true;
+  const child = spawn(
+    process.execPath,
+    ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/push-no-open.ts"],
+    { stdio: "inherit" },
+  );
+  child.on("error", (err) => { console.error(`无新仓说明推送拉起失败:`, err.message); pushNoOpenRunning = false; });
+  child.on("close", (code) => {
+    pushNoOpenRunning = false;
+    if (code) console.error(`无新仓说明推送失败（exit ${code}），下个 tick 重试`);
+  });
+}
+const pushNoOpenTimer = setInterval(runPushNoOpen, 60_000);
+
 // ── 信号跟踪：每天收盘后（15:10）跑，拉昨日信号的次日涨跌
 let signalTrackRanDay = "";
 function runSignalTrack() {
