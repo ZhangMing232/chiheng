@@ -1639,6 +1639,7 @@ export const getStrategyPerf = createServerFn({ method: "GET" }).handler(async (
     const { readFile } = await import("node:fs/promises");
     const { buildStrategyBoard } = await import("./hub");
     const { buildLifecycle } = await import("./strategy-lifecycle");
+    const { runningStrategyIds } = await import("./running-strategy-ids");
     const { readUserBook } = await import("./book-file");
     const { rowReturn } = await import("./positions");
     const { requireUserId } = await import("@/lib/auth/verify.server");
@@ -1660,14 +1661,13 @@ export const getStrategyPerf = createServerFn({ method: "GET" }).handler(async (
     const lifecycle = buildLifecycle(days, variants, gates);
 
     // 近 5 个交易日各策略开了几笔——「在跑」的唯一判据（账本实测，不信配置）。
-    const sorted = [...(book.days ?? [])].sort((a, b) => (a.date < b.date ? -1 : 1));
-    const recentDates = new Set(sorted.slice(-5).map((d) => d.date));
+    const sorted = [...(book.days ?? [])].sort((a, b) => a.date.localeCompare(b.date));
+    const recentIds = runningStrategyIds(book.days as never);
     const recentBy = new Map<string, number>();
-    for (const d of sorted) {
-      if (!recentDates.has(d.date)) continue;
+    for (const d of sorted.slice(-5)) {
       for (const t of d.trades as { style?: string; variant?: string | null }[]) {
         const id = t.variant || t.style || "未标";
-        recentBy.set(id, (recentBy.get(id) ?? 0) + 1);
+        if (recentIds.has(id)) recentBy.set(id, (recentBy.get(id) ?? 0) + 1);
       }
     }
 

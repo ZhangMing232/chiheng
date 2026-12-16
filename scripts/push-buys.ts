@@ -48,7 +48,6 @@ function predictionLines(): string[] {
     };
     const lines = [`【今日预测 · ${dc.date}】`];
     for (const [shape, p] of Object.entries(dc.picks ?? {})) {
-      if (shape.includes("解冻中")) continue; // 已死策略的候选不是预测（与展示诚实口径一致）
       const cs = (p.候选 ?? []).slice(0, 3);
       if (!cs.length) continue;
       const one = (c: { name: string; 挂单: number; 止损?: number; 目标?: number }) =>

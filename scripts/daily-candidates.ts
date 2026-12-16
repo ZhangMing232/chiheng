@@ -19,6 +19,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { strategyIdOf, strategyNameOf, type VariantDef } from "../src/lib/market/hub.ts";
 import { netReturn } from "../src/lib/market/journal-book.ts";
+import { runningStrategyIds } from "../src/lib/market/running-strategy-ids.ts";
+import { dailyCandidateStyleIds } from "../src/lib/market/daily-candidate-selection.ts";
 
 const OWNER_ID = "dev-user";
 
@@ -26,12 +28,19 @@ type Perf = { n: number; win: number; avg: number };
 
 async function main() {
   const book = JSON.parse(await readFile(join(process.cwd(), "data", "books", `${OWNER_ID}.json`), "utf8"));
+  const runningIds = runningStrategyIds(book.days);
 
   // 变体定义：给每个策略 id 一个可读名字 + 参数。
   let variants: VariantDef[] = [];
   try {
     variants = (JSON.parse(await readFile(join(process.cwd(), "data", "challengers.json"), "utf8")) as { list?: VariantDef[] }).list ?? [];
   } catch { /* 读不到就退化成「母策略名·变体id」 */ }
+  let gates: Record<string, { state?: string; reason?: string; since?: string }> = {};
+  try {
+    gates = JSON.parse(await readFile(join(process.cwd(), "data", "strategy-gates.json"), "utf8"));
+  } catch { /* 没有闸门记录 */ }
+  const { buildLifecycle } = await import("../src/lib/market/strategy-lifecycle.ts");
+  const lifecycleById = new Map(buildLifecycle(book.days, variants, gates).map((row) => [row.id, row]));
 
   // 各策略真实战绩（账本全量）——**按策略 id 算，变体独立成行**。
   const acc: Record<string, { n: number; w: number; s: number; name: string }> = {};
@@ -48,27 +57,36 @@ async function main() {
     }
   }
   const perf: Record<string, Perf> = {};
+  const historicalPerf: Record<string, Perf & { 状态: string }> = {};
   const names: Record<string, string> = {};
   for (const [id, { n, w, s, name }] of Object.entries(acc)) {
-    perf[id] = { n, win: Math.round((w / n) * 100), avg: Math.round((s / n) * 100) / 100 };
+    const row = { n, win: Math.round((w / n) * 100), avg: Math.round((s / n) * 100) / 100 };
+    if (runningIds.has(id)) {
+      perf[id] = row;
+    } else {
+      // 历史战绩与候选区分开；保留策略登记簿的真实状态，绝不把「已停」说成「已淘汰」。
+      const state = lifecycleById.get(id)?.state ?? "已停";
+      historicalPerf[id] = { ...row, 状态: `${state}·仅历史` };
+    }
     names[id] = name;
   }
 
-  // 今天的候选：rebound / trend 用 watchList，value/低估值 用 reviewed.json 的 ok 票。
-  // 「(解冻中)」「(审核通过)」是**状态后缀**，不是策略名——名字走 strategyNameOf。
-  const { watchList } = await import("../src/lib/market/strategies.ts");
+  // 候选只能来自近五个账本交易日实际开仓的策略；不维护独立策略清单。
+  // 变体使用 challengers.json 提供的母策略映射；配置不会让它绕过近期账本状态。
+  const { watchList, STYLES } = await import("../src/lib/market/strategies.ts");
   const { loadUniverse } = await import("../src/lib/market/quotes.functions.ts");
   const { DEFAULT_RULES } = await import("../src/lib/market/rules.ts");
   const uni = await loadUniverse();
   const picks: Record<string, unknown> = {};
-  for (const [shape, style] of [["中期反转(解冻中)", "rebound"], ["趋势回踩(解冻中)", "trend"]] as const) {
-    await enrichQuotesWithDespair(uni.quotes as never);
-    const list = watchList(uni.quotes, style, DEFAULT_RULES, () => true, undefined, undefined);
-    // 候选出自母策略的 watchList，对应战绩是母策略原版那一行（无 variant）。
-    const id = strategyIdOf({ style, variant: null });
-    picks[shape] = {
-      策略: names[id] ?? style,
-      历史战绩: perf[id] ?? null,
+  await enrichQuotesWithDespair(uni.quotes as never);
+  const runningStyles = dailyCandidateStyleIds(runningIds, variants, STYLES.map((style) => style.id));
+  for (const style of runningStyles) {
+    // 低估值候选来自审核后的 reviewed feed，其余原版策略使用对应 watchList。
+    if (style === "value") continue;
+    const list = watchList(uni.quotes, style as (typeof STYLES)[number]["id"], DEFAULT_RULES, () => true);
+    picks[style] = {
+      策略: names[style] ?? strategyNameOf({ style, variant: null }, variants),
+      历史战绩: perf[style] ?? null,
       候选: list.slice(0, 3).map((r) => ({ name: r.quote.name, code: r.quote.id, 挂单: r.buy, 止损: r.stop, 目标: r.sell })),
     };
   }
@@ -76,10 +94,12 @@ async function main() {
     const reviewed = JSON.parse(await readFile(join(process.cwd(), "data", "signals", "reviewed.json"), "utf8")) as {
       signals?: { code: string; name: string; buyPrice?: number; verdict?: string; leg?: string; strategy?: string }[];
     };
-    const okLong = (reviewed.signals ?? []).filter((s) => s.verdict === "ok" && s.leg === "long");
+    const okLong = runningIds.has("value")
+      ? (reviewed.signals ?? []).filter((s) => s.verdict === "ok" && s.leg === "long" && (!s.strategy || s.strategy === "value"))
+      : [];
     if (okLong.length) {
       const id = strategyIdOf({ style: "value", variant: null });
-      picks["低估值(审核通过)"] = {
+      picks["value"] = {
         策略: names[id] ?? "低估值",
         历史战绩: perf[id] ?? null,
         候选: okLong.slice(0, 3).map((s) => ({ name: s.name, code: s.code, 挂单: s.buyPrice, 审核: "ok" })),
@@ -94,10 +114,12 @@ async function main() {
     // performance 的 key 是策略 id（value / value-stop10 / rebound-hold12 …），
     // names 给出每个 id 的可读名——变体是独立策略，战绩不能混算。
     performance: perf,
+    historicalPerformance: historicalPerf,
     names,
     picks,
   };
-  await writeFile(join(process.cwd(), "data", "daily-candidates.json"), JSON.stringify(out, null, 2));
+  const output = process.env.CHIHENG_DAILY_CANDIDATES_OUT || join(process.cwd(), "data", "daily-candidates.json");
+  await writeFile(output, JSON.stringify(out, null, 2));
   console.log(`[daily-candidates] 已生成 ${out.date}（${Object.keys(picks).length} 个形状 · ${Object.keys(perf).length} 个策略战绩）`);
 }
 
