@@ -133,17 +133,20 @@ test("任务书004-修复3：不传 id/name 时退回 10%（向后兼容）", ()
   assert.equal(limitUpSealed(main, 10), true, "老调用方仍按 10%");
 });
 
-test("任务书004-修复4：价格笼子生效——连续竞价超买价上限被拒", async () => {
+test("任务书004-修复4：价格笼子生效——连续竞价超买价上限被拒（孰高/孰低方向已修正）", async () => {
   const { checkOrder } = await import("./a-share-rules.ts");
   // 2026-12-15 周一 10:00 上海 = 02:00 UTC，连续竞价
   const now = new Date("2026-12-15T02:00:00Z");
   const base = { side: "buy" as const, now, qty: 100, id: "sh600000", name: "主板票", prevClose: 10 };
-  // 买入上限 min(10*1.02, 10+0.1)=10.1
-  assert.equal(checkOrder({ ...base, price: 10.1 }).ok, true, "正好上限通过");
-  const capped = checkOrder({ ...base, price: 11 });
-  assert.equal(capped.ok, false, "超上限被拒");
+  // 2026-12-16 修：买入上限是 max(10*1.02, 10+0.1)=10.2（孰高），原先 min 算成 10.1
+  assert.equal(checkOrder({ ...base, price: 10.1 }).ok, true, "10.1 在上限内通过");
+  assert.equal(checkOrder({ ...base, price: 10.2 }).ok, true, "正好上限 10.2 通过");
+  assert.equal(checkOrder({ ...base, price: 10.15 }).ok, true, "10.15 原先被 min 误拒，现在应通过");
+  const capped = checkOrder({ ...base, price: 10.21 });
+  assert.equal(capped.ok, false, "超上限 10.2 被拒");
   assert.match(capped.reasons.join(" "), /价格笼子/);
-  // 卖出下限 max(10*0.98, 10-0.1)=9.9
+  // 卖出下限 min(10*0.98, 10-0.1)=9.8（孰低），原先 max 算成 9.9
+  assert.equal(checkOrder({ ...base, side: "sell", price: 9.85 }).ok, true, "9.85 在下限内通过");
   const sold = checkOrder({ ...base, side: "sell", price: 9 });
   assert.equal(sold.ok, false);
   assert.match(sold.reasons.join(" "), /价格笼子/);

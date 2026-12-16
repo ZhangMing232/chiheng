@@ -21,7 +21,9 @@ export async function enrichQuotesWithDespair(quotes: WithDespair[]): Promise<vo
   let factors: Record<string, DespairFac>;
   try {
     const { readFileSync } = await import("node:fs");
-    const raw = JSON.parse(readFileSync("data/despair-factors.json", "utf8")) as {
+    // 和其他模块同口径：优先 CHIHENG_DATA_DIR（测试/多环境），否则相对 cwd 的 data/。
+    const dataDir = process.env.CHIHENG_DATA_DIR ?? "data";
+    const raw = JSON.parse(readFileSync(`${dataDir}/despair-factors.json`, "utf8")) as {
       factors?: Record<string, DespairFac>;
     };
     factors = raw.factors ?? {};

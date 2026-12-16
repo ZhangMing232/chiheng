@@ -23,6 +23,8 @@
  * 4. 表头行不是数据：解析按「第二格是 YYYY-MM-DD」判定，认不出就跳过，不硬凑。
  */
 
+import { round2 } from "./format.ts";
+
 export type YieldPoint = {
   date: string;
   /** 3月 ~ 30年，八档，单位 %。缺档是 null（不同曲线起点不同） */
@@ -375,8 +377,4 @@ export function twelveMonthChange(rows: readonly SocialFinancingRow[], key: "afr
   if (usable.length < 12) return null;
   const tail = usable.slice(-12);
   return round2(tail.reduce((sum, r) => sum + (r[key] as number), 0));
-}
-
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
 }

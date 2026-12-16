@@ -107,6 +107,8 @@ export function collectPendingExits(
   return { pending, seeded };
 }
 
+import { roundTripFee } from "./fill-model.ts";
+
 /** 卖出原因的中文标签。老账没有 exitReason → 「已结算」（不反推原因）。 */
 export function exitReasonLabel(reason: EventTrade["exitReason"] | undefined): string {
   if (reason === "stop") return "止损";
@@ -125,8 +127,11 @@ export function exitPct(t: EventTrade): number {
   return Math.round((GROSS - ROUND_TRIP_PCT) * 100) / 100;
 }
 
-/** 权威往返成本（%）：fill-model.roundTripFee(10万)=0.302%。与 backtest-legality 同一数值。 */
-export const ROUND_TRIP_PCT = 0.302;
+/**
+ * 权威往返成本（%）：从 fill-model.roundTripFee() 派生（10 万本金 = 0.302%）。
+ * 2026-12-16：不再手写 0.302 字面量——费率一改这里自动跟着变，不会和账本口径漂移。
+ */
+export const ROUND_TRIP_PCT = Number((roundTripFee() * 100).toFixed(3));
 
 /** 单只开仓文案。 */
 /**

@@ -26,6 +26,7 @@ const posixJoin = (...parts: string[]): string => parts.join("/");
 import { tStat } from "./strategy-gate.ts";
 import { dayReliable, netReturn } from "./journal-book.ts";
 import { styleOf } from "./strategies.ts";
+import { writeJsonAtomic } from "./json-file.ts";
 
 /** 每套策略同时在跑的挑战者上限——防止一口气提名一堆把纸面名额稀释成噪声。
  *  定义在这里（客户端安全模块）而不是 strategy-ai（server-only）：持仓页的
@@ -157,9 +158,7 @@ export async function loadChallengerRule(): Promise<ChallengerRule> {
 export async function saveChallengerRule(patch: Partial<ChallengerRule>): Promise<ChallengerRule> {
   const current = await loadChallengerRule();
   const merged = sanitizeRule({ ...current, ...patch });
-  const { mkdir, writeFile } = await fsApi();
-  await mkdir(dataDir(), { recursive: true });
-  await writeFile(challengerRulePath(), JSON.stringify(merged, null, 2));
+  await writeJsonAtomic(challengerRulePath(), merged);
   return merged;
 }
 
@@ -225,9 +224,7 @@ export async function readChallengers(): Promise<ChallengersFile> {
 }
 
 export async function writeChallengers(file: ChallengersFile) {
-  const { mkdir, writeFile } = await fsApi();
-  await mkdir(dataDir(), { recursive: true });
-  await writeFile(challengersPath(), JSON.stringify(file, null, 2));
+  await writeJsonAtomic(challengersPath(), file);
 }
 
 export async function readChampions(): Promise<ChampionsFile> {
@@ -242,9 +239,7 @@ export async function readChampions(): Promise<ChampionsFile> {
 }
 
 export async function writeChampions(file: ChampionsFile) {
-  const { mkdir, writeFile } = await fsApi();
-  await mkdir(dataDir(), { recursive: true });
-  await writeFile(championsPath(), JSON.stringify(file, null, 2));
+  await writeJsonAtomic(championsPath(), file);
 }
 
 /** 每次参数切换/回滚追加一行留档。回滚靠它知道上一任是谁。 */
@@ -290,8 +285,9 @@ export function tradingDaysSince(days: { date?: string }[], since: string): numb
  */
 export function bucketReturns(
   days: { date?: string; signalTime?: string; trades: { entry?: number; exit?: number | null; style?: string; variant?: string }[] }[],
-  /** 只统计该日期（含）之后的平仓。2026-11-17 D-RESUME：解冻变体的判决样本
-   *  从解冻日起重新计数（预登记口径），旧笔是先验不进判决。不传=旧行为。 */
+  /** 只统计建仓日（day.date，含）之后的样本。2026-11-17 D-RESUME：解冻变体的判决样本
+   *  从解冻日起重新计数（预登记口径），旧笔是先验不进判决。不传=旧行为。
+   *  2026-12-16 注：过滤的是建仓日而非平仓日，与「解冻后新建的仓才算」语义一致，注释已对齐。 */
   since?: string,
 ): Map<string, number[]> {
   const buckets = new Map<string, number[]>();
@@ -320,6 +316,19 @@ export type ChallengerDecision =
   | { action: "none"; reason: string };
 
 /**
+ * 判决动作 → 挑战者状态的唯一映射。
+ * 两套词表（action: promote/reject/inconclusive，status: promoted/rejected/inconclusive）
+ * 曾靠调用方手写三元表达式映射，2026-10-28 把 "reject" 直接写进 status 导致 UI 崩过。
+ * 集中在这里，调用方只许走这个函数。
+ */
+export function statusOfAction(action: ChallengerDecision["action"]): Challenger["status"] | null {
+  if (action === "promote") return "promoted";
+  if (action === "reject") return "rejected";
+  if (action === "inconclusive") return "inconclusive";
+  return null;
+}
+
+/**
  * 判决一个挑战者。champ = 冠军同期逐笔净收益，chal = 挑战者逐笔净收益，
  * 都要按平仓日排好序、只数信号日可信的天（调用方负责过滤）。
  */
@@ -338,7 +347,8 @@ export function judgeChallenger(champ: number[], chal: number[], tradingDays = 0
   if (chal.length < rule.minTrades || champ.length < rule.minTrades) {
     return { action: "none", reason: "" };
   }
-  const ownT = tStat(chal.slice(-rule.maxTrades));
+  // ownT 与 welchT 用同一批样本（全量 chal），不再一个截 maxTrades 一个用全量。
+  const ownT = tStat(chal);
   if (ownT != null && ownT <= rule.rejectT) {
     return {
       action: "reject",

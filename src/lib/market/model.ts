@@ -11,6 +11,7 @@ import type { Board, Quote } from "@/lib/market/types";
 import { marketOf } from "@/lib/market/markets";
 import { DEFAULT_RULES, type EarlyRules } from "@/lib/market/rules";
 import { limitPctOf } from "@/lib/market/a-share-rules";
+import { round2 } from "@/lib/market/format";
 
 export type Scored = { score: number; reasons: string[] };
 
@@ -27,10 +28,6 @@ export const HOLD_SESSIONS = 8;
 
 /** 样本要满这么多交易日，上涨占比才不算太短。不是持股天数。 */
 export const TRACK_NEED = 60;
-
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
-}
 
 /**
  * 止损和止盈都从这套策略的区间来，不另写固定百分比。

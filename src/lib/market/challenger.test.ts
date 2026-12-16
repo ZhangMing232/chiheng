@@ -190,3 +190,11 @@ test("2026-12-15：转正的变体仍独立建仓（promoted 不算历史）", (
   assert.equal(isTradingChallenger({ status: "rejected" }), false);
   assert.equal(isTradingChallenger({ status: "inconclusive" }), false);
 });
+
+test("2026-12-16：statusOfAction 是 action→status 的唯一映射（防两套词表写错）", async () => {
+  const { statusOfAction } = await import("@/lib/market/challenger");
+  assert.equal(statusOfAction("promote"), "promoted");
+  assert.equal(statusOfAction("reject"), "rejected");
+  assert.equal(statusOfAction("inconclusive"), "inconclusive");
+  assert.equal(statusOfAction("none"), null);
+});

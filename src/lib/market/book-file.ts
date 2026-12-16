@@ -84,22 +84,41 @@ async function readRaw<T>(userId: string): Promise<VersionedBook<T>> {
   await migrateOwner();
   const { readFile } = await fsApi();
   const { createHash } = await cryptoApi();
+  const path = bookPath(userId);
+  let raw: string;
   try {
-    // 一次读取、就地算版本：分两次读的话，中间若有人写账，版本和内容就对不上，
-    // 会让紧接着的写回被误判成并发冲突。
-    const raw = await readFile(bookPath(userId), "utf8");
-    const parsed = JSON.parse(raw) as StoredBook<T>;
-    return {
-      book: {
-        joinedAt: typeof parsed.joinedAt === "string" ? parsed.joinedAt : shanghaiDate(),
-        days: Array.isArray(parsed.days) ? parsed.days : [],
-        nextSettleAt: parsed.nextSettleAt,
-      },
-      version: createHash("sha256").update(raw).digest("hex").slice(0, 16),
-    };
-  } catch {
-    return { book: { joinedAt: shanghaiDate(), days: [] }, version: null };
+    raw = await readFile(path, "utf8");
+  } catch (error) {
+    // 只有「文件不存在」才是空账（新用户）。权限/IO 错误绝不能当成空账——
+    // 那会让后续 writeUserBook 拿空账把原文件覆盖掉。
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return { book: { joinedAt: shanghaiDate(), days: [] }, version: null };
+    }
+    throw new Error(`读账本失败（${path}）：${error instanceof Error ? error.message : String(error)}`);
   }
+  let parsed: StoredBook<T>;
+  try {
+    parsed = JSON.parse(raw) as StoredBook<T>;
+  } catch (error) {
+    // 2026-12-16 修：损坏的账本原先被当成「没有账」返回空账 + version=null，
+    // 随后一次写入就把整本历史静默覆盖了。现在明确抛错，让人从备份恢复。
+    throw new Error(
+      `账本文件损坏（${path}）：JSON 解析失败——拒绝当成空账，请从 ~/chiheng-backup 恢复（${error instanceof Error ? error.message : String(error)}）`,
+    );
+  }
+  if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.days)) {
+    throw new Error(`账本文件结构不对（${path}）：缺 days 数组——拒绝当成空账`);
+  }
+  // 一次读取、就地算版本：分两次读的话，中间若有人写账，版本和内容就对不上，
+  // 会让紧接着的写回被误判成并发冲突。
+  return {
+    book: {
+      joinedAt: typeof parsed.joinedAt === "string" ? parsed.joinedAt : shanghaiDate(),
+      days: parsed.days,
+      nextSettleAt: parsed.nextSettleAt,
+    },
+    version: createHash("sha256").update(raw).digest("hex").slice(0, 16),
+  };
 }
 
 export async function readUserBookWithVersion<T>(userId: string): Promise<VersionedBook<T>> {
@@ -185,7 +204,9 @@ export async function ensureUserBook(userId: string): Promise<void> {
   const { readFile } = await fsApi();
   try {
     await readFile(bookPath(userId), "utf8");
-  } catch {
+  } catch (error) {
+    // 只有文件不存在才建新账；权限/IO 错误直接抛出，不能拿空账覆盖未知状态。
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     await writeUserBook(userId, { joinedAt: shanghaiDate(), days: [] });
   }
 }

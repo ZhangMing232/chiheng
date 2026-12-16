@@ -288,12 +288,22 @@ export const FACTOR_EXPR_VARS = FACTOR_VARS;
 /** 兼容旧导入：因子表达式允许的函数名（propose prompt 用它列「函数只能用 X/Y/Z」）。 */
 export const FACTOR_EXPR_FUNCS: string[] = Object.keys(FUNCS);
 
+/** 编译缓存：表达式字符串 → 已编译求值函数（纯函数、无状态，可安全复用）。
+ *  选股热路径上 specSelectPass / specScore / specPrices 会对全市场每只票反复调
+ *  compileSpecExpr，原先每次都重新 tokenize + toRPN。缓存后同一表达式只编译一次。 */
+const factorExprCache = new Map<string, (m: MetricRow) => number | null>();
+
 /** 编译因子表达式（MetricRow 上下文）。行为和旧 compileFactorExpr 完全一致。 */
 export function compileFactorExpr(src: string): (m: MetricRow) => number | null {
+  const hit = factorExprCache.get(src);
+  if (hit) return hit;
   // MetricRow 没有 string 索引签名，通用求值器认不了它——这里桥接一下。
   // 白名单已经保证了只有 FACTOR_VARS 里的字段会被读，多余键不会被碰。
   const get = compileExpr(src, FACTOR_VARS);
-  return (m: MetricRow) => get(m as unknown as Record<string, number | null>);
+  const fn = (m: MetricRow) => get(m as unknown as Record<string, number | null>);
+  if (factorExprCache.size >= 2000) factorExprCache.clear();
+  factorExprCache.set(src, fn);
+  return fn;
 }
 
 /** 编译 + 试算一行全零指标，提前抓出「语法对但全 null」的废表达式。 */
@@ -388,10 +398,17 @@ export function quoteFeatures(q: SpecQuote): Record<string, number | null> {
   };
 }
 
-/** 编译 spec 表达式（Quote 上下文）。选股条件 / 排序 / 定价都走它。 */
-export function compileSpecExpr(src: string): (q: Parameters<typeof quoteFeatures>[0]) => number | null {
+const specExprCache = new Map<string, (q: SpecQuote) => number | null>();
+
+/** 编译 spec 表达式（Quote 上下文）。选股条件 / 排序 / 定价都走它；按 src 缓存编译结果。 */
+export function compileSpecExpr(src: string): (q: SpecQuote) => number | null {
+  const hit = specExprCache.get(src);
+  if (hit) return hit;
   const get = compileExpr(src, SPEC_VARS);
-  return (q) => get(quoteFeatures(q));
+  const fn = (q: SpecQuote) => get(quoteFeatures(q));
+  if (specExprCache.size >= 2000) specExprCache.clear();
+  specExprCache.set(src, fn);
+  return fn;
 }
 
 /** 对外（提议 prompt）只读视图：spec 表达式里合法的变量名清单。 */

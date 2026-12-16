@@ -8,7 +8,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { daySlotsLeft, takeBuys, watchList, MAX_POSITIONS, specSelectionStats, quoteOrderForSpec, specSelectPass, specPrices, type Listed, type StrategySpec } from "@/lib/market/strategies";
+import { daySlotsLeft, takeBuys, watchList, MAX_POSITIONS, specSelectionStats, quoteOrder, quoteOrderForSpec, specSelectPass, specPrices, type Listed, type StrategySpec } from "@/lib/market/strategies";
 import { DEFAULT_RULES } from "@/lib/market/rules";
 
 function quote(id: string, chg = 0) {
@@ -260,9 +260,31 @@ test("specPrices·spot：现价买，卖/止损按百分比夹在买价两侧", 
 test("specPrices·peAnchor：缺 pe 或锚定倍数返回 null；给了就夹在买价两侧", () => {
   const noPe = { ...quote("sz0001"), pe: null };
   assert.equal(specPrices(spec({ pricing: { shape: "peAnchor", buyPe: 15, sellPe: 22, stopPe: 18 } }), noPe), null);
+  // 2026-12-16 修：pe ≤ 0 也必须返回 null（否则 buy0 / sell / stop 会除零或出负价）
+  const zeroPe = { ...quote("sz0001"), pe: 0 };
+  const negPe = { ...quote("sz0001"), pe: -5 };
+  const anchor = spec({ pricing: { shape: "peAnchor", buyPe: 15, sellPe: 22, stopPe: 18 } });
+  assert.equal(specPrices(anchor, zeroPe), null, "pe=0 不能算出合法三价");
+  assert.equal(specPrices(anchor, negPe), null, "pe<0 不能算出合法三价");
   const q = { ...quote("sz0001"), price: 10, pe: 20 };
   const p = specPrices(spec({ pricing: { shape: "peAnchor", buyPe: 15, sellPe: 22, stopPe: 18 } }), q);
   assert.ok(p != null && p.stop < p.buy && p.buy < p.sell, "peAnchor 三价必须 stop<buy<sell");
+});
+
+test("quoteOrderForSpec·breakout：涨过买入价且在追高上限内才命中（2026-12-16 修）", () => {
+  const s = spec({ pricing: { shape: "breakout", pct: 2 }, stopPct: 8, targetPct: 10 });
+  // chg=3 → 昨收 10、买价 10.2、追高上限 round2(10.2*1.015)=10.35
+  const inRange = { ...quote("sz0001", 3), price: 10.3 };
+  const o = quoteOrderForSpec(s, inRange);
+  assert.ok(o != null, "选股与三价都成立");
+  assert.equal(o.buy, 10.2);
+  assert.equal(o.hit, true, "10.3 落在 [10.2, 10.35] 应命中（原先 price<=buy 时这里恒为 false）");
+  // 还没突破买入价：不命中
+  const below = { ...quote("sz0002", 0), price: 10 };
+  assert.equal(quoteOrderForSpec(s, below)?.hit, false, "现价低于买入价不算突破");
+  // 冲过追高上限：不追
+  const chase = { ...quote("sz0003", 5), price: 10.5 }; // 昨收 10 → 买价 10.2、上限 10.35
+  assert.equal(quoteOrderForSpec(s, chase)?.hit, false, "超过买入价×1.015 不追");
 });
 
 test("quoteOrderForSpec：通过选股且可交易才返回 Order；ST / 选股不过都返回 null", () => {
@@ -286,4 +308,13 @@ test("specSelectionStats：在一组行情里数出通过选股的票数，并�
   assert.equal(stats.passed, 3, "pe<=18 通过 3 只");
   // 排序按 rankBy=40-pe 降序：pe=8(score32) > pe=10(30) > pe=15(25)
   assert.deepEqual(stats.top.map((t) => t.id), ["sz0004", "sz0001", "sz0002"]);
+});
+
+test("2026-12-16 修：despair 边界——市值缺失/非数、chg 缺失都不能靠比较为 false 放行", () => {
+  const df = { near52w: 0.5, highAge: 200, loRatio: 1.1 };
+  const base = { ...quote("sh600001", 2), price: 8, d60: -10, amount: 5000, cap: 100, df };
+  assert.ok(quoteOrder("despair", base as never, DEFAULT_RULES) != null, "合法输入应出票");
+  assert.equal(quoteOrder("despair", { ...base, cap: null } as never, DEFAULT_RULES), null, "cap 缺失不放行");
+  assert.equal(quoteOrder("despair", { ...base, cap: Number.NaN } as never, DEFAULT_RULES), null, "cap=NaN 不放行");
+  assert.equal(quoteOrder("despair", { ...base, chg: null } as never, DEFAULT_RULES), null, "chg 缺失不能拿现价冒充买入价");
 });

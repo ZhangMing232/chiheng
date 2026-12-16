@@ -6,9 +6,10 @@
  * 选股条件没变，版本号不动；条件变了，版本号加一。文件坏了就用默认规则。
  */
 
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DEFAULT_RULES, parseRules, sameSelection, type EarlyRules } from "@/lib/market/rules";
+import { writeJsonAtomic } from "./json-file.ts";
 
 // 必须在用到的时候才 join：本文件会进客户端 bundle（quotes.functions.ts 引用），
 // 浏览器里 node:path 是空壳，模块顶层调用 join 会让整站 JS 一启动就崩（2026-10-16 修过）。
@@ -32,7 +33,7 @@ export async function writeRules(input: EarlyRules): Promise<EarlyRules> {
   const prev = await readRules();
   const version = sameSelection(prev, input) ? prev.version : prev.version + 1;
   const next = { ...input, version };
-  await mkdir(join(process.cwd(), "data"), { recursive: true });
-  await writeFile(rulesPath(), JSON.stringify(next, null, 2));
+  // 原子写（tmp + rename）：记账进程每分钟读这份文件，不能让它读到半截 JSON。
+  await writeJsonAtomic(rulesPath(), next);
   return next;
 }

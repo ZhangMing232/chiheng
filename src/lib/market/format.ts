@@ -6,6 +6,11 @@
  * 正数是涨（红），负数是跌（绿）。资金按万元进，市值按亿元进。无效或没有就显示「—」。
  */
 
+/** 四舍五入到分（两位小数）。价格、止损、目标价全项目统一用这一份（原 model/strategies/macro 各抄过一份）。 */
+export function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
 /** 按涨跌给样式类名。正数 text-up（红涨），负数 text-down（绿跌），零或没有是灰色 text-muted。 */
 export function toneClass(n: number | null | undefined): string {
   if (n == null || !Number.isFinite(n) || n === 0) return "text-muted";

@@ -14,7 +14,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DAY_BAR_READY_MINUTES, dayBarReady, isTradingDay, shanghaiDate, shanghaiHour } from "@/lib/market/session";
+import { DAY_BAR_READY_MINUTES, dayBarReady, isTradingDay, sessionPhase, shanghaiDate, shanghaiHour } from "@/lib/market/session";
 
 /** 用带 +08:00 的字面量造时刻，不受本机时区影响。 */
 const at = (iso: string): number => Date.parse(`${iso}+08:00`);
@@ -54,4 +54,35 @@ test("shanghaiHour：上海 00-07 点时 UTC 还是前一天，小时按上海�
   assert.equal(shanghaiHour(Date.parse("2026-11-15T16:30:00Z")), 0, "上海 00:30");
   assert.equal(shanghaiHour(Date.parse("2026-11-15T23:30:00Z")), 7, "上海 07:30");
   assert.equal(shanghaiHour(Date.parse("2026-11-16T01:30:00Z")), 9, "上海 09:30");
+});
+
+// 2026-12-16 修：matching / tailHalf 原先只写下限没有 < 15:00，收盘后到午夜恒为 true。
+test("sessionPhase：15:00 收盘后 matching/tailHalf 必须为 false，不能再当盘中", () => {
+  // 2026-12-16 是周三（交易日）
+  const at1530 = sessionPhase(at("2026-12-16T15:30:00"));
+  assert.equal(at1530.sealed, true);
+  assert.equal(at1530.matching, false, "15:30 已收盘，不是连续竞价时段");
+  assert.equal(at1530.tailHalf, false, "15:30 已收盘，不是 14:30–15:00 尾盘窗口");
+  const at2000 = sessionPhase(at("2026-12-16T20:00:00"));
+  assert.equal(at2000.matching, false, "20:00 不能当盘中（否则记账进程每分钟全量拉行情）");
+  assert.equal(at2000.tailHalf, false, "20:00 不能当尾盘");
+  const at2359 = sessionPhase(at("2026-12-16T23:59:00"));
+  assert.equal(at2359.matching, false);
+  assert.equal(at2359.tailHalf, false);
+});
+
+test("sessionPhase：尾盘窗口边界仍是 14:30 起、15:00 止", () => {
+  const at1429 = sessionPhase(at("2026-12-16T14:29:00"));
+  assert.equal(at1429.matching, true);
+  assert.equal(at1429.tailHalf, false, "14:29 还没到尾盘窗口");
+  const at1430 = sessionPhase(at("2026-12-16T14:30:00"));
+  assert.equal(at1430.tailHalf, true, "14:30 尾盘窗口开始");
+  assert.equal(at1430.matching, true);
+  const at1459 = sessionPhase(at("2026-12-16T14:59:00"));
+  assert.equal(at1459.tailHalf, true, "14:59 仍在尾盘窗口");
+  assert.equal(at1459.matching, true);
+  const at1500 = sessionPhase(at("2026-12-16T15:00:00"));
+  assert.equal(at1500.tailHalf, false, "15:00 整已收盘");
+  assert.equal(at1500.matching, false);
+  assert.equal(at1500.sealed, true);
 });

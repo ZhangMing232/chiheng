@@ -16,9 +16,10 @@
  */
 
 import type { EventDay, EventTrade } from "./trade-events.ts";
+import { ROUND_TRIP_PCT } from "./trade-events.ts";
 
-/** 与 trade-events.exitPct 同一权威口径（fill-model 往返 0.302%）。 */
-export const ROUND_TRIP_PCT = 0.302;
+/** 与 trade-events.exitPct 同一权威口径（从 fill-model.roundTripFee 派生，不再手写常量）。 */
+export { ROUND_TRIP_PCT };
 
 export type ClosedStat = { n: number; wins: number; avgPct: number };
 

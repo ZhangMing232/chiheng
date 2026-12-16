@@ -20,6 +20,8 @@
  *   ③ 涨跌幅对不对（板块+ST）？成本扣没扣？
  */
 
+import { shanghaiMinutes as shanghaiMinutesOf } from "./session.ts";
+
 /** 交易日内的时段（上海时间，分钟数 = 时*60+分）。 */
 export const SESSIONS = {
   /** 集合竞价：9:15-9:25（9:20-9:25 不可撤单）；9:25 出清价。 */
@@ -47,10 +49,13 @@ export function inAfterHoursFixedPrice(now = new Date()): boolean {
 /** 上海时间与 UTC 的差（毫秒）。 */
 export const SHANGHAI_OFFSET_MS = 8 * 3600_000;
 
-/** 取当前上海时间的「时*60+分」。 */
+/**
+ * 取当前上海时间的「时*60+分」。
+ * 2026-12-16：实现统一走 session.ts 的 shanghaiMinutes（唯一实现），
+ * 这里只保留 Date 入参的兼容签名，避免两个同名实现各自漂移。
+ */
 export function shanghaiMinutes(now = new Date()): number {
-  const s = new Date(now.getTime() + SHANGHAI_OFFSET_MS);
-  return s.getUTCHours() * 60 + s.getUTCMinutes();
+  return shanghaiMinutesOf(now.getTime());
 }
 
 /** 当前是否处于可以下单的连续竞价时段（9:30-11:30 / 13:00-14:57）。 */
@@ -85,7 +90,7 @@ export function isAfterClose(now = new Date()): boolean {
  *   - 新股上市前 5 个交易日不设涨跌幅——见 `newStockNoLimit`（数据侧需上市日期）
  */
 export type Board = "main" | "chinext" | "star" | "bse" | "other";
-export function boardOf(id: string): Board {
+export function boardKindOf(id: string): Board {
   const bare = id.replace(/^(sh|sz|bj)/i, "");
   if (id.startsWith("bj") || bare.startsWith("8") || bare.startsWith("4") || bare.startsWith("92")) return "bse";
   if (id.startsWith("sh688") || id.startsWith("sh689")) return "star";
@@ -96,7 +101,7 @@ export function boardOf(id: string): Board {
 export function limitPctOf(id: string, name: string): number | null {
   const n = name.toUpperCase();
   if (n.includes("ST") || name.includes("退")) return 5;
-  switch (boardOf(id)) {
+  switch (boardKindOf(id)) {
     case "main": return 10;
     case "chinext":
     case "star": return 20;
@@ -274,18 +279,21 @@ export function checkOrder(input: {
   }
   if (!(input.price > 0)) reasons.push("价格不合法");
 
-  // 价格笼子（2026-12-15 任务书 004）：连续竞价阶段买入申报价 ≤ 基准价×102%，
-  // 卖出 ≥ 基准价×98%（还有 ±0.10 元的孰低/孰高口径）。
+  // 价格笼子（2026-12-15 任务书 004；2026-12-16 修方向）：连续竞价阶段买入申报价
+  // 不得高于「基准价×102%」与「基准价 + 0.10 元」的**孰高**值，卖出不得低于
+  // 「基准价×98%」与「基准价 − 0.10 元」的**孰低**值（沪深交易规则原文）。
+  // 原先 min/max 写反，10 元票把上限算成 10.10（应为 10.20），高价股更离谱
+  // （100 元票上限只剩 100.10，涨 0.1% 就拒），会误拒合法买单。
   // 基准价权威是最低卖价/最高买价，本系统没有逐笔盘口，退回昨收作基准并在原因里写清。
   // 收盘集合竞价阶段不适用（PRICE_CAGE.appliesInCallAuction=false），竞价时段也不套。
   if (inCont && input.prevClose > 0 && !PRICE_CAGE.appliesInCallAuction) {
-    const buyCap = Math.min(input.prevClose * PRICE_CAGE.buyUpPct, input.prevClose + PRICE_CAGE.priceBandYuan);
-    const sellFloor = Math.max(input.prevClose * PRICE_CAGE.sellDownPct, input.prevClose - PRICE_CAGE.priceBandYuan);
+    const buyCap = Math.max(input.prevClose * PRICE_CAGE.buyUpPct, input.prevClose + PRICE_CAGE.priceBandYuan);
+    const sellFloor = Math.min(input.prevClose * PRICE_CAGE.sellDownPct, input.prevClose - PRICE_CAGE.priceBandYuan);
     if (input.side === "buy" && input.price > buyCap + 0.001) {
-      reasons.push(`买价 ${input.price} 超价格笼子上限 ${buyCap.toFixed(2)}（基准=昨收 ${input.prevClose}，连续竞价 ≤102% 或 +0.10 孰低）`);
+      reasons.push(`买价 ${input.price} 超价格笼子上限 ${buyCap.toFixed(2)}（基准=昨收 ${input.prevClose}，连续竞价 ≤102% 或 +0.10 孰高）`);
     }
     if (input.side === "sell" && input.price < sellFloor - 0.001) {
-      reasons.push(`卖价 ${input.price} 低于价格笼子下限 ${sellFloor.toFixed(2)}（基准=昨收 ${input.prevClose}，连续竞价 ≥98% 或 -0.10 孰高）`);
+      reasons.push(`卖价 ${input.price} 低于价格笼子下限 ${sellFloor.toFixed(2)}（基准=昨收 ${input.prevClose}，连续竞价 ≥98% 或 -0.10 孰低）`);
     }
   }
 

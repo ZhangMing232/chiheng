@@ -240,7 +240,13 @@ export async function loadKline(id: string): Promise<{ id: string; bars: Bar[] }
     data?: Record<string, { qfqday?: string[][]; day?: string[][] }>;
   };
   const node = body.data?.[id];
-  const rows = node?.qfqday ?? node?.day ?? [];
+  // 只认不复权 day（见函数头：账本是原始价口径，前复权会把除权日算成止损）。
+  // 原先写 `qfqday ?? day`，一旦上游把 qfqday 也返回就会静默切到复权价；
+  // 现在即使只有 qfqday 也拒绝使用，宁可报错让调用方按「拿不到 K 线」处理。
+  const rows = node?.day ?? [];
+  if (rows.length === 0 && Array.isArray(node?.qfqday) && node.qfqday.length > 0) {
+    throw new Error("K 线只返回了前复权数据（qfqday），拒绝使用：账本口径必须是不复权");
+  }
   const bars: Bar[] = [];
   for (const row of rows) {
     if (!Array.isArray(row) || row.length < 6) continue;

@@ -242,3 +242,18 @@ test("最近 20 笔的均值只取最后 20 笔", () => {
   // 不足 20 笔不给结论，免得刚开张就被拦
   assert.equal(recentMean([win, lose], 20), null);
 });
+
+test("nthClose：第 N 天收盘价缺失（残缺 K 线）时顺延到下一根有效收盘价", () => {
+  // 2026-03-10 是第 8 个交易日；置成 c=0 后应顺延到 2026-03-11 的收盘价（原先直接返回 null）
+  const list = bars((i, bar) => (i === 8 ? { date: bar.date, c: 0 } : bar));
+  assert.deepEqual(nthClose(list, ENTRY), { date: "2026-03-11", price: 10 });
+});
+
+test("2026-12-16 修：单位数小时的时间（9:50）按数值口径判，不因字符串比较误判成已锁定", () => {
+  assert.equal(dayLocked({ signalTime: "9:50" }), false, "9:50 不该当成 >= 14:40（'9' > '1'）");
+  assert.equal(dayLocked({ signalTime: "2026-12-14 9:50" }), false, "带日期的单位数小时同样处理");
+  assert.equal(dayReliable({ signalTime: "9:50" }), true, "9:50 仍是盘中可信时段");
+  assert.equal(dayLocked({ signalTime: "9:15" }), false);
+  assert.equal(dayLocked({ signalTime: "14:40" }), true, "14:40 起冻结不变");
+  assert.equal(dayReliable({ signalTime: "9:20" }), true);
+});

@@ -26,6 +26,7 @@ import { FILL_STATUS_LABEL, fillStatusTone, type FilledStatus } from "@/lib/mark
 import { reconcileDay, reconcileSummary, sixDigitCode, type ReconcileDay, type ReconcileSignal } from "@/lib/market/daily-reconcile";
 import { StockName } from "@/components/screener/stock-name";
 import { idFromSixDigit } from "@/lib/market/markets";
+import { shanghaiMinutes } from "@/lib/market/session";
 
 
 export const Route = createFileRoute("/today")({
@@ -108,12 +109,7 @@ function PxIcon({ kind, color }: { kind: "rocket" | "blade" | "shield"; color: s
 
 
 
-/** 上海时间 0-1439 分钟数。全仓只认上海时间（session.ts 同口径），不用浏览器本地时区。 */
-function shanghaiMinutes(): number {
-  const fmt = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-  const [h, m] = fmt.format(new Date()).split(":").map(Number);
-  return h * 60 + m;
-}
+/** 上海时间 0-1439 分钟数：统一走 session.ts 的 shanghaiMinutes（全站唯一实现，别在页面里再抄一份）。 */
 
 /**
  * 分区头：每块内容属于「什么时候的数据」，一句话说清这区该不该动手。

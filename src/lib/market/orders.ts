@@ -153,10 +153,14 @@ export function remainingOf(order: Order, fills: Fill[]): number {
 /**
  * 重启后要先对齐的订单。
  *
- * **这是崩溃恢复的核心**：报单给券商之后、把状态写回盘之前崩了，
- * 盘上这单还是 draft，但我们不知道券商那边到底收没收到。
- * 唯一安全的做法是重启后先拿这批单去向券商查真实状态，
- * 对齐完才允许开新仓——不许「大概是 pending 吧」就重报一遍。
+ * **这是崩溃恢复的核心**：报单前 live-trader 会先把状态推进到 pending 并落盘
+ * （scripts/live-trader.ts 的 ①draft → ②pending → ③bridge.order），所以盘上
+ * 处于 pending / partial / unknown 的单，券商那边都可能已经收到过。
+ * 唯一安全的做法是重启后先拿这批单去向券商查真实状态，对齐完才允许开新仓——
+ * 不许「大概是 pending 吧」就重报一遍。
+ *
+ * draft 不在其中：它只表示「还没推进到报单那一步」，券商一定没收到；
+ * 它的幂等由 order-store 的 signalInFlight 挡住（同一 signalKey 的 draft 也算在途）。
  */
 export function needsReconcile(orders: Order[]): Order[] {
   return orders.filter((order) => order.status === "pending" || order.status === "partial" || order.status === "unknown");

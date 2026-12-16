@@ -160,16 +160,26 @@ export const getWatchDay = createServerFn({ method: "GET" })
  * 这时明确报「接口没返回」，不写空档、不让页面显示成「那天没涨停」。
  */
 // POST（2026-11-16 修）：这个函数会拉外部 API + 写归档，GET 可被预取/缓存，语义错了。
+// 2026-12-16 加固：写归档 + 外呼只允许主人账号触发（原先无任何身份校验，全靠全局口令闸），
+// 并加 2 秒节流防止被连点刷外部接口；临时文件名加随机数防同进程并发撞名。
+let lastBackfillAt = 0;
 export const backfillWatchDay = createServerFn({ method: "POST" })
   .validator((input: unknown): { date: string } => {
     const v = (input ?? {}) as Record<string, unknown>;
     return { date: isIsoDay(v.date) ? v.date : "" };
   })
   .handler(async ({ data }): Promise<WatchDay> => {
+    const { requirePrincipal } = await import("@/lib/auth/verify.server");
+    const { isOwner } = await requirePrincipal();
+    if (!isOwner) return { snapshot: null, source: "none", why: "只有主人账号能补拉历史档" };
     if (!data.date) return { snapshot: null, source: "none", why: "没给日期" };
     if (data.date >= shanghaiDate()) {
       return { snapshot: null, source: "none", why: "今天/未来不补历史档，等 15:12 收盘采集" };
     }
+    if (Date.now() - lastBackfillAt < 2_000) {
+      return { snapshot: null, source: "none", why: "补拉太频繁，请两秒后再试" };
+    }
+    lastBackfillAt = Date.now();
     let snap: PoolSnapshot;
     try {
       snap = await collectPools(data.date);
@@ -187,7 +197,7 @@ export const backfillWatchDay = createServerFn({ method: "POST" })
       const { mkdir, rename, writeFile } = await import("node:fs/promises");
       const full = archivePath(data.date);
       await mkdir(full.slice(0, full.lastIndexOf("/")), { recursive: true });
-      const tmp = `${full}.tmp-${process.pid}`;
+      const tmp = `${full}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
       // 过去的日子已经定盘，sealed 写死 true，不看当下几点。
       await writeFile(tmp, JSON.stringify({ ...snap, sealed: true }, null, 2));
       await rename(tmp, full);

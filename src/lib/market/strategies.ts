@@ -12,10 +12,12 @@ import type { EarlyRules } from "./rules.ts";
 import type { Quote } from "./types.ts";
 import { compileSpecExpr, type SpecQuote } from "./factor-expr.ts";
 import { shouldAvoid } from "./lhb-avoid.ts";
+import { round2 } from "./format.ts";
+import { shanghaiDate } from "./session.ts";
 
-/** 龙虎榜回避过滤器用的「今天」。只在 LIVE_AVOID_LHB=1 时生效（实盘路径）。 */
+/** 龙虎榜回避过滤器用的「今天」（上海日期，不是 UTC 日期——0~8 点用 UTC 会差一天）。只在 LIVE_AVOID_LHB=1 时生效（实盘路径）。 */
 function todayStr(): string {
-  return new Date().toISOString().slice(0, 10);
+  return shanghaiDate();
 }
 
 /** 各套策略的内部编号。页面上的中文名在 STYLES 里。 */
@@ -75,10 +77,13 @@ export const STYLES: { id: StyleId; name: string; hint: string }[] = [
   },
 ];
 
-/** 把价格四舍五入到分。A 股报价最小是 0.01 元。 */
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
-}
+/** 把价格四舍五入到分（A 股报价最小是 0.01 元）——统一走 format.ts 的 round2。 */
+
+/**
+ * 放量突破的追高上限：现价超过买入价 × 1.015 就不再追。
+ * breakoutOrder 和 spec 的 breakout 定价形状共用这一个系数（别各写一份）。
+ */
+const BREAKOUT_CHASE_CAP = 1.015;
 
 /** 用现价和涨跌幅倒推昨收。涨跌幅是百分比，例如 10 表示涨了 10%。 */
 function prevClose(quote: Quote): number | null {
@@ -170,7 +175,7 @@ function breakoutOrder(quote: Quote): Order | null {
   const stop = round2(buy * 0.92);
   const sell = round2(buy * (1 + Math.max(20 - quote.d20, 2) / 100));
   if (!(stop < buy && buy < sell)) return null;
-  const ceiling = round2(buy * 1.015);
+  const ceiling = round2(buy * BREAKOUT_CHASE_CAP);
   return {
     score: Math.round(quote.volRatio * 10),
     reasons: [`量比 ${quote.volRatio.toFixed(2)}`, `5 日 +${quote.d5.toFixed(1)}%`, "过昨收 2% 才买"],
@@ -276,7 +281,8 @@ function reboundOrder(quote: Quote): Order | null {
 
 /** 各套策略的固定顺序。页面上的标签就按这个排。 */
 // 2026-12-14：despair（绝望底仓）已正式上线（ACTIVE_STYLES 含它），入词表。
-export const STYLE_IDS: StyleId[] = ["early", "trend", "breakout", "value", "relay", "rebound", "despair"];
+// 2026-12-16：由 STYLES 派生，避免两份枚举不同步。
+export const STYLE_IDS: StyleId[] = STYLES.map((style) => style.id);
 /**
  * 在策略列表里循环（快捷键 ← → 用）。
  *
@@ -370,19 +376,9 @@ export function holdOf(style: StyleId | undefined): number {
 
 /** 一笔成交属于哪一套。旧账上没有这各套之一的名字时返回空，不塞进任何一套。 */
 export function styleOf(trade: { style?: string }): StyleId | null {
-  if (
-    trade.style === "early" ||
-    trade.style === "trend" ||
-    trade.style === "breakout" ||
-    trade.style === "value" ||
-    trade.style === "relay" ||
-    trade.style === "rebound" ||
-    // 2026-12-15 任务书 006：despair 上线后 styleOf 漏了它 → record-journal 开头
-    // filter(styleOf!=null) 把今天的 despair 交易全删掉再重买一遍，每分钟重写账本。
-    trade.style === "despair"
-  )
-    return trade.style;
-  return null;
+  // 2026-12-16：改用 STYLE_IDS 查表——原先手抄 7 个 if，加 despair 时漏过一次
+  // （record-journal 开头 filter(styleOf!=null) 把当天的 despair 交易全删掉重买一遍）。
+  return trade.style && (STYLE_IDS as string[]).includes(trade.style) ? (trade.style as StyleId) : null;
 }
 
 /**
@@ -565,7 +561,8 @@ export function specPrices(
     sell = buy * (1 + spec.targetPct / 100);
     stop = buy * (1 - spec.stopPct / 100);
   } else if (p.shape === "peAnchor") {
-    if (quote.pe == null || p.buyPe == null || p.sellPe == null || p.stopPe == null) return null;
+    // pe ≤ 0 会让 buy0 / sell / stop 出现除零或负价，必须在这里挡掉（不能只判 null）。
+    if (quote.pe == null || !(quote.pe > 0) || p.buyPe == null || p.sellPe == null || p.stopPe == null) return null;
     buy = buy0(quote, p.buyPe);
     sell = clampN(quote.price * (p.sellPe / quote.pe), buy * 1.05, buy * 1.12);
     stop = clampN(quote.price * (p.stopPe / quote.pe), buy * 0.88, buy * 0.94);
@@ -592,7 +589,11 @@ function buy0(quote: SpecQuote, buyPe: number): number {
 
 /**
  * 用 spec 给一只票算计划价。通过 tradable + 全部选股条件 + 算得出合法三价才返回，
- * 否则 null。hit / ceiling 逻辑交给调用方（breakout 要 price 落在 [buy, ceiling]）。
+ * 否则 null。
+ *
+ * hit 按定价形状区分：breakout 是「涨过买入价才买、且不追过买入价×1.015」，
+ * 其余形状是「回落到买入价与止损价之间才买」。2026-12-16 修：原先所有形状都用
+ * price <= buy，导致 breakout spec 在突破价上方永远不命中（等于买不到票）。
  */
 export function quoteOrderForSpec(spec: StrategySpec, quote: SpecQuote): Order | null {
   if (!tradable(quote)) return null;
@@ -600,13 +601,17 @@ export function quoteOrderForSpec(spec: StrategySpec, quote: SpecQuote): Order |
   const prices = specPrices(spec, quote);
   if (!prices) return null;
   const score = specScore(spec, quote);
+  const hit =
+    spec.pricing.shape === "breakout"
+      ? quote.price >= prices.buy && quote.price <= round2(prices.buy * BREAKOUT_CHASE_CAP)
+      : quote.price <= prices.buy && quote.price >= prices.stop;
   return {
     score: Math.round(score),
     reasons: [`策略 spec ${spec.id}`],
     buy: prices.buy,
     sell: prices.sell,
     stop: prices.stop,
-    hit: quote.price <= prices.buy && quote.price >= prices.stop,
+    hit,
   };
 }
 
@@ -733,15 +738,18 @@ export function bookRisk(trades: { style?: string; exit: number | null; entry: n
  *  条件与 backtest despairState 逐字一致；因子在 quote.df（每日 15:12 从 K 线挂进快照）。
  *  昨收限价、−10%/+25%、持 120 日（STYLE_HOLD.despair）。score = 跌得越深越优先。 */
 function despairOrder(quote: Quote & { df?: { near52w: number; highAge: number; loRatio: number } }): Order | null {
-  if (quote.price < 4 || quote.st || quote.amount < 3000) return null;
-  if (quote.cap < 30 || quote.cap > 300) return null;
+  if (!(quote.price >= 4) || quote.st || quote.amount < 3000) return null;
+  // 2026-12-16 修边界：市值缺失/非数不能靠比较为 false 放行（原先 cap==null 或 NaN 会漏过）。
+  if (quote.cap == null || !Number.isFinite(quote.cap) || quote.cap < 30 || quote.cap > 300) return null;
   const f = quote.df;
   if (!f) return null;
-  if (!isFinite(f.near52w) || f.near52w > 0.75) return null;
-  if (f.highAge < 120) return null;
+  if (!Number.isFinite(f.near52w) || f.near52w > 0.75) return null;
+  if (!Number.isFinite(f.highAge) || f.highAge < 120) return null;
   if (quote.d60 == null || quote.d60 < -25 || quote.d60 > 10) return null;
-  if (!isFinite(f.loRatio) || f.loRatio < 1.03) return null;
-  const buy = quote.chg != null && quote.chg > -100 ? quote.price / (1 + quote.chg / 100) : quote.price;
+  if (!Number.isFinite(f.loRatio) || f.loRatio < 1.03) return null;
+  // chg 缺失/异常时算不出昨收：不能拿现价冒充买入价（不编数据），直接不出票。
+  if (quote.chg == null || quote.chg <= -100) return null;
+  const buy = quote.price / (1 + quote.chg / 100);
   return {
     buy: +buy.toFixed(2),
     sell: +(buy * 1.25).toFixed(2),

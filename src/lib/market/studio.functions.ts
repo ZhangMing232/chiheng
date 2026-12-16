@@ -54,6 +54,10 @@ export const renderStudioPoster = createServerFn({ method: "POST" })
   })
   .handler(async ({ data }): Promise<{ ok: true; dataUrl: string; ms: number } | { ok: false; error: string }> => {
     try {
+      // 服务端 resvg 渲染是耗资源操作：先确认请求方有身份（开启登录时匿名调用会被拒；
+      // 本机 dev 回落 dev-user 不受影响）。原先无任何身份校验，全靠全局口令闸。
+      const { requirePrincipal } = await import("@/lib/auth/verify.server");
+      await requirePrincipal();
       const font = pickFont(FONT_CANDIDATES);
       if (!font) {
         return { ok: false, error: "服务端没有可用的中文字体（macOS 缺系统字体或 Linux 缺 fonts-noto-cjk）" };

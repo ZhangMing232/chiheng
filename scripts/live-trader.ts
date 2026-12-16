@@ -10,9 +10,11 @@
  * 你需要知道的（三条，都是会伤到钱的）：
  *
  * 1. **落盘必须先于报单。** 整条链路最关键的一个顺序：
- *    先 `appendOrder(status="draft")`，再 `bridge.order()`，拿到券商委托号之后
- *    才 `appendOrder(status="pending")`。
- *    反过来做的话，崩在「报出去了但状态没写回盘」这个缝里，重启会重复下单。
+ *    先 `appendOrder(status="draft")`（幂等占位），**报单前**切到 `pending` 并落盘，
+ *    再 `bridge.order()`，拿到券商委托号之后回填 `brokerOrderId`。
+ *    反过来做（报单成功后才写 pending）的话，崩在「报出去了但状态没写回盘」这个缝里，
+ *    盘上停在 draft，而 `needsReconcile` 不查 draft → 这单永远卡在 draft、也不向券商对齐。
+ *    先写 pending 后，任何可能到达券商的单重启时都会被 `needsReconcile` 拦住。
  *    这个不变量已经被 test-bridge-contract.mjs 钉住了（崩溃在报单之前，
  *    桥那边不该有任何 order）。
  *
@@ -46,6 +48,20 @@ import { createBridge } from "./qmt-bridge.mjs";
 import { appendFill, appendOrder, dedupeFills, latestOrders, readFills, signalInFlight } from "./order-store.mjs";
 import { canTransition, isOpen, needsReconcile, signalKey } from "../src/lib/market/orders.ts";
 import { MAX_POSITIONS_DEFAULT, MAX_SINGLE_PCT, canSubmit, sizeOf, usedByPositions } from "../src/lib/market/sizing.ts";
+
+/**
+ * 明确的券商业务拒单码（单子确实没被接受，可安全标 rejected）。
+ * 其余一切异常（TIMEOUT / BRIDGE_DIED / NOT_READY / UNKNOWN / 解析失败…）都按 unknown 处理：
+ * 断线时不知道券商收没收到，宁可重启后向券商对齐，也不能猜「失败」去重报。
+ */
+const REJECT_CODES = new Set([
+  "REJECTED",
+  "ORDER_REJECTED",
+  "INVALID_ORDER",
+  "INSUFFICIENT_FUNDS",
+  "INSUFFICIENT_POSITION",
+  "PRICE_OUT_OF_LIMIT",
+]);
 import { describeDiff, diffPositions, lotsFromTrades } from "../src/lib/market/reconcile.ts";
 import { hardGate } from "../src/lib/market/journal-book.ts";
 import { readRules } from "../src/lib/market/rules-file.ts";
@@ -367,7 +383,7 @@ async function main() {
     process.exit(0);
   }
 
-  // ── 报单。顺序不能反：先落 draft，再报，拿到号再落 pending ──────
+  // ── 报单。顺序不能反：先落 draft（幂等占位）→ 报单前切 pending 落盘 → 报单 → 回填委托号 ──────
   console.log("");
   let submitted = 0;
   for (const { order } of plan) {
@@ -376,10 +392,16 @@ async function main() {
       break;
     }
     try {
-      // ① 先落盘 draft。崩在这一步之后、报单之前 → 重启看到 draft，
-      //    走 needsReconcile 去券商查，绝对不重报。
+      // ① 先落盘 draft：signalInFlight 靠它做幂等占位，同一信号不会规划第二笔。
       appendOrder(order);
-      // ② 报单
+      // ② 报单前先切 pending 并落盘：从这一刻起这单「可能已经报给券商」。
+      //    2026-12-16 修：原先报单成功后才写 pending，若崩在报单与写回之间，盘上停在
+      //    draft，而 needsReconcile 不查 draft → 这单永远卡在 draft、占额度、也不向券商对齐。
+      //    先写 pending 后，任何可能到达券商的单在重启时都会被 needsReconcile 拦住。
+      order.status = "pending";
+      order.updatedAt = Date.now();
+      appendOrder(order);
+      // ③ 报单
       const resp = await bridge.order({
         code: order.code,
         side: order.side,
@@ -391,19 +413,20 @@ async function main() {
         strategyName: `chiheng_${order.style}`,
       });
       const brokerOrderId = Number(resp?.brokerOrderId ?? 0);
-      // ③ 拿到委托号，落 pending
+      // ④ 拿到委托号，回填
       order.brokerOrderId = brokerOrderId > 0 ? brokerOrderId : null;
-      order.status = "pending";
       order.updatedAt = Date.now();
       appendOrder(order);
       submitted += 1;
       console.log(`  已报 ${order.code} ${order.volume} 股 @ ${order.price}（券商委托号 ${order.brokerOrderId ?? "无"}）`);
     } catch (err) {
-      // 报单失败（含超时）。**超时的单状态不明，必须当 unknown 处理**，
-      // 不能当成失败就重报——重报就是重复下单。
-      const code = err?.code ?? "UNKNOWN";
+      // 报单失败。**只有明确的业务拒单码才记 rejected**——超时、断线、桥退出、
+      // 未知异常都可能意味着单子已经到达券商，必须记 unknown（重启后先查券商），
+      // 当成失败重报就是重复下单。2026-12-16 修：原先只把 TIMEOUT 当 unknown，
+      // 其余一律 rejected，断线/桥挂时可能把已报出的单误标成废单。
+      const code = typeof err?.code === "string" && err.code ? err.code : "UNKNOWN";
       const message = err?.message ?? String(err);
-      const to: "unknown" | "rejected" = code === "TIMEOUT" ? "unknown" : "rejected";
+      const to: "unknown" | "rejected" = REJECT_CODES.has(code) ? "rejected" : "unknown";
       if (canTransition(order.status, to)) {
         order.status = to;
         order.updatedAt = Date.now();

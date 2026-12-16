@@ -118,3 +118,13 @@ test("validateFactorExpr：错给错误消息，对给求值函数", () => {
   assert.equal(good.ok, true);
   if (good.ok) assert.equal(good.get(row({ std20: 2, volShrink: 3 })), 6);
 });
+
+test("2026-12-16：同一表达式重复编译命中缓存（返回同一函数引用，结果不变）", async () => {
+  const { compileSpecExpr } = await import("@/lib/market/factor-expr");
+  const a = compileSpecExpr("pe <= 18");
+  const b = compileSpecExpr("pe <= 18");
+  assert.equal(a, b, "同一表达式应复用缓存");
+  const q = { id: "sh600000", name: "x", st: false, price: 10, chg: 0, pe: 12, pb: 1, cap: 100, floatCap: 80, turnover: 3, volRatio: 1.5, amp: 2, d5: 1, d10: 1, d20: 1, d60: 1, ytd: 1, inflow: 0, amount: 1000 };
+  assert.equal(a(q), 1);
+  assert.equal(compileFactorExpr("abs(c - prev)"), compileFactorExpr("abs(c - prev)"));
+});

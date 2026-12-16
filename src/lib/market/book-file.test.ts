@@ -130,3 +130,24 @@ test("🔴 接线守门：三个已知写方的 writeUserBook 都必须传 expec
     assert.match(src, /expectedVersion/, `${rel} 写回必须带 expectedVersion`);
   }
 });
+
+test("🔴 账本 JSON 损坏：抛错拒绝当成空账，不能静默覆盖整本历史", async () => {
+  await withTmp(async () => {
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(join(process.cwd(), "data", "books"), { recursive: true });
+    writeFileSync(bookPath("dev-user"), '{"joinedAt":"2026-10-20","days":[{"date":"2026-10-20"', "utf8");
+    await assert.rejects(() => readUserBook<Day>("dev-user"), /账本文件损坏/);
+    await assert.rejects(() => readUserBookWithVersion<Day>("dev-user"), /账本文件损坏/);
+    // 文件必须原样保留，没被任何读取路径改写
+    assert.match(readFileSync(bookPath("dev-user"), "utf8"), /2026-10-20/);
+  });
+});
+
+test("🔴 账本结构不对（缺 days 数组）：抛错，不当成空账", async () => {
+  await withTmp(async () => {
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(join(process.cwd(), "data", "books"), { recursive: true });
+    writeFileSync(bookPath("dev-user"), JSON.stringify({ joinedAt: "2026-10-20" }), "utf8");
+    await assert.rejects(() => readUserBook<Day>("dev-user"), /账本文件结构不对/);
+  });
+});

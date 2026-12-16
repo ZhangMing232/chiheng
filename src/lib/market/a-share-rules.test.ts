@@ -3,7 +3,7 @@ import { test } from "node:test";
 import {
   SESSIONS, COSTS, LOT_SIZE, T_PLUS_1, PRICE_CAGE,
   shanghaiMinutes, inContinuousTrading, inCallAuction, isAfterClose,
-  boardOf, limitPctOf, roundTripCostRate, checkOrder, validateBuySignals, isYiziLimitUp, isExRightGap, FILL_STATUS_RULES, isNewStockNoLimitPeriod, NEW_STOCK_RULES, volumeToShares, inAfterHoursFixedPrice, ADJUSTMENT_RULE,
+  boardKindOf, limitPctOf, roundTripCostRate, checkOrder, validateBuySignals, isYiziLimitUp, isExRightGap, FILL_STATUS_RULES, isNewStockNoLimitPeriod, NEW_STOCK_RULES, volumeToShares, inAfterHoursFixedPrice, ADJUSTMENT_RULE,
 } from "./a-share-rules.ts";
 
 const shanghai = (h: number, m: number) => new Date(Date.UTC(2026, 10, 27, h - 8, m));
@@ -37,11 +37,11 @@ test("涨跌幅：主板10/创业科创20/北交30/ST5", () => {
 });
 
 test("板块识别：主板/创业/科创/北交", () => {
-  assert.equal(boardOf("sh600519"), "main");
-  assert.equal(boardOf("sz002594"), "main");
-  assert.equal(boardOf("sz301001"), "chinext");
-  assert.equal(boardOf("sh688001"), "star");
-  assert.equal(boardOf("bj430047"), "bse");
+  assert.equal(boardKindOf("sh600519"), "main");
+  assert.equal(boardKindOf("sz002594"), "main");
+  assert.equal(boardKindOf("sz301001"), "chinext");
+  assert.equal(boardKindOf("sh688001"), "star");
+  assert.equal(boardKindOf("bj430047"), "bse");
 });
 
 test("费用：印花税仅卖出0.05%、佣金万2.5、过户费万0.1", () => {
@@ -89,6 +89,17 @@ test("checkOrder：超涨停价被拒", () => {
   const r = checkOrder({ ...baseOrder, price: 11.5 });
   assert.equal(r.ok, false);
   assert.ok(r.reasons.some((x) => x.includes("超涨停")));
+});
+
+test("checkOrder：价格笼子是孰高/孰低——高价股不能按 +0.10 封顶", () => {
+  // 2026-12-16 修：prevClose 100 元，买入上限 max(102, 100.10)=102，不是 100.10
+  const r = checkOrder({ ...baseOrder, price: 101.5, prevClose: 100 });
+  assert.equal(r.ok, true, `101.5 应合法，实际：${r.reasons.join(";")}`);
+  // 卖出下限 min(98, 99.90)=98，不是 99.90
+  const s = checkOrder({ ...baseOrder, side: "sell", price: 98.5, prevClose: 100 });
+  assert.equal(s.ok, true, `98.5 应合法，实际：${s.reasons.join(";")}`);
+  // 超过 102 才拒
+  assert.equal(checkOrder({ ...baseOrder, price: 102.5, prevClose: 100 }).ok, false);
 });
 
 test("checkOrder：一字涨停买不进被拒", () => {

@@ -204,8 +204,11 @@ export function dayBarReady(now = Date.now()): boolean {
   const date = shanghaiDate(now);
   const holiday = !isTradingDay(date, weekday);
   const sealed = !holiday && mins >= 15 * 60;
-  const matching = !holiday && ((mins >= 9 * 60 + 30 && mins < 11 * 60 + 30) || mins >= 13 * 60);
-  const tailHalf = !holiday && mins >= 14 * 60 + 30;
+  // 两个窗口都必须有上界（< 15:00）：原先只写下限，15:00 收盘后到 23:59 仍是 true，
+  // 导致 record-journal 在收盘后每分钟按「盘中/尾盘」强制全量拉行情、网页端收盘后
+  // 仍把当日记成 provisional。收盘后的状态由 sealed 表达，不再复用这两个开关。
+  const matching = !holiday && ((mins >= 9 * 60 + 30 && mins < 11 * 60 + 30) || (mins >= 13 * 60 && mins < 15 * 60));
+  const tailHalf = !holiday && mins >= 14 * 60 + 30 && mins < 15 * 60;
   const entry = entryOf(date, weekday, mins);
   const tail = entry === "close";
   const base = { nextSell, date, sealed, entry, tail, matching, tailHalf };

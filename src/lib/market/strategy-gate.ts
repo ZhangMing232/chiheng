@@ -25,6 +25,7 @@ const fsApi = () => import("node:fs/promises");
 const posixJoin = (...parts: string[]): string => parts.join("/");
 import { isTradingDay } from "./session.ts";
 import { clusterTOf } from "./genome-verdict.ts";
+import { writeJsonAtomic } from "./json-file.ts";
 
 /** 预先登记的判决标准。改这里等于改规则本身，要带着理由改。 */
 export const STRATEGY_GATE = {
@@ -76,9 +77,7 @@ export async function readStrategyGates(): Promise<GatesFile> {
 }
 
 export async function writeStrategyGates(gates: GatesFile) {
-  const { mkdir, writeFile } = await fsApi();
-  await mkdir(process.env.CHIHENG_DATA_DIR ?? posixJoin(process.cwd(), "data"), { recursive: true });
-  await writeFile(gatesPath(), JSON.stringify(gates, null, 2));
+  await writeJsonAtomic(gatesPath(), gates);
 }
 
 /**
@@ -137,15 +136,15 @@ export async function readBacktestVerdicts(): Promise<Record<string, BacktestVer
   }
 }
 
-/** 两个交易日之间隔了多少个交易日（不含 from，含 to）。 */
+/** 两个交易日之间隔了多少个交易日（不含 from，含 to）。全程按 UTC 日期步进，不依赖运行时区。 */
 export function tradingDaysBetween(from: string, to: string): number {
   if (!(from < to)) return 0;
   let count = 0;
-  const cursor = new Date(`${from}T12:00:00+08:00`);
-  const end = new Date(`${to}T12:00:00+08:00`);
+  let cursor = new Date(`${from}T00:00:00Z`).getTime();
+  const end = new Date(`${to}T00:00:00Z`).getTime();
   while (cursor < end) {
-    cursor.setDate(cursor.getDate() + 1);
-    const iso = cursor.toISOString().slice(0, 10);
+    cursor += 24 * 60 * 60 * 1000;
+    const iso = new Date(cursor).toISOString().slice(0, 10);
     if (isTradingDay(iso)) count += 1;
   }
   return count;
@@ -185,8 +184,14 @@ export function evaluateGate(input: {
   dates?: string[];
 }): GateDecision {
   const { rets, record, today, dates } = input;
-  const tail = rets.slice(-STRATEGY_GATE.window);
-  const tailDates = dates ? dates.slice(-STRATEGY_GATE.window) : undefined;
+  // 假释期间只认假释之后（since 起）的样本：停用前的老样本不能替假释期背书。
+  // 没有 dates 无法按日期截断时退回旧行为（历史测试/调用方兼容）。
+  const scoped =
+    record != null && record.state === "paroled" && dates != null && dates.length === rets.length
+      ? { rets: rets.filter((_, i) => dates[i]! >= record.since), dates: dates.filter((d) => d >= record.since) }
+      : { rets, dates };
+  const tail = scoped.rets.slice(-STRATEGY_GATE.window);
+  const tailDates = scoped.dates ? scoped.dates.slice(-STRATEGY_GATE.window) : undefined;
   const t = gateT(tail, tailDates);
 
   if (!record) {

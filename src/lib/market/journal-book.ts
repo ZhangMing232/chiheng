@@ -109,9 +109,12 @@ export function nthClose(
   const start = bars.findIndex((bar) => normDay(bar.date) === normDay(entryDate));
   if (start < 0) return null;
   let left = sessions;
-  for (let cursor = start + 1; cursor < bars.length && left > 0; cursor += 1) {
+  for (let cursor = start + 1; cursor < bars.length; cursor += 1) {
+    // 和 exitFill 同口径：残缺 K 线（c<=0）照样计入交易日，但拿不到可信价；
+    // 2026-12-16 修：原先第 N 天 c<=0 时直接返回 null（指数对照价永远补不上），
+    // 现在顺延到下一根有效收盘价。
     left -= 1;
-    if (left === 0 && bars[cursor].c > 0) return { date: normDay(bars[cursor].date), price: bars[cursor].c };
+    if (left <= 0 && bars[cursor].c > 0) return { date: normDay(bars[cursor].date), price: bars[cursor].c };
   }
   return null;
 }
@@ -153,6 +156,27 @@ export function recentMean(returns: number[], window = 20): number | null {
 }
 
 /**
+ * 按这套策略自己的亏损日比例反推「连亏几天算反常」。
+ * liveGate 和 hardGate 原先各抄了一遍（含文案），2026-12-16 收成一份，避免改口径时漏改一处。
+ */
+function streakThreshold(
+  perDay: number[],
+  maxLosingStreak: number,
+): { limit: number; usual: string } {
+  const lossDays = perDay.filter((value) => value < 0).length;
+  const lossDayRate = perDay.length >= 20 ? lossDays / perDay.length : null;
+  // 连亏到这个天数、发生的概率不到 5% 才算异常。规则里写的是下限，不是上限。
+  const natural =
+    lossDayRate != null && lossDayRate > 0 ? Math.ceil(Math.log(0.05) / Math.log(lossDayRate)) : 0;
+  const limit = Math.max(maxLosingStreak, natural);
+  const usual =
+    lossDayRate == null
+      ? ""
+      : `（这套平时 ${Math.round(lossDayRate * 100)}% 的交易日是亏的，连亏 ${limit} 天以上才反常）`;
+  return { limit, usual };
+}
+
+/**
  * 真钱开关。天数和笔数不够、没跑赢指数、最近一段时间亏得反常，都不开。
  *
  * trades 要按出场日排好，每笔带 date 和 ret——按天汇总得靠 date。
@@ -175,18 +199,9 @@ export function liveGate(
   const streak = losingStreak(perDay);
   // 「连亏几天算反常」得看这套策略平时有多少天是亏的，不能一刀切。
   // 胜率五成的策略连亏三天是常事（实测中期反转 33% 的日子都处在连亏 3 天里），
-  // 胜率七成的策略连亏三天才少见。所以按它自己的亏损日比例反推：
-  // 连亏到这个天数、发生的概率不到 5% 才算异常。规则里写的是下限，不是上限。
-  const lossDays = perDay.filter((value) => value < 0).length;
-  const lossDayRate = perDay.length >= 20 ? lossDays / perDay.length : null;
-  const natural =
-    lossDayRate != null && lossDayRate > 0 ? Math.ceil(Math.log(0.05) / Math.log(lossDayRate)) : 0;
-  const streakLimit = Math.max(rules.maxLosingStreak, natural);
+  // 胜率七成的策略连亏三天才少见。
+  const { limit: streakLimit, usual } = streakThreshold(perDay, rules.maxLosingStreak);
   if (rules.maxLosingStreak > 0 && streak >= streakLimit) {
-    const usual =
-      lossDayRate == null
-        ? ""
-        : `（这套平时 ${Math.round(lossDayRate * 100)}% 的交易日是亏的，连亏 ${streakLimit} 天以上才反常）`;
     return { ok: false, reason: `这版已连续亏损 ${streak} 个交易日${usual}，先停止新开仓` };
   }
   const recent = recentMean(perTrade, 20);
@@ -228,18 +243,10 @@ export function hardGate(
 ): { ok: boolean; reason: string } {
   const perDay = dayReturns(trades);
   const streak = losingStreak(perDay);
-  const lossDays = perDay.filter((value) => value < 0).length;
-  const lossDayRate = perDay.length >= 20 ? lossDays / perDay.length : null;
   // 门槛按这套策略自己的亏损日比例反推：胜率五成的策略连亏三天是常事，
   // 胜率七成的才少见。规则里写的 maxLosingStreak 是下限。
-  const natural =
-    lossDayRate != null && lossDayRate > 0 ? Math.ceil(Math.log(0.05) / Math.log(lossDayRate)) : 0;
-  const streakLimit = Math.max(rules.maxLosingStreak, natural);
+  const { limit: streakLimit, usual } = streakThreshold(perDay, rules.maxLosingStreak);
   if (rules.maxLosingStreak > 0 && streak >= streakLimit) {
-    const usual =
-      lossDayRate == null
-        ? ""
-        : `（这套平时 ${Math.round(lossDayRate * 100)}% 的交易日是亏的，连亏 ${streakLimit} 天以上才反常）`;
     return { ok: false, reason: `已连续亏损 ${streak} 个交易日${usual}，停止新开仓` };
   }
   const recent = recentMean(
@@ -293,7 +300,12 @@ export function softGate(
 function signalClock(signalTime: string | undefined): string {
   const raw = (signalTime ?? "").trim();
   if (!raw) return "";
-  return raw.length > 5 ? raw.slice(-5) : raw;
+  // 2026-12-16 修：不能直接 slice(-5)——「9:50」这种单位数小时只有 4 个字符，
+  // 原样返回后字符串比较 "9:50" >= "14:40" 为真（'9' > '1'），会被误判成已锁定。
+  // 统一用正则提取时:分并补零成 HH:MM。
+  const m = raw.match(/(\d{1,2}):(\d{2})$/);
+  if (!m) return raw;
+  return `${m[1]!.padStart(2, "0")}:${m[2]}`;
 }
 
 /** 14:40 之后的信号当成当天已经冻结。provisional 表示还在变，不能当买入价。 */

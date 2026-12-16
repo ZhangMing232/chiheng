@@ -7,6 +7,7 @@
  */
 
 import type { Board } from "@/lib/market/types";
+import { boardOf as boardOfCode } from "@/lib/market/model";
 
 /** 把接口返回的值解析成数字。"-"、空串、解析不了都返回 null。pct 和 ratio 顺便挡掉离谱的数。 */
 export function num(value: unknown, kind: "any" | "pct" | "ratio"): number | null {
@@ -18,14 +19,17 @@ export function num(value: unknown, kind: "any" | "pct" | "ratio"): number | nul
   return n;
 }
 
-/** 判断股票在哪个市场。涨跌停幅度跟这个有关：主板 10%，创业板和科创板 20%，北证 30%。 */
+/**
+ * 判断股票在哪个市场（行情源适配层用）。
+ * 2026-12-16：代码段判定统一委托给 model.boardOf（唯一真源），这里只额外保留
+ * 接口返回的 stock_type 提示（KCB/CYB/BJ）作为兜底。涨跌停幅度仍以 model.boardLimit 为准。
+ */
 export function boardOf(id: string, stockType: string): Board {
   const kind = stockType.toUpperCase();
-  if (kind.includes("KCB") || id.startsWith("sh688") || id.startsWith("sh689")) return "kcb";
-  if (kind.includes("CYB") || id.startsWith("sz300") || id.startsWith("sz301")) return "cyb";
-  if (id.startsWith("bj") || kind.includes("BJ")) return "bj";
-  if (id.startsWith("sh")) return "sh";
-  return "sz";
+  if (kind.includes("BJ") || id.startsWith("bj")) return "bj";
+  if (kind.includes("KCB")) return "kcb";
+  if (kind.includes("CYB")) return "cyb";
+  return boardOfCode(id);
 }
 
 /** 是不是 ST 或名字里带退市风险。这类票不进选股。 */

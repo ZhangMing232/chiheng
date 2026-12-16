@@ -63,7 +63,7 @@ module.exports = {
           const sel = await agentDefaultModel.currentSelection()
           if (sel && sel.provider) return { provider: sel.provider, model: sel.model || FALLBACK.model }
         }
-      } catch (e) { /* 回退 */ }
+      } catch { /* 回退 */ }
       return FALLBACK
     }
 

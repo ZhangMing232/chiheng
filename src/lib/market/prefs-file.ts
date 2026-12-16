@@ -7,10 +7,11 @@
  * 旧的 data/prefs.json（单用户时代）会在第一次读时迁移到 dev-user 名下，之后不再动。
  */
 
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { DEFAULT_PREFS, parsePrefs, type Prefs } from "./prefs.ts";
 import { OWNER_ID, safeUserId } from "./book-file.ts";
+import { writeJsonAtomic } from "./json-file.ts";
 
 // 必须在用到的时候才 join：本文件会进客户端 bundle（quotes.functions.ts 引用），
 // 浏览器里 node:path 是空壳，模块顶层调用 join 会让整站 JS 一启动就崩（2026-10-16 修过）。
@@ -38,9 +39,8 @@ export async function readPrefs(userId: string): Promise<Prefs> {
   }
 }
 
-/** 把这一位用户的偏好写成 JSON。目录不存在会先建好。返回写进去的那一份。 */
+/** 把这一位用户的偏好写成 JSON（原子写，避免写到一半留下坏文件）。返回写进去的那一份。 */
 export async function writePrefs(userId: string, input: Prefs): Promise<Prefs> {
-  await mkdir(join(dataDir(), "prefs"), { recursive: true });
-  await writeFile(prefsPath(userId), JSON.stringify(input, null, 2));
+  await writeJsonAtomic(prefsPath(userId), input);
   return input;
 }

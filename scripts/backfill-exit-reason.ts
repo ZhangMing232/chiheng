@@ -104,7 +104,8 @@ async function fetchBars(id: string): Promise<Bar[]> {
     data?: Record<string, { qfqday?: string[][]; day?: string[][] }>;
   };
   const node = body.data?.[id];
-  const rows = node?.qfqday ?? node?.day ?? [];
+  // 只认不复权 day：这个接口本来就不带 qfq 参数，qfqday 是前复权，不能拿它回填账本的退出原因。
+  const rows = node?.day ?? [];
   const bars: Bar[] = [];
   for (const row of rows) {
     if (!Array.isArray(row) || row.length < 6) continue;

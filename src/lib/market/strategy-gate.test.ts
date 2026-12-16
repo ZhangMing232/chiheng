@@ -149,3 +149,27 @@ test("clusterTStat 与 genome-verdict 的 clusterTOf 数值一致（口径不许
   assert.ok(cg && cg.clusterT != null && mine != null, "两边都该算出 t");
   assert.ok(Math.abs(mine - cg.clusterT) < 1e-9, `数值必须一致：${mine} vs ${cg.clusterT}`);
 });
+
+test("2026-12-16 修：假释转正只认假释期（since 起）的样本，停用前的老样本不算数", () => {
+  const record: GateRecord = { state: "paroled", since: "2026-11-01", cooldownDays: 10, strikes: 1, reason: "x" };
+  // 14 笔停用前的正收益 + 假释后只有 6 笔：全量看 t>0 会误判 restore；
+  // 按 since 截断后只剩 6 笔（不足 8 笔）→ 应该维持假释（none）
+  const rets = [
+    ...Array.from({ length: 14 }, (_, i) => 0.02 + (i % 3) * 0.001),
+    ...Array.from({ length: 6 }, (_, i) => 0.015 + (i % 2) * 0.002),
+  ];
+  const dates = [
+    ...Array.from({ length: 14 }, (_, i) => `2026-10-${String(i + 1).padStart(2, "0")}`),
+    ...Array.from({ length: 6 }, (_, i) => `2026-11-${String(i + 2).padStart(2, "0")}`),
+  ];
+  const decision = evaluateGate({ rets, dates, record, today: "2026-11-10" });
+  assert.equal(decision.action, "none", "假释期样本不够不能转正");
+  // 对照：同样 20 笔但全部在假释期之后 → 可以转正
+  const allAfter = evaluateGate({
+    rets,
+    dates: dates.map((_, i) => `2026-11-${String((i % 20) + 1).padStart(2, "0")}`),
+    record,
+    today: "2026-11-25",
+  });
+  assert.equal(allAfter.action, "restore", "假释期样本够且 t>0 才恢复满仓");
+});

@@ -16,11 +16,18 @@
  *   没口令的人连 JS 文件都拿不到。
  */
 
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 
 const COOKIE_NAME = "chiheng_gate";
 const COOKIE_MAX_AGE_S = 30 * 24 * 3600;
 const GATE_PATH = "/__gate";
+/** 防爆破：同一 IP 在窗口期内最多失败这么多次，超过后暂时拒绝提交（2026-12-16 加固）。 */
+const FAIL_WINDOW_MS = 10 * 60_000;
+const FAIL_MAX = 10;
+const LOOPBACK_IPS = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+
+/** 失败计数（进程内）。服务是单进程常驻，足够挡在线爆破；重启清零可接受。 */
+const gateFails = new Map<string, { count: number; firstAt: number }>();
 
 interface GateEvent {
   url: URL;
@@ -59,16 +66,50 @@ function cookieValid(value: string | undefined, pass: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-function isLoopback(event: GateEvent): boolean {
+function clientIp(event: GateEvent): string {
   // Cloudflare Tunnel 场景：cloudflared 从本机回环转发请求，socket 上的 remoteAddress
   // 是 127.0.0.1，但会原样带上 cf-connecting-ip（真实访客 IP）。此时必须按 cf-connecting-ip
   // 判定，否则走隧道的公网请求会被误豁免、口令形同虚设。
   const cfIp = event.req.headers.get("cf-connecting-ip");
-  const ip = (cfIp ?? event.node?.req?.socket?.remoteAddress ?? "").trim();
-  return ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1" || ip.endsWith("127.0.0.1");
+  return (cfIp ?? event.node?.req?.socket?.remoteAddress ?? "").trim();
 }
 
-function loginPage(error: string | null): Response {
+function isLoopback(event: GateEvent): boolean {
+  // 2026-12-16：精确匹配回环地址。原先 `ip.endsWith("127.0.0.1")` 过宽，
+  // 任何以该串结尾的伪造地址都会被豁免。
+  return LOOPBACK_IPS.has(clientIp(event));
+}
+
+/** 恒时比较两个口令（先哈希成等长再做 timingSafeEqual）。 */
+function samePass(a: string, b: string): boolean {
+  const ha = createHash("sha256").update(a, "utf8").digest();
+  const hb = createHash("sha256").update(b, "utf8").digest();
+  return timingSafeEqual(ha, hb);
+}
+
+function gateBlocked(ip: string, now = Date.now()): boolean {
+  const rec = gateFails.get(ip);
+  if (!rec) return false;
+  if (now - rec.firstAt > FAIL_WINDOW_MS) {
+    gateFails.delete(ip);
+    return false;
+  }
+  return rec.count >= FAIL_MAX;
+}
+
+function recordGateFail(ip: string, now = Date.now()): void {
+  const rec = gateFails.get(ip);
+  if (!rec || now - rec.firstAt > FAIL_WINDOW_MS) gateFails.set(ip, { count: 1, firstAt: now });
+  else rec.count += 1;
+  // 防 Map 无限增长：超过 1000 个 IP 时清掉已过期的
+  if (gateFails.size > 1000) {
+    for (const [key, value] of gateFails) {
+      if (now - value.firstAt > FAIL_WINDOW_MS) gateFails.delete(key);
+    }
+  }
+}
+
+function loginPage(error: string | null, status?: number): Response {
   const err = error ? `<p class="err">${error}</p>` : "";
   const html = `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
@@ -98,7 +139,7 @@ function loginPage(error: string | null): Response {
   <button type="submit">进 入</button>
 </form></body></html>`;
   return new Response(html, {
-    status: error ? 401 : 200,
+    status: status ?? (error ? 401 : 200),
     headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
   });
 }
@@ -113,9 +154,12 @@ export default async function gateMiddleware(event: GateEvent, next: () => unkno
   // 口令提交端点
   if (path === GATE_PATH) {
     if ((event.req.method ?? "GET").toUpperCase() !== "POST") return loginPage(null);
+    const ip = clientIp(event) || "unknown";
+    if (gateBlocked(ip)) return loginPage("尝试次数过多，请 10 分钟后再试", 429);
     const body = await readBody(event);
     const input = new URLSearchParams(body).get("pass") ?? "";
-    if (input.trim() === pass) {
+    if (samePass(input.trim(), pass)) {
+      gateFails.delete(ip);
       const secure = (event.req.headers.get("x-forwarded-proto") ?? "") === "https";
       return new Response(null, {
         status: 302,
@@ -126,6 +170,7 @@ export default async function gateMiddleware(event: GateEvent, next: () => unkno
         },
       });
     }
+    recordGateFail(ip);
     return loginPage("口令不对");
   }
 

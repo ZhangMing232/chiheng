@@ -195,13 +195,9 @@ test("崩溃在「已报给券商、状态还没写回盘」→ 重启后必须�
     // ── 崩在这里 ──  券商那边收到了这单（brokerOrderId=8888），盘上还是 draft
 
     const recovered = store.latestOrders();
-    // 盘上看着是 draft，但它其实报出去了。所以 needsReconcile 不包含 draft
-    // ——这个「不知道」是查券商才能解决的，不是猜能解决的。
-    assert.equal(needsReconcile(recovered).length, 0, "盘上无法知道它报出去了");
-
-    // 正确的处理：重启后必须无条件向券商查询「今天有哪些委托」，
-    // 用 clientOrderId（我们的 orderId）去反查，而不是靠盘上的状态。
-    // 这个断言钉住的是：信号在盘上存在，所以重报会被 signalInFlight 挡住。
+    // draft 只可能表示「还没推进到报单那一步」（live-trader 报单前会先切 pending 落盘），
+    // 所以 needsReconcile 不查 draft；但信号在盘上存在，重报会被 signalInFlight 挡住。
+    assert.equal(needsReconcile(recovered).length, 0, "draft 券商一定没收到，不需要查券商");
     assert.ok(store.signalInFlight(recovered, o.signalKey), "至少不能重报");
   });
 });

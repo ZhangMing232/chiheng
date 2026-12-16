@@ -43,6 +43,7 @@ import {
   loadChallengerRule,
   readChallengers,
   readChampions,
+  statusOfAction,
   tradingDaysSince,
   writeChallengers,
   writeChampions,
@@ -57,7 +58,7 @@ import { readPrefs } from "../src/lib/market/prefs-file.ts";
 import { matchPrefs } from "../src/lib/market/prefs.ts";
 import { loadIndices, loadKline, loadUniverse } from "../src/lib/market/quotes.functions.ts";
 import { HOLD_SESSIONS, limitTag, planExit } from "../src/lib/market/model.ts";
-import { ACTIVE_STYLES, DEEP_SCAN_TOP, deepScanChallengerBuy, holdOf, STYLES, styleOf, takeBuys, takeChallengerBuy, watchList } from "../src/lib/market/strategies.ts";
+import { ACTIVE_STYLES, DEEP_SCAN_TOP, deepScanChallengerBuy, holdOf, STYLES, styleOf, takeBuys, takeChallengerBuy, watchList, type StyleId } from "../src/lib/market/strategies.ts";
 import { planForesightBuys } from "../src/lib/market/foresight-book.ts";
 import { loadAvoidIndex } from "../src/lib/market/lhb-avoid-index.server.ts";
 import { loadRelay } from "../src/lib/market/sectors.ts";
@@ -80,7 +81,7 @@ type Trade = {
   entry: number;
   stop?: number;
   target?: number;
-  style?: "early" | "trend" | "breakout" | "value" | "relay" | "rebound";
+  style?: StyleId;
   hold?: number;
   exit: number | null;
   exitDate: string | null;
@@ -627,11 +628,10 @@ if (phase.date) {
       );
       if (decision.action === "none") continue;
       chalChanged = true;
-      // 判决动作 → 挑战者状态是两套词表：action 是 promote/reject/inconclusive，
-      // 状态是 promoted/rejected/inconclusive。直接赋值会把 "reject" 落进账
-      // （2026-10-28 实际发生过，/factors 挑战者面板按状态查表直接崩）。
-      chal.status =
-        decision.action === "promote" ? "promoted" : decision.action === "reject" ? "rejected" : "inconclusive";
+      // 判决动作 → 挑战者状态统一走 statusOfAction（两套词表曾手写三元映射，
+      // 2026-10-28 把 "reject" 直接写进 status 导致 /factors 面板崩过）。
+      const nextStatus = statusOfAction(decision.action);
+      if (nextStatus) chal.status = nextStatus;
       // 归因留档：把判决 + 它为什么发生记进失败档案（append-only），优化循环读它找根因。
       try {
         const verdict = attributeChallengerVerdict({
@@ -774,8 +774,6 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
     // 名额按天算：只数这一天已经记下的，前几天还没卖出的不占今天的名额。
     const todayTrades: Trade[] = existing ? [...existing.trades] : [];
     const additions: Trade[] = [];
-    // 提示闸每天最多记一条，别刷屏
-    let buysPresentThisRun = true;
 
     // ── 风控闸门 ──────────────────────────────────────────────
     // 以前这里什么都不查，「连亏就停手」只活在持仓页的一行文案里
@@ -786,29 +784,44 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
     // 2026-11-17 修：hardGate 是真拦开仓的闸，样本必须只含实盘策略的已平仓交易。
     // foresight（前瞻验证）是独立实验，它的 ±5% 止损亏损若混进来，会停掉 value
     // 等策略的当日开仓——前瞻亏损不该改变实盘策略的风控行为。
+    // 2026-12-16 修：收益统一走扣费后的 netReturn（和 bucketReturns / 策略闸同口径）。
+    // 原先用毛收益 (exit-entry)/entry，硬闸系统性偏松、偏晚触发；entry<=0 的脏数据也会算出假收益。
     const closedForGate = days.flatMap((day) =>
-      day.trades
-        .filter((trade) => trade.exit != null && trade.variant !== "foresight")
-        .map((trade) => ({ date: trade.exitDate ?? day.date, ret: (trade.exit! - trade.entry) / trade.entry })),
+      day.trades.flatMap((trade) => {
+        if (trade.exit == null || trade.variant === "foresight") return [];
+        const ret = netReturn(trade.entry, trade.exit);
+        if (ret == null) return [];
+        return [{ day, trade, ret }];
+      }),
     );
-    const hard = hardGate(closedForGate, rules);
+    const hard = hardGate(
+      closedForGate.map(({ day, trade, ret }) => ({ date: trade.exitDate ?? day.date, ret })),
+      rules,
+    );
 
     // 提示闸：样本不够只记一笔，不拦开仓。样本少不是策略的错——
     // 新策略刚上线必然样本少，拿这个当闸门等于「永远不许开始」。
     // 记下来的意义是：以后想说「这套行不行」时，能指出还差多少样本。
-    if (!softGate(days.length, [], rules).ok) {
-      const soft = softGate(days.length, [], rules);
-      if (buysPresentThisRun) {
-        appendGateLog({
-          at: Date.now(),
-          tradingDate: phase.date!,
-          style: ACTIVE_STYLES[0],
-          gate: "soft",
-          reason: soft.reason,
-          candidates: [],
-        });
-        buysPresentThisRun = false;
-      }
+    // 2026-12-16 修：原先传空数组（minClosed 永远不满足）+ 连调两次 + 用每轮重置的
+    // 进程内标志假装「每天一条」。现在传真实的已平仓配对样本，按天去重交给
+    // appendGateLog（它按 交易日+闸门+策略+理由+候选 落盘去重，跨进程有效）。
+    const closedForSoft = closedForGate.map(({ day, ret }) => ({
+      ret,
+      indexRet:
+        day.indexEntry != null && day.indexExit != null && day.indexEntry > 0
+          ? day.indexExit / day.indexEntry - 1
+          : null,
+    }));
+    const soft = softGate(days.length, closedForSoft, rules);
+    if (!soft.ok) {
+      appendGateLog({
+        at: Date.now(),
+        tradingDate: phase.date!,
+        style: ACTIVE_STYLES[0],
+        gate: "soft",
+        reason: soft.reason,
+        candidates: [],
+      });
     }
 
     // ── 资金预算闸（任务书 009）───────────────────────────────────
@@ -925,16 +938,6 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
     // 饿死，永远攒不出样本、找不到替代品。现在改成挑战者用自己的 style 生成名单，
     // 每天限 1 只。全局 hard 闸（连亏停手）仍然拦它；母策略被闸（无 alpha）的挑战者不孵。
     if (hard.ok && !budgetFull) {
-      // 受控解冻豁免名单（2026-11-17 预登记 D-RESUME）：家族级焊死不动，
-      // 只有被点名的变体 id 豁免。文件不存在=无豁免（fail-closed）。
-      let _exemptVariants = new Set<string>();
-      try {
-        const exemptRaw = JSON.parse(await readFile(join(process.cwd(), "data", "experiment-allowlist.json"), "utf8")) as { variants?: unknown };
-        if (Array.isArray(exemptRaw.variants)) {
-          _exemptVariants = new Set(exemptRaw.variants.filter((v): v is string => typeof v === "string"));
-        }
-      } catch { /* 无文件=无豁免，正常 */ }
-
       for (const chal of runningChallengers) {
         // 2026-12-11 用户口径：**变体是独立策略**，不因母策略状态被连坐。
         // 原来这里按 chal.style 查 RETIRED_STYLES，母策略淘汰 → 该 style 下所有变体
@@ -1294,8 +1297,10 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
       const bought = days.find((day) => day.date === phase.date)?.trades ?? [];
       const soldToday = days.flatMap((day) => day.trades).filter((t) => t.exitDate === phase.date && t.exit != null);
       const openNow = days.flatMap((day) => day.trades).filter((t) => t.exit == null);
-      const realized = soldToday.reduce((sum, t) => sum + (t.exit! - t.entry) / t.entry, 0);
-      const wins = soldToday.filter((t) => (t.exit! - t.entry) > 0).length;
+      // 2026-12-16：和账本 netReturn 同口径（扣费后），不再把毛收益写成「已实现合计」。
+      const soldRets = soldToday.map((t) => ({ t, ret: netReturn(t.entry, t.exit!) }));
+      const realized = soldRets.reduce((sum, x) => sum + (x.ret ?? 0), 0);
+      const wins = soldRets.filter((x) => (x.ret ?? 0) > 0).length;
       const byStyle = new Map<string, number>();
       for (const t of bought) {
         const key = t.style ?? "other";
@@ -1609,8 +1614,8 @@ if (phase.sealed && phase.date && isTradingDay(phase.date)) {
           from: c.from,
           to: c.to,
           trades: allTrades
-            .filter((t) => t.exit != null)
-            .map((t) => ({ entryDate: t.exitDate ?? "", ret: (t.exit! - t.entry) / t.entry })),
+            .filter((t) => t.exit != null && netReturn(t.entry, t.exit) != null)
+            .map((t) => ({ entryDate: t.exitDate ?? "", ret: netReturn(t.entry, t.exit!) ?? 0 })),
           tradingDays,
         });
         if (effect) {
