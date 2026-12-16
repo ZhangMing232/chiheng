@@ -317,9 +317,22 @@ async function pushNewOpens(userId: string, days: Day[]): Promise<void> {
 
     if (pending.length > 0) {
       const nameOf = (id?: string) => STYLES.find((s) => s.id === id)?.name ?? id ?? "未标";
+      // 2026-12-16（用户拍板）：开仓推送直接标「哪个策略 + 该不该跟」。
+      // 战绩只算已落袋（浮仓不算），变体英文 id 换中文名——都在 follow-advice 纯函数里。
+      let advise: ((t: import("../src/lib/market/trade-events.ts").EventTrade) => string) | undefined;
+      let strategyName: ((style?: string, variant?: string) => string) | undefined;
+      try {
+        const { makeFollowAdvicer, makeStrategyNamer, variantNameMap } = await import("../src/lib/market/follow-advice.ts");
+        const adviseFn = makeFollowAdvicer(days as EventDay[]);
+        const chal = await readChallengers();
+        strategyName = makeStrategyNamer(nameOf, variantNameMap(chal.list));
+        advise = adviseFn;
+      } catch {
+        /* 战绩/中文名读不到就退回旧文案，推送绝不因此中断 */
+      }
       const msg = pending.length === 1
-        ? formatOpen(pending[0]!, nameOf)
-        : formatOpensBatch(pending, nameOf);
+        ? formatOpen(pending[0]!, nameOf, advise, strategyName)
+        : formatOpensBatch(pending, nameOf, advise, strategyName);
       const ok = await pushBestEffort(msg.title, msg.body);
       if (ok) for (const p of pending) sent.add(p.key);
     }

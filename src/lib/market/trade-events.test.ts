@@ -130,6 +130,24 @@ test("单只/批量开仓文案", () => {
   assert.equal(batch.body.split("\n").filter((l) => l.startsWith("🟢")).length, 2);
 });
 
+test("2026-12-16：开仓文案带跟单标记 + 变体中文名；老调用（只传前两参）行为不变", () => {
+  const one = { day: "2026-12-16", trade: T({ id: "n", name: "生益科技", code: "600183", entry: 63, exit: null, style: "rebound", variant: "rebound-hold12" }), key: "n" };
+  // 老调用：只有 styleName，仍是中文名(英文slug)
+  const old = formatOpen(one, (id) => ({ rebound: "中期反转" }[id ?? ""] ?? ""));
+  assert.match(old.body, /中期反转\(rebound-hold12\)/, "老调用行为不变");
+  assert.ok(!old.body.includes("["), "老调用不带标记");
+
+  // 新调用： advise + strategyName
+  const advise = (t: EventTrade) => `重点跟(${t.variant})`;
+  const namer = (style?: string, variant?: string) => variant === "rebound-hold12" ? "中期反转·持12天" : "中期反转";
+  const fresh = formatOpen(one, (id) => id ?? "", advise, namer);
+  assert.match(fresh.body, /中期反转·持12天/, "变体用中文名");
+  assert.match(fresh.body, /\[重点跟\(rebound-hold12\)\]/, "带跟单标记");
+
+  const batch = formatOpensBatch([one], (id) => id ?? "", advise, namer);
+  assert.match(batch.body, /\[重点跟/);
+});
+
 test("一事一报：同一笔若同时在开仓与卖出 pending 里，不会出现两条同事件微信（开仓只认 exit==null）", () => {
   const d: EventDay[] = [{ date: "2026-12-14", trades: [T({ id: "x", name: "当天买当天卖（T+1 不应发生）", entry: 10, exit: 11, exitDate: "2026-12-14" })] }];
   const opens = collectPendingOpens(d, new Set(), "2026-12-14", false);

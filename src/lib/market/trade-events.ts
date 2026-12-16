@@ -129,10 +129,22 @@ export function exitPct(t: EventTrade): number {
 export const ROUND_TRIP_PCT = 0.302;
 
 /** 单只开仓文案。 */
-export function formatOpen(p: PendingOpen, styleName: (id?: string) => string = (id) => id ?? "未标"): { title: string; body: string } {
+/**
+ * 单只开仓文案。
+ * 第 3 参数 advise（跟单标记）与第 4 参数 strategyName（带变体的中文名）都是可选的——
+ * 老调用方只传前两个参数时行为完全不变（守门测试钉死）。
+ */
+export function formatOpen(
+  p: PendingOpen,
+  styleName: (id?: string) => string = (id) => id ?? "未标",
+  advise?: (t: EventTrade) => string,
+  strategyName?: (style?: string, variant?: string) => string,
+): { title: string; body: string } {
   const { day, trade: t } = p;
+  const label = strategyName ? strategyName(t.style, t.variant) : `${styleName(t.style)}${t.variant ? `(${t.variant})` : ""}`;
+  const tag = advise?.(t);
   const parts = [
-    `${t.name} ${t.code ?? ""} · ${styleName(t.style)}${t.variant ? `(${t.variant})` : ""}${t.deepScan ? " · 深扫" : ""}`.trim(),
+    `${t.name} ${t.code ?? ""} · ${label}${t.deepScan ? " · 深扫" : ""}${tag ? ` · [${tag}]` : ""}`.trim(),
     [
       `价格 ${t.entry}`,
       t.stop != null ? `止损 ${t.stop}` : null,
@@ -146,8 +158,17 @@ export function formatOpen(p: PendingOpen, styleName: (id?: string) => string = 
 }
 
 /** 批量开仓文案（同轮多只合并成一条，不刷屏）。 */
-export function formatOpensBatch(items: PendingOpen[], styleName: (id?: string) => string = (id) => id ?? "未标"): { title: string; body: string } {
-  const lines = items.map(({ day, trade: t }) => `🟢 ${t.name} ${t.code ?? ""} @ ${t.entry} · ${styleName(t.style)}${t.variant ? `(${t.variant})` : ""} · 开仓日 ${day}`);
+export function formatOpensBatch(
+  items: PendingOpen[],
+  styleName: (id?: string) => string = (id) => id ?? "未标",
+  advise?: (t: EventTrade) => string,
+  strategyName?: (style?: string, variant?: string) => string,
+): { title: string; body: string } {
+  const lines = items.map(({ day, trade: t }) => {
+    const label = strategyName ? strategyName(t.style, t.variant) : `${styleName(t.style)}${t.variant ? `(${t.variant})` : ""}`;
+    const tag = advise?.(t);
+    return `🟢 ${t.name} ${t.code ?? ""} @ ${t.entry} · ${label}${tag ? ` · [${tag}]` : ""} · 开仓日 ${day}`;
+  });
   return { title: `赤轨开仓 · ${items.length} 笔`, body: lines.join("\n") };
 }
 
