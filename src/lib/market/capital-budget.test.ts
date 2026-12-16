@@ -73,3 +73,29 @@ test("边界：刚好达到上限算满，perTrade×open 用整数不精度漂",
   assert.equal(f.usedCapital, 99, "3×33=99，别算出 99.00000001");
   assert.equal(f.full, false);
 });
+
+test("2026-12-16：startedAt 可选——合法日期才生效，缺省不影响旧行为", async () => {
+  const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "chiheng-budget-"));
+  try {
+    writeFileSync(
+      join(dir, "capital-budget.json"),
+      JSON.stringify({ totalCapital: 100000, perTrade: 20000, maxOpenPositions: 5, startedAt: "2026-12-16" }),
+      "utf8",
+    );
+    const b = await readCapitalBudget(dir);
+    assert.equal(b?.startedAt, "2026-12-16");
+    writeFileSync(
+      join(dir, "capital-budget.json"),
+      JSON.stringify({ totalCapital: 100000, perTrade: 20000, maxOpenPositions: 5, startedAt: "昨天" }),
+      "utf8",
+    );
+    const bad = await readCapitalBudget(dir);
+    assert.equal(bad?.startedAt, undefined, "非法 startedAt 忽略，不影响预算本体");
+    assert.equal(bad?.totalCapital, 100000);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

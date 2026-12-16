@@ -21,6 +21,13 @@ export type CapitalBudget = {
   totalCapital: number;
   perTrade: number;
   maxOpenPositions: number;
+  /**
+   * 可选：跟单口径起始日（YYYY-MM-DD）。
+   * 只统计这一天及之后建仓的未结持仓——样本工厂时代的历史纸面持仓（动辄几十笔）
+   * 与真实跟单账户是两本账，不设起始日的话一启用预算就立刻「满仓」。
+   * 缺省 = 全部未结持仓都计入（向后兼容任务书 009 的行为）。
+   */
+  startedAt?: string;
 };
 
 /** 预算状态（给推送/无新仓说明展示，也给预算闸判断）。 */
@@ -48,7 +55,14 @@ export async function readCapitalBudget(dataDir?: string): Promise<CapitalBudget
     if (!Number.isFinite(total) || total <= 0) return null;
     if (!Number.isFinite(per) || per <= 0) return null;
     if (!Number.isFinite(max) || max < 1) return null;
-    return { totalCapital: total, perTrade: per, maxOpenPositions: Math.floor(max) };
+    const startedAt =
+      typeof raw.startedAt === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.startedAt) ? raw.startedAt : undefined;
+    return {
+      totalCapital: total,
+      perTrade: per,
+      maxOpenPositions: Math.floor(max),
+      ...(startedAt ? { startedAt } : {}),
+    };
   } catch {
     return null; // ENOENT 或坏文件 = 样本工厂模式
   }

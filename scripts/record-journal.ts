@@ -52,6 +52,7 @@ import {
 import { appendChallengerVerdicts, attributeChallengerVerdict } from "../src/lib/market/loss-attrib.ts";
 import { appendGateLog } from "../src/lib/market/gate-log.ts";
 import { readCapitalBudget, budgetStatusOf, type BudgetStatus } from "../src/lib/market/capital-budget.ts";
+import { countOpenSince, formatFollowOrderLine, sizeFollowOrder } from "../src/lib/market/follow-plan.ts";
 import { appendSignals } from "../src/lib/market/signal-log.ts";
 import { readRules } from "../src/lib/market/rules-file.ts";
 import { readPrefs } from "../src/lib/market/prefs-file.ts";
@@ -335,7 +336,49 @@ async function pushNewOpens(userId: string, days: Day[]): Promise<void> {
       const msg = pending.length === 1
         ? formatOpen(pending[0]!, nameOf, advise, strategyName)
         : formatOpensBatch(pending, nameOf, advise, strategyName);
-      const ok = await pushBestEffort(msg.title, msg.body);
+      let body = msg.body;
+      // 2026-12-16：配了资金预算（data/capital-budget.json）时，开仓推送附上「按账户预算该买多少」——
+      // 股数/金额/最大亏损，和 /today 今日跟单方案同一口径（follow-plan.ts sizeFollowOrder）。
+      // 没配预算（样本工厂模式）不追加任何内容，文案与旧版完全一致。
+      try {
+        const budget = await readCapitalBudget();
+        if (budget) {
+          const openNow = countOpenSince(days, budget.startedAt ?? null);
+          const openBefore = Math.max(0, openNow - pending.length);
+          let slotsLeft = Math.max(0, budget.maxOpenPositions - openBefore);
+          let remaining = Math.max(0, budget.totalCapital - openBefore * budget.perTrade);
+          const sizingLines: string[] = [];
+          for (const p of pending) {
+            const t = p.trade;
+            const sizing = sizeFollowOrder({
+              budget,
+              entry: t.entry,
+              stop: t.stop ?? null,
+              target: t.target ?? null,
+              slotsLeft,
+              remainingCapital: remaining,
+            });
+            if (sizing.allowed) {
+              slotsLeft -= 1;
+              remaining = Math.max(0, remaining - sizing.amount);
+              sizingLines.push(
+                `  ${t.name}：${formatFollowOrderLine({ ...sizing, weightOfTotalPct: (sizing.amount / budget.totalCapital) * 100 })}`,
+              );
+            } else {
+              sizingLines.push(`  ${t.name}：${sizing.blockReason ?? "预算拦下"}`);
+            }
+          }
+          body = [
+            msg.body,
+            `仓位（预算模式 · 总资金 ¥${budget.totalCapital} · 单笔上限 ¥${budget.perTrade}）`,
+            ...sizingLines,
+            `剩余可用 ¥${Math.round(remaining)} · 剩余名额 ${slotsLeft}`,
+          ].join("\n");
+        }
+      } catch {
+        /* 预算读不到就按旧文案推送，绝不因此漏推 */
+      }
+      const ok = await pushBestEffort(msg.title, body);
       if (ok) for (const p of pending) sent.add(p.key);
     }
     await writeFile(stampPath, JSON.stringify({ sent: [...sent], ...(fresh ? { seededAt: time } : {}) }));
@@ -828,8 +871,10 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
     // 名额约束（每套每日 10）之上再加一层总仓位/总资金约束，让账本能被真实账户执行。
     // 缺 data/capital-budget.json = 不限预算（样本工厂照旧），满仓时只出不进。
     // 只管进：下面的结算段完全不读 budgetFull，持仓的止损止盈照常。
+    // 2026-12-16：未结持仓按「跟单口径」数（配了 startedAt 就只数该日及之后建仓的），
+    // 与今日跟单方案（follow-plan.ts countOpenSince）同一口径，避免样本工厂历史仓一开预算就满仓。
     const budgetFile = await readCapitalBudget();
-    const openCount = held.filter((t) => t.exit == null).length;
+    const openCount = countOpenSince(days, budgetFile?.startedAt ?? null);
     const budget: BudgetStatus = budgetStatusOf(budgetFile, openCount);
     const budgetFull = budget.full;
     if (budgetFull) {

@@ -27,6 +27,8 @@ import { reconcileDay, reconcileSummary, sixDigitCode, type ReconcileDay, type R
 import { StockName } from "@/components/screener/stock-name";
 import { idFromSixDigit } from "@/lib/market/markets";
 import { shanghaiMinutes } from "@/lib/market/session";
+import { getFollowPlan } from "@/lib/market/follow-plan.functions";
+import { FollowPlanPanel } from "@/components/follow-plan-panel";
 
 
 export const Route = createFileRoute("/today")({
@@ -34,7 +36,7 @@ export const Route = createFileRoute("/today")({
     horizon: search.horizon === "long" || search.horizon === "short" ? search.horizon : undefined,
   }),
   loader: async () => {
-    const [snap, themes, reviewed, reg, ladder3, forecast, journal, regime, perf, dailySignal, dcaPlan] = await Promise.all([
+    const [snap, themes, reviewed, reg, ladder3, forecast, journal, regime, perf, dailySignal, dcaPlan, followPlan] = await Promise.all([
       getMarketSnapshot().catch(() => ({ snapshot: null, why: "快照读不到" })),
       getThemeHeat().catch(() => ({ date: "", hot: [] as ThemeHeatItem[] })),
       getSignalReviewed().catch(() => ({ date: "", ok: 0, warn: 0, skip: 0, signals: [] as SignalReviewed[] })),
@@ -47,6 +49,8 @@ export const Route = createFileRoute("/today")({
       getStrategyPerf().catch(() => null),
       getDailySignal().catch(() => null),
       getDcaPlan().catch(() => null),
+      // 今日跟单方案：账户预算 × 未结持仓 × 09:26 审核通过的信号 → 股数/金额/最大亏损/风控规则
+      getFollowPlan().catch(() => null),
     ]);
     const journalDays: ReconcileDay[] | null = journal
       ? journal.days.map((d) => ({
@@ -63,6 +67,7 @@ export const Route = createFileRoute("/today")({
       perf,
       dailySignal,
       dcaPlan,
+      followPlan,
       journalDays,
       journalWhy: journal?.why ?? (journal ? null : "服务端账本没返回"),
     };
@@ -148,7 +153,7 @@ function stageAfter532(): boolean {
 }
 
 function DecisionPage() {
-  const { snap, themes, reviewed, reg, ladder3, forecast, journalDays, journalWhy, regime, perf, dailySignal, dcaPlan } = Route.useLoaderData();
+  const { snap, themes, reviewed, reg, ladder3, forecast, journalDays, journalWhy, regime, perf, dailySignal, dcaPlan, followPlan } = Route.useLoaderData();
   const search = useSearch({ from: "/today" });
   const horizon: "long" | "short" = search.horizon ?? "short";
   const { openDetail, modal } = useStockDetail();
@@ -528,6 +533,9 @@ function DecisionPage() {
           )}
         </div>
 
+        {/* ── 今日跟单方案：账户预算 × 未结持仓 × 09:26 审核通过的信号 ──
+            回答「按我的资金，今天买什么、买多少股、最多亏多少、什么规则」。 */}
+        <FollowPlanPanel result={followPlan} />
 
         {/* ── 指标带：等宽大数字 ── */}
         <div className="grid grid-cols-3 gap-px overflow-hidden border border-line bg-line sm:grid-cols-6">

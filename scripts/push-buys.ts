@@ -377,13 +377,48 @@ async function main() {
     lines.push("【今日判决】日频判决闸门未就绪，低估值仅作底仓，不追高。");
   }
   // 预算状态行（任务书 009）：配了 data/capital-budget.json 才显示；未配=样本工厂，不打扰。
+  // 2026-12-16：配了预算时再附「今日跟单方案」——按账户预算算每只买多少股、花多少钱、最大亏损，
+  // 与 /today 跟单方案面板同一口径（follow-plan.ts buildFollowPlan）。
   try {
     const { readCapitalBudget, budgetStatusOf, formatBudgetLine } = await import("../src/lib/market/capital-budget.ts");
     const { readBookSummary } = await import("./lib/book-summary.ts");
     const budget = await readCapitalBudget();
     const summary = await readBookSummary();
-    const budgetLine = formatBudgetLine(budgetStatusOf(budget, summary.holdingCount));
-    if (budgetLine) lines.push(`【${budgetLine}】`);
+    if (!budget) {
+      const budgetLine = formatBudgetLine(budgetStatusOf(budget, summary.holdingCount));
+      if (budgetLine) lines.push(`【${budgetLine}】`);
+    } else {
+      const { readUserBook, OWNER_ID } = await import("../src/lib/market/book-file.ts");
+      const { buildFollowPlan, countOpenSince, formatFollowOrderLine } = await import("../src/lib/market/follow-plan.ts");
+      const book = await readUserBook<{ date: string; trades: { exit?: number | null }[] }>(OWNER_ID).catch(() => ({ days: [] }));
+      const openPositions = countOpenSince(book.days ?? [], budget.startedAt ?? null);
+      const plan = buildFollowPlan({
+        date: day,
+        budget,
+        openPositions,
+        signals: buys.map((s) => {
+          const raw = s as typeof s & { stop?: number | null; target?: number | null; holdDays?: number; strategy?: string };
+          return {
+            code: s.code,
+            name: s.name,
+            strategy: raw.strategy ?? "低估值",
+            leg: "long" as const,
+            entry: s.auctionPrice ?? s.buyPrice ?? 0,
+            orderPrice: s.buyPrice ?? null,
+            stop: raw.stop ?? null,
+            target: raw.target ?? null,
+            holdDays: raw.holdDays ?? null,
+            trigger: null,
+          };
+        }),
+      });
+      lines.push(
+        `【今日跟单方案 · 预算模式】可跟 ${plan.executableCount}/${plan.orders.length} 只 · 合计 ¥${Math.round(plan.totalAmount)} · 最大亏损 ¥${Math.round(plan.totalMaxLoss)}（总资金 ¥${budget.totalCapital} · 单笔上限 ¥${budget.perTrade} · 持仓 ${plan.openPositions}/${budget.maxOpenPositions}）`,
+      );
+      for (const o of plan.orders) {
+        lines.push(`  ${o.name}：${o.allowed ? formatFollowOrderLine(o) : (o.blockReason ?? "被拦")}`);
+      }
+    }
   } catch { /* 预算读不到不影响买单推送主体 */ }
   lines.push("注：低估值是长期固定股票池（本质银行beta），不是每日新机会——名单不变就不推。");
   lines.push("注：挂单/止损/目标/持有期均为策略计划价（quoteOrder 单一出处）；竞价审核价仅作审核参考，不是执行价。");
