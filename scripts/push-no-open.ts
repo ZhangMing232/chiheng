@@ -25,7 +25,7 @@ import {
 
 const FORCE = process.argv.includes("--force");
 
-type Stamp = { sent?: boolean; at?: string; attempts?: number };
+type Stamp = { sent?: boolean; tradingDate?: string; at?: string; attempts?: number };
 
 function stampPath(userId: string): string {
   return join("data", `no-open-push-${userId}.json`);
@@ -52,7 +52,9 @@ async function main(): Promise<void> {
 
   const day = shanghaiDate();
   const stamp = await readStamp(userId);
-  if (!FORCE && stamp.sent) return;
+  // 2026-12-16 修：stamp 原来没有日期键——昨天 sent:true 会把今天整条挡掉，
+  // 无新仓说明永远不会再推。按任务书 003「键=tradingDate」，同一天发过才跳过。
+  if (!FORCE && stamp.sent && stamp.tradingDate === day) return;
 
   // 数据三路：reviewed.json（今日挂单）、账本未结持仓（已持仓挡）、gate-blocks（被闸）。
   let reviewed: { date?: string; signals?: ReviewedSignal[] };
@@ -97,6 +99,24 @@ async function main(): Promise<void> {
   } catch {
     /* 账本读不到就按 0 报，并说明来源缺失 */
   }
+  // 2026-12-16 修：任务书 003 是「到 10:30 仍无新仓时」才推。今天已经有新仓的
+  // 一律不推——原来只看 stamp/reviewed.date，24 笔新仓照样推「无新仓」。
+  let todayOpened = 0;
+  try {
+    const book = JSON.parse(await readFile(join("data", "books", `${userId}.json`), "utf8")) as {
+      days?: { date?: string; trades?: unknown[] }[];
+    };
+    for (const d of book.days ?? []) {
+      if (d.date === day) todayOpened += d.trades?.length ?? 0;
+    }
+  } catch {
+    /* 账本读不到：按没仓处理（宁可推说明，也不装死） */
+  }
+  if (!FORCE && todayOpened > 0) {
+    console.log(`[push-no-open] ${day} 已有 ${todayOpened} 笔新仓，不推无新仓说明`);
+    return;
+  }
+
   const finalStatus = withFilled(status, filled);
 
   const hhmm = `${String(Math.floor(now / 60)).padStart(2, "0")}:${String(now % 60).padStart(2, "0")}`;
@@ -108,9 +128,9 @@ async function main(): Promise<void> {
 
   // stamp 真发出才写；失败留空下一分钟重试。
   if (sent) {
-    await writeFile(stampPath(userId), JSON.stringify({ sent: true, at: new Date().toISOString(), attempts: (stamp.attempts ?? 0) + 1 }, null, 2));
+    await writeFile(stampPath(userId), JSON.stringify({ sent: true, tradingDate: day, at: new Date().toISOString(), attempts: (stamp.attempts ?? 0) + 1 }, null, 2));
   } else {
-    await writeFile(stampPath(userId), JSON.stringify({ sent: false, at: new Date().toISOString(), attempts: (stamp.attempts ?? 0) + 1 }, null, 2));
+    await writeFile(stampPath(userId), JSON.stringify({ sent: false, tradingDate: day, at: new Date().toISOString(), attempts: (stamp.attempts ?? 0) + 1 }, null, 2));
   }
   console.log(`[push-no-open] ${day} ${sent ? "已推送" : "推送失败，下轮重试"} · 挂单 ${finalStatus.orders} 等待 ${finalStatus.waiting} 持仓挡 ${finalStatus.heldBlocked} 被闸 ${finalStatus.gateBlocked}`);
 }
