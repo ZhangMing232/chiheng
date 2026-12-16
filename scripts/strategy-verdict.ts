@@ -52,6 +52,23 @@ async function clusterT(ts: Trade[]): Promise<{ clusterT: number | null; excess:
 
 async function main() {
   console.log("回测判决刷新开始...\n");
+  // 2026-12-16：先把「已过 6 关的因子」翻译成 spec 候选（组合搜索，不依赖 AI）。
+  // 幂等：已有同因子候选不会重复写（id + 近亲校验兜底）。
+  try {
+    const { readQueue } = await import("@/lib/market/factor-queue");
+    const { searchFromFactors } = await import("@/lib/market/factor-search");
+    const { entries } = await readQueue();
+    const passed = entries
+      .filter((e) => e.status === "passed")
+      .map((e) => ({ id: e.id, name: e.name, expr: e.expr, direction: e.direction, rationale: e.rationale }));
+    const { result, wrote } = await searchFromFactors(passed, { write: true });
+    console.log(
+      `[factor-search] 已过 6 关因子 ${passed.length} 个 → 网格候选 ${result.accepted.length} 个` +
+        `${wrote ? "（已写回 genome）" : "（无新增）"}，拒 ${result.rejected.length} 个\n`,
+    );
+  } catch (e) {
+    console.error("[factor-search] 失败（不影响判决）:", e instanceof Error ? e.message : String(e));
+  }
   const dumpPath = join(tmpdir(), `chiheng-verdict-${Date.now()}.json`);
   const code = await runBacktest(dumpPath);
   if (code !== 0) {
