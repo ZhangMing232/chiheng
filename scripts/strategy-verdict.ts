@@ -31,7 +31,17 @@ function runBacktest(dumpPath: string): Promise<number> {
         // BT_GENOME=1：把基因组里待判的候选也注册进这轮回测，一次回测判一批。
         // BT_SAMPLE=2646：和 11-05 判决报告的口径一致（全池 2646 只 / 命中 2599），
         // 原来写 2400 —— 2400/2646 是 91% 的池子，判决和报告的数字对不上就不好比了。
-        env: { ...process.env, BT_SAMPLE: "2646", BT_NO_LOG: "1", BT_DUMP: dumpPath, BT_GENOME: "1" },
+        // 2026-12-16：线上在跑的两条腿以前都不在这份 dump 里——despair 要 BT_DESPAIR，
+        // value-stop10 要 BT_VALUE_STOP。判决文件里没有现役策略是最贵的盲点，这里一并打开。
+        env: {
+          ...process.env,
+          BT_SAMPLE: "2646",
+          BT_NO_LOG: "1",
+          BT_DUMP: dumpPath,
+          BT_GENOME: "1",
+          BT_DESPAIR: "1",
+          BT_VALUE_STOP: "1",
+        },
         stdio: "inherit",
       },
     );
@@ -103,6 +113,28 @@ async function main() {
   const out = { at: new Date().toISOString(), lookback: 250, universe: 2646, strategies };
   await mkdir(DATA, { recursive: true });
   await writeFile(VERDICT_PATH, JSON.stringify(out, null, 2));
+
+  // 2026-12-16：同一份 dump 再多算一层「能不能往实盘走」的证据。
+  // 判决文件保持原形状（策略闸只读 clusterT/n/days），新报告单独落盘供页面展示。
+  // 不另跑回测，不另外编数据——所有数字都来自这一轮 dump。
+  try {
+    const { buildEvidenceReport } = await import("@/lib/market/money-path-evidence");
+    const { writeJsonAtomic } = await import("@/lib/market/json-file");
+    const report = buildEvidenceReport(dump.trades, {
+      at: out.at,
+      lookback: out.lookback,
+      universe: out.universe,
+      sensitivityGroups: { "value-stop10": ["value-stop8", "value-stop12"] },
+    });
+    await writeJsonAtomic(join(DATA, "evidence-report.json"), report);
+    console.log(
+      `证据报告已落盘：纸面候选 ${report.counts.paperCandidates}/${report.counts.total}，` +
+        `可上真钱 ${report.counts.actionable}（幸存者偏差未校正，后者应为 0）`,
+    );
+  } catch (e) {
+    // 证据报告是旁路产物，算不出来不能把已经跑成的判决也废掉——但要大声说。
+    console.error(`  ⚠️ 证据报告没写成（不影响策略判决）：${e instanceof Error ? e.message : String(e)}`);
+  }
 
   console.log("回测判决已落盘：");
   for (const [k, v] of Object.entries(strategies).sort((a, b) => a[1].clusterT - b[1].clusterT)) {

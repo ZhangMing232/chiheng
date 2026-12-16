@@ -32,6 +32,7 @@ import { StateBlock } from "@/components/state-block";
 import { getGenomeView } from "@/lib/market/quotes.functions";
 import type { GenomeCandidate } from "@/lib/market/strategy-genome";
 import type { BacktestVerdict } from "@/lib/market/strategy-gate";
+import type { EvidenceReport, StrategyEvidence } from "@/lib/market/money-path-evidence";
 import { FlaskConical, GitBranch, ShieldCheck, XCircle } from "lucide-react";
 import { PixelHeader } from "@/components/pixel-header";
 import { PixelSummary } from "@/components/pixel-summary";
@@ -41,6 +42,7 @@ export const Route = createFileRoute("/strategies/genome")({
     return await getGenomeView().catch(() => ({
       candidates: [] as GenomeCandidate[],
       strategyVerdicts: {} as Record<string, BacktestVerdict>,
+      evidence: null as EvidenceReport | null,
     }));
   },
   component: GenomePage,
@@ -56,7 +58,7 @@ const STATUS_META: Record<string, { label: string; tone: "brand" | "up" | "down"
 };
 
 function GenomePage() {
-  const { candidates, strategyVerdicts } = useLoaderData({ from: "/strategies/genome" });
+  const { candidates, strategyVerdicts, evidence } = useLoaderData({ from: "/strategies/genome" });
   const judged = candidates.filter((c) => c.verdict != null).length;
   const promoted = candidates.filter((c) => c.status === "promoted").length;
   const rejected = candidates.filter((c) => c.status === "rejected").length;
@@ -111,6 +113,56 @@ function GenomePage() {
         </Panel>
 
         <Panel
+          title="赚钱路径证据（Stage 1）"
+          note="同一份全池回测再过 walk-forward / bootstrap / DSR / 参数邻域。t 过线只是入场券，不是能上真钱。"
+          bodyClassName="px-3.5 py-3"
+        >
+          {!evidence ? (
+            <StateBlock
+              kind="empty"
+              title="证据报告还没生成"
+              hint="收盘判决跑完后会落 data/evidence-report.json。生成前这里不显示任何假数字。"
+            />
+          ) : (
+            <>
+              <div className="grid gap-3 sm:grid-cols-4">
+                <Stat label="策略数" value={evidence.counts.total} />
+                <Stat label="纸面候选" value={evidence.counts.paperCandidates} tone={evidence.counts.paperCandidates > 0 ? "up" : "muted"} />
+                <Stat label="可上真钱" value={evidence.counts.actionable} tone={evidence.counts.actionable > 0 ? "up" : "warn"} />
+                <Stat label="幸存者偏差" value={evidence.survivorshipAware ? "已校正" : "未校正"} tone={evidence.survivorshipAware ? "up" : "warn"} />
+              </div>
+
+              <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {Object.values(evidence.strategies)
+                  .slice()
+                  .sort((a, b) => Number(b.paperCandidate) - Number(a.paperCandidate) || (b.clusterT ?? -99) - (a.clusterT ?? -99))
+                  .map((e) => (
+                    <EvidenceCard key={e.key} e={e} sensitivity={evidence.sensitivity[e.key]?.fragile ?? null} />
+                  ))}
+              </div>
+
+              <details className="mt-3 text-[12px] text-muted">
+                <summary className="cursor-pointer select-none">口径限制与参数邻域（{evidence.limitations.length} 条限制）</summary>
+                <ul className="mt-1.5 list-disc space-y-1 pl-5 leading-relaxed">
+                  {evidence.limitations.map((x) => (
+                    <li key={x}>{x}</li>
+                  ))}
+                </ul>
+                {Object.entries(evidence.sensitivity).length > 0 ? (
+                  <div className="mt-2 border-t border-line pt-2">
+                    {Object.entries(evidence.sensitivity).map(([key, s]) => (
+                      <div key={key} className="tabular-nums">
+                        {key}：{s == null ? "邻点不足，不算" : s.fragile ? `悬崖（${s.min.toFixed(2)}pp ~ ${s.max.toFixed(2)}pp）` : `平台（${s.min.toFixed(2)}pp ~ ${s.max.toFixed(2)}pp）`}
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </details>
+            </>
+          )}
+        </Panel>
+
+        <Panel
           title="现役与历史策略的全池判决"
           note="同一套回测跑出来的聚类稳健 t。|t|≤-2 的会被闸门停用。"
           bodyClassName="px-3.5 py-3"
@@ -148,6 +200,55 @@ function GenomePage() {
         </Panel>
       </div>
     </Frame>
+  );
+}
+
+function EvidenceCard({ e, sensitivity }: { e: StrategyEvidence; sensitivity: boolean | null }) {
+  const tone =
+    e.grade === "纸面候选"
+      ? ("up" as const)
+      : e.grade === "证伪"
+        ? ("down" as const)
+        : e.grade === "样本不足"
+          ? ("muted" as const)
+          : ("warn" as const);
+  const pp = (x: number | null) => (x == null ? "—" : `${x >= 0 ? "+" : ""}${x.toFixed(2)}pp`);
+  const pct = (x: number | null) => (x == null ? "—" : `${(x * 100).toFixed(0)}%`);
+  return (
+    <div className="rounded-lg border border-line bg-surface px-2.5 py-2 text-xs">
+      <div className="flex items-center justify-between gap-2">
+        <span className="truncate font-medium">{e.key}</span>
+        <Tag tone={tone}>{e.grade}</Tag>
+      </div>
+      <div className="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-1 text-[12px]">
+        <div className="text-muted">
+          t <span className="tabular-nums text-fg">{e.clusterT == null ? "—" : e.clusterT.toFixed(2)}</span>
+        </div>
+        <div className="text-muted">
+          超额 <span className="tabular-nums text-fg">{pp(e.excessPp)}</span>
+        </div>
+        <div className="text-muted">
+          窗口盈利 <span className="tabular-nums text-fg">{pct(e.walkForward?.consistencyRate ?? null)}</span>
+        </div>
+        <div className="text-muted">
+          P(夏普&gt;0) <span className="tabular-nums text-fg">{pct(e.bootstrap?.probPositive ?? null)}</span>
+        </div>
+        <div className="text-muted">
+          DSR <span className="tabular-nums text-fg">{e.dsr == null ? "—" : e.dsr.dsr.toFixed(2)}</span>
+        </div>
+        <div className="text-muted">
+          邻域 <span className={sensitivity === true ? "text-down" : "text-fg"}>{sensitivity == null ? "—" : sensitivity ? "悬崖" : "平台"}</span>
+        </div>
+      </div>
+      <p className="mt-1.5 text-[12px] leading-relaxed text-muted">
+        {e.n} 笔 / {e.days} 天 · {e.note}
+      </p>
+      {e.blockers.length > 0 ? (
+        <p className="mt-1 text-[11px] leading-relaxed text-warn" title={e.blockers.join("；")}>
+          卡点：{e.blockers.slice(0, 2).join("；")}
+        </p>
+      ) : null}
+    </div>
   );
 }
 

@@ -1271,6 +1271,24 @@ const valueMlExcl: StrategyFn = (m, stopPct, id) => {
   return valueBacktest(m, stopPct, id);
 };
 
+/**
+ * 低估值·固定止损变体（value-stopN）——线上 challenger `value-stop10` 的回测镜像。
+ *
+ * 为什么单独注册：valueBacktest 的止损是按 PE 锚定的（大致 -6~-12%），challenger
+ * 把止损旋钮拧到固定 10% 后实盘那 19 笔均 +1.83%，但样本太小不能当结论。这里用
+ * 8% / 10% / 12% 三档同台跑一遍，既给主变体一个全池判决，也顺手回答「10% 是平台还是悬崖」。
+ * 选股/买价/目标价一字不动，只改止损——参数敏感度要干净，不许顺手改别的旋钮。
+ */
+function valueStop(stopPct: number): StrategyFn {
+  return (m, _stopPct) => {
+    const s = valueBacktest(m, _stopPct);
+    if (!s) return null;
+    const stop = Math.round(s.buy * (1 - stopPct / 100) * 100) / 100;
+    if (!(stop > 0 && stop < s.buy)) return null;
+    return { ...s, stop };
+  };
+}
+
 // ── 野哥·低位波段（2026-12-09 预登记，DECISIONS 当日条目）────────────────────
 // 6 篇公众号方法论整合：低位趴够→红肥绿瘦→20日线拐头→大阳启动→次日回踩贴
 // 5 日线（形态条件全在 buildWaveMap，这里只留通用闸和执行骨架）。
@@ -1914,6 +1932,15 @@ const STRATEGIES: Record<string, { label: string; fn: StrategyFn; hold?: number 
         valueH40: { label: "低估值·持40天", fn: valueBacktest, hold: 40 },
       }
     : {}),
+  // 低估值固定止损三档（value-stop10 的邻居）。BT_VALUE_STOP=1 才注册：
+  // strategy-verdict 会打开它，让线上 challenger 的旋钮第一次有全池判决 + 邻域敏感度。
+  ...(process.env.BT_VALUE_STOP === "1"
+    ? {
+        "value-stop8": { label: "低估值·止损8%", fn: valueStop(8), hold: holdOf("value") },
+        "value-stop10": { label: "低估值·止损放宽10%", fn: valueStop(10), hold: holdOf("value") },
+        "value-stop12": { label: "低估值·止损12%", fn: valueStop(12), hold: holdOf("value") },
+      }
+    : {}),
   // 「低估 + 不上榜」选股：在 value 变体之上叠加龙虎榜净买回避（BT_AVOID_LHB=1 的全局候选过滤器）。
   // 这是把用户实盘纪律（估值+股息兜底）和已验证的反向信号（上榜=游资炒作过热代理）合到一起——
   // 选便宜的、且近期没被爆炒过的票。本身复用 valueBacktest，回避由 runPass 的全局过滤器做。
@@ -1994,6 +2021,9 @@ const STRATEGIES: Record<string, { label: string; fn: StrategyFn; hold?: number 
   // 120 个交易日低频持有等点火。跑法：BT_DESPAIR=1 BT_WINDOW=750 BT_NO_LOG=1。
   ...(process.env.BT_DESPAIR === "1"
     ? {
+        // `despair` 是线上 style id，也是每日判决该有的 key；以前只有实验名
+        // despairBase/Pop/Margin，判决文件里永远找不到线上在跑的那套。补一个同口径别名。
+        despair: { label: "绝望底仓·纯状态（线上口径）", fn: despairBase, hold: 120 },
         despairBase: { label: "绝望底仓·纯状态", fn: despairBase, hold: 120 },
         despairPop: { label: "绝望底仓·20日高点火", fn: despairPop, hold: 120 },
         despairMargin: { label: "绝望底仓·融资痕迹", fn: despairMargin, hold: 120 },

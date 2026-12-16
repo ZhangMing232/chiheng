@@ -1132,8 +1132,9 @@ export const getTombstones = createServerFn({ method: "GET" }).handler(async () 
 export const getGenomeView = createServerFn({ method: "GET" }).handler(async () => {
   const { readGenome } = await import("@/lib/market/strategy-genome");
   const { readBacktestVerdicts } = await import("@/lib/market/strategy-gate");
-  const [file, verdicts] = await Promise.all([readGenome(), readBacktestVerdicts()]);
-  return { candidates: file.list, strategyVerdicts: verdicts };
+  const { readEvidenceReport } = await import("@/lib/market/money-path-evidence");
+  const [file, verdicts, evidence] = await Promise.all([readGenome(), readBacktestVerdicts(), readEvidenceReport()]);
+  return { candidates: file.list, strategyVerdicts: verdicts, evidence };
 });
 
 /**
