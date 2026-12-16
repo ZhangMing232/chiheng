@@ -5,12 +5,16 @@
  * 「信号来了买不买 → 买了拿着怎么样 → 历史信号准不准」是一条链。拆成两个 tab
  * 用户得来回跳。这里统一成「跟单」子 tab，按工作流顺序排：
  *
- *   今日信号（可执行） → 战绩跟踪（过去信号准不准） → 观察（短线形态台账）
+ *   今日信号入口（→ /today 买入矩阵） → 战绩跟踪（过去信号准不准） → 观察（短线形态台账）
+ *
+ * 2026-12-16（用户拍板方案 3）：今日竞价审核名单只在 /today 的「买入矩阵」里画一次，
+ * 这里不再重复画卡（同一份 reviewed.json 两处展示、两套口径会互相打架）。
  *
  * 数据由宿主页（positions.tsx）的 loader 一并拉好传进来，本组件不自己取数。
  */
 
 import { CheckCircle, AlertTriangle, Zap, Trophy, ArrowUpRight, ArrowDownRight } from "lucide-react";
+import { Link } from "@tanstack/react-router";
 import { CollapsibleSection } from "@/components/collapsible";
 import type { SignalCandidate, SignalReviewed, SignalTrackItem, SignalTrackSummary, ShortFormsData } from "@/lib/market/quotes.functions";
 import { StockName } from "@/components/screener/stock-name";
@@ -178,13 +182,23 @@ export type SignalBoardData = {
 export function SignalFollowBoard({ data }: { data: SignalBoardData }) {
   const { candidates, reviewed, tracking, forms, date } = data;
   const hasSignals = candidates.length > 0 || reviewed.length > 0;
+  // 2026-12-16 用户拍板（方案 3）：今日竞价审核名单在 /today 的「买入矩阵」里
+  // 已经逐只列出（路径/买价/状态/账本/走），这里不再重复画一遍卡片——
+  // 同一份 reviewed.json 两处展示、两套口径（那边标「观察·不建仓」，这里全叫「可执行」）
+  // 只会互相打架。这里只保留一个入口，名单本身去 /today 看。
 
   return (
     <div className="flex flex-col gap-4 px-1 py-1">
       {/* 1. 今日信号：最该看的放最上 */}
       {hasSignals ? (
         <div className="flex flex-col gap-4">
-          <SignalCards title="竞价审核后可执行" signals={reviewed} variant="reviewed" date={date} />
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded border border-line bg-surface2 px-3 py-2 text-xs">
+            <span className="text-muted">今早 09:26 竞价审核名单</span>
+            <span className="tabular-nums text-fg">{reviewed.length} 条</span>
+            {date ? <span className="text-muted">· {date}</span> : null}
+            <span className="text-muted">（低估值 / 绝望底仓 / 题材补涨，逐只含买价·状态·账本）</span>
+            <Link to="/today" className="ml-auto text-brand hover:underline">去 /today 买入矩阵看 →</Link>
+          </div>
           <details className="text-xs text-muted">
             <summary className="cursor-pointer select-none">
               收盘初筛候选 ({candidates.length})——昨天的原料，审核结果看上面

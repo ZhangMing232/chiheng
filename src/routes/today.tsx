@@ -209,9 +209,12 @@ function DecisionPage() {
 
   // 短线：题材（涨停家数多的）+ 龙头
   const hotThemes = themes.hot.slice(0, 6);
-  // 中长线：低估值长腿
-  const longSignals = reviewed.signals.filter((s) => s.leg === "long").slice(0, 8);
-  const shortSignals = reviewed.signals.filter((s) => s.leg === "short").slice(0, 8);
+  // 2026-12-16（用户拍板方案 3）：跟单页已不再重复画 reviewed 卡片，只留入口指向
+  // 这里。所以本矩阵必须展示**全部**审核信号，不能再 slice(0, 8) 截断——否则
+  // 第 9 名之后（今天绝望底仓那批）点过来根本看不到，等于数据被吞。短线腿由
+  // splitMatrixRows 折叠进「观察名单」，不占主矩阵位置，全量展示不会稀释核心区。
+  const longSignals = reviewed.signals.filter((s) => s.leg === "long");
+  const shortSignals = reviewed.signals.filter((s) => s.leg === "short");
 
   // 把「今天说了什么」和账本「后来真买了什么」对上账。
   // 只做展示对齐：signals 用竞价审核名单，账本用 getServerJournal 的精简字段，
