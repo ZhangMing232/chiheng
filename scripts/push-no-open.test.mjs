@@ -22,3 +22,10 @@ test("今天已有新仓 → 不推无新仓说明", () => {
   assert.match(src, /todayOpened > 0/, "要有新仓闸");
   assert.match(src, /已有 \$\{todayOpened\} 笔新仓，不推无新仓说明/, "调用方靠闸跳过推送");
 });
+
+
+test("预算满时无新仓说明单列预算闸（任务书 009）", () => {
+  const src = readFileSync("scripts/push-no-open.ts", "utf8");
+  assert.match(src, /formatBudgetNotice/, "push-no-open 必须接预算提示");
+  assert.match(src, /budgetLine/, "预算提示要传进 formatNoOpenNotice");
+});

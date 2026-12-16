@@ -250,6 +250,15 @@ async function main() {
         brief.push(...bookLines);
       }
     } catch { /* 账本读不到不影响简报主体 */ }
+    // 预算状态行（任务书 009）：silent 简报同样带预算状态。
+    try {
+      const { readCapitalBudget, budgetStatusOf, formatBudgetLine } = await import("../src/lib/market/capital-budget.ts");
+      const { readBookSummary } = await import("./lib/book-summary.ts");
+      const budget = await readCapitalBudget();
+      const summary = await readBookSummary();
+      const budgetLine = formatBudgetLine(budgetStatusOf(budget, summary.holdingCount));
+      if (budgetLine) brief.push(`【${budgetLine}】`);
+    } catch { /* 预算读不到不影响简报主体 */ }
     brief.push("每天这条简报=系统在运转；名单有变化会另推详情。");
     const { sendPushPlus } = await import("../src/lib/market/push.ts");
     const sent = await sendPushPlus(`今日简报 ${day}`, brief.join("\n"), "txt");
@@ -367,6 +376,15 @@ async function main() {
   } catch {
     lines.push("【今日判决】日频判决闸门未就绪，低估值仅作底仓，不追高。");
   }
+  // 预算状态行（任务书 009）：配了 data/capital-budget.json 才显示；未配=样本工厂，不打扰。
+  try {
+    const { readCapitalBudget, budgetStatusOf, formatBudgetLine } = await import("../src/lib/market/capital-budget.ts");
+    const { readBookSummary } = await import("./lib/book-summary.ts");
+    const budget = await readCapitalBudget();
+    const summary = await readBookSummary();
+    const budgetLine = formatBudgetLine(budgetStatusOf(budget, summary.holdingCount));
+    if (budgetLine) lines.push(`【${budgetLine}】`);
+  } catch { /* 预算读不到不影响买单推送主体 */ }
   lines.push("注：低估值是长期固定股票池（本质银行beta），不是每日新机会——名单不变就不推。");
   lines.push("注：挂单/止损/目标/持有期均为策略计划价（quoteOrder 单一出处）；竞价审核价仅作审核参考，不是执行价。");
   // 挂单预期管理（任务书 003）：change/weekly/first 三种都走这里（同一 lines 数组），

@@ -75,6 +75,20 @@ async function configRows(): Promise<ConfigRow[]> {
   } catch {
     rows.push({ label: "自选偏好", value: "读不到", where: "自选与持仓页" });
   }
+  // 资金预算（任务书 009）：缺文件=不限额（样本工厂）。只读展示，改是编辑 JSON 文件。
+  try {
+    const { readCapitalBudget } = await import("@/lib/market/capital-budget");
+    const b = await readCapitalBudget();
+    rows.push(b
+      ? {
+          label: "资金预算",
+          value: `启用 · 总资金 ¥${b.totalCapital} / 单笔 ¥${b.perTrade} / 上限 ${b.maxOpenPositions} 仓`,
+          where: "data/capital-budget.json",
+        }
+      : { label: "资金预算", value: "未启用（样本工厂·不限仓）", where: "data/capital-budget.json" });
+  } catch {
+    rows.push({ label: "资金预算", value: "读不到", where: "data/capital-budget.json" });
+  }
   return rows;
 }
 

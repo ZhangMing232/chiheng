@@ -82,3 +82,16 @@ test("文案：gateDetails 最多列三条，不刷屏", () => {
   assert.equal(s.gateBlocked, 6, "计数是全部 6 只");
   assert.equal(s.gateDetails.length, 3, "文案摘要只列前三");
 });
+
+
+test("2026-12-16 预算闸：预算满时无新仓说明单列「今日有票不买」，老调用不受影响", () => {
+  const s = withFilled(classifyOpenStatus([sig("1")], new Set(), [], "2026-12-15"), 0);
+  // 老调用（不传 budgetLine）：文案不变
+  const old = formatNoOpenNotice(s, "10:30", "2026-12-15");
+  assert.ok(!old.body.includes("预算"), "老调用不出现预算字样");
+  // 新调用带 budgetLine：插在结论句之前
+  const fresh = formatNoOpenNotice(s, "10:30", "2026-12-15", "【预算闸】预算满 30/30 仓，今日有票不买");
+  assert.match(fresh.body, /【预算闸】预算满 30\/30 仓，今日有票不买/);
+  assert.ok(fresh.body.indexOf("预算闸") < fresh.body.indexOf("到 10:30 无新仓"), "预算提示在结论句之前");
+  assert.match(fresh.body, /是预算已满主动不进/, "结论句和预算单列一致，不说「正常等待触价」");
+});

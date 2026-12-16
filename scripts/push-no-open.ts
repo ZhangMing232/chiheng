@@ -119,8 +119,19 @@ async function main(): Promise<void> {
 
   const finalStatus = withFilled(status, filled);
 
+  // 预算闸状态（任务书 009）：预算满时在无新仓说明里单列「今日有票不买」。
+  // 未配预算文件 = 不限额 → formatBudgetNotice 返回 null，文案不变。
+  let budgetLine: string | null = null;
+  try {
+    const { readCapitalBudget, budgetStatusOf, formatBudgetNotice } = await import("../src/lib/market/capital-budget.ts");
+    const b = await readCapitalBudget();
+    budgetLine = formatBudgetNotice(budgetStatusOf(b, held.size));
+  } catch {
+    /* 预算读不到不影响无新仓说明主体 */
+  }
+
   const hhmm = `${String(Math.floor(now / 60)).padStart(2, "0")}:${String(now % 60).padStart(2, "0")}`;
-  const msg = formatNoOpenNotice(finalStatus, hhmm, day);
+  const msg = formatNoOpenNotice(finalStatus, hhmm, day, budgetLine);
   const sent = await sendPushPlus(msg.title, msg.body).catch((e) => {
     console.error("[push-no-open] 推送异常（不影响主流程）:", e);
     return false;

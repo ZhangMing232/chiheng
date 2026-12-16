@@ -28,7 +28,8 @@ import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { StyleId } from "./strategies.ts";
 
-export type GateKind = "hard" | "soft";
+/** budget = 资金预算闸（任务书 009）：仓位/资金满时拦新仓，只出不进。 */
+export type GateKind = "hard" | "soft" | "budget";
 
 export type GateBlock = {
   /** 毫秒时间戳 */

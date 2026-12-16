@@ -109,6 +109,8 @@ export function formatNoOpenNotice(
   status: OpenStatus,
   hhmm: string,
   tradingDate: string,
+  /** 预算状态行（任务书 009）：预算满时单列「今日有票不买」，不许静默。可选，老调用不受影响。 */
+  budgetLine?: string | null,
 ): { title: string; body: string } {
   const noGate = status.gateBlocked === 0;
   const lines = [
@@ -121,11 +123,16 @@ export function formatNoOpenNotice(
   if (!noGate) {
     for (const d of status.gateDetails) lines.push(`  · ${d}`);
   }
+  // 预算闸单列（任务书 009）：预算满时明确说「今日有票不买」，和风控闸分开讲。
+  if (budgetLine) lines.push(budgetLine);
   lines.push("");
+  // 结论句和上面的单列保持一致：预算满就说是预算拦的，别再说「正常等待触价」自相矛盾。
   lines.push(
-    noGate
-      ? `到 ${hhmm} 无新仓，属正常等待触价，不是系统故障。`
-      : `到 ${hhmm} 无新仓，主要被风控闸拦下（${status.gateBlocked} 只），不是系统故障。`,
+    budgetLine
+      ? `到 ${hhmm} 无新仓，是预算已满主动不进（持仓的卖出/结算照常），不是系统故障。`
+      : noGate
+        ? `到 ${hhmm} 无新仓，属正常等待触价，不是系统故障。`
+        : `到 ${hhmm} 无新仓，主要被风控闸拦下（${status.gateBlocked} 只），不是系统故障。`,
   );
   return { title: `赤轨盘中 · ${hhmm} 无新仓说明`, body: lines.join("\n") };
 }

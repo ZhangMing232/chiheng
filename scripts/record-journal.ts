@@ -50,6 +50,7 @@ import {
 } from "../src/lib/market/challenger.ts";
 import { appendChallengerVerdicts, attributeChallengerVerdict } from "../src/lib/market/loss-attrib.ts";
 import { appendGateLog } from "../src/lib/market/gate-log.ts";
+import { readCapitalBudget, budgetStatusOf, type BudgetStatus } from "../src/lib/market/capital-budget.ts";
 import { appendSignals } from "../src/lib/market/signal-log.ts";
 import { readRules } from "../src/lib/market/rules-file.ts";
 import { readPrefs } from "../src/lib/market/prefs-file.ts";
@@ -810,9 +811,34 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
       }
     }
 
+    // ── 资金预算闸（任务书 009）───────────────────────────────────
+    // 名额约束（每套每日 10）之上再加一层总仓位/总资金约束，让账本能被真实账户执行。
+    // 缺 data/capital-budget.json = 不限预算（样本工厂照旧），满仓时只出不进。
+    // 只管进：下面的结算段完全不读 budgetFull，持仓的止损止盈照常。
+    const budgetFile = await readCapitalBudget();
+    const openCount = held.filter((t) => t.exit == null).length;
+    const budget: BudgetStatus = budgetStatusOf(budgetFile, openCount);
+    const budgetFull = budget.full;
+    if (budgetFull) {
+      // 留痕：本来今天有票要买，被预算拦下——写 gate-blocks（reason=budget）。
+      // 去重由 appendGateLog 按「当天+budget+理由+候选id」做，每分钟一次也不会刷屏。
+      appendGateLog({
+        at: Date.now(),
+        tradingDate: phase.date!,
+        style: ACTIVE_STYLES[0],
+        gate: "budget",
+        reason: budget.blockReason ?? "预算满，只出不进",
+        candidates: [],
+      });
+      if (speak) {
+        console.log(`${time} 预算闸拦下今日新仓：${budget.blockReason}（持仓的卖出/结算照常）`);
+      }
+    }
+
     // 只跑还在用的那几套。停掉的两套仍留在页面上查看，但不再自动建仓。
     // 策略闸停用的也跳过（evaluateGate 在上面判过）——只停新仓，下面的结算照跑。
-    for (const style of ACTIVE_STYLES) {
+    // 预算满时 budgetFull=true → 整个开仓循环跳过（含下面的挑战者），结算段不受影响。
+    for (const style of budgetFull ? [] : ACTIVE_STYLES) {
       if (gateDisabled.has(style)) continue;
       const list =
         style === "relay"
@@ -898,7 +924,7 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
     // 里面、且要求 `chal.style === style` 才买——母策略一停（breakout 被闸）挑战者也跟着
     // 饿死，永远攒不出样本、找不到替代品。现在改成挑战者用自己的 style 生成名单，
     // 每天限 1 只。全局 hard 闸（连亏停手）仍然拦它；母策略被闸（无 alpha）的挑战者不孵。
-    if (hard.ok) {
+    if (hard.ok && !budgetFull) {
       // 受控解冻豁免名单（2026-11-17 预登记 D-RESUME）：家族级焊死不动，
       // 只有被点名的变体 id 豁免。文件不存在=无豁免（fail-closed）。
       let _exemptVariants = new Set<string>();
