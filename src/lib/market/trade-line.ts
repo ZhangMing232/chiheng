@@ -18,6 +18,15 @@
 
 import type { FollowTag } from "./follow-advice.ts";
 
+/** 跟单标记的颜色 + emoji（A 股语义：能跟=绿、稳=蓝、别跟=红、观察/底仓=灰）。 */
+export const FOLLOW_COLOR: Record<FollowTag["tone"], { color: string; emoji: string }> = {
+  strong: { color: "#22c55e", emoji: "🟢" },   // 重点跟
+  steady: { color: "#3b82f6", emoji: "🔵" },   // 稳着跟
+  bad: { color: "#ef4444", emoji: "🔴" },      // 别跟
+  base: { color: "#9ca3af", emoji: "⚪" },     // 底仓·别追
+  observe: { color: "#9ca3af", emoji: "⚪" },  // 样本少·观察
+};
+
 export type TradeLine = {
   name: string;
   code: string;
@@ -63,4 +72,24 @@ export function renderTradeLine(t: TradeLine): string {
 /** 批量：每条之间空一行，微信里清楚。 */
 export function renderTradeLines(items: TradeLine[]): string {
   return items.map(renderTradeLine).join("\n");
+}
+
+/**
+ * markdown 版（PushPlus template="markdown"）：整条按 tone 上色 + emoji 兜底。
+ * 颜色包住「标记 + 名字代码 + 策略价格」整块，一眼分档。
+ */
+export function renderTradeLineMd(t: TradeLine): string {
+  const c = FOLLOW_COLOR[t.tag.tone];
+  const pct = sellPct(t.buy, t.sell);
+  const prices = `买${px(t.buy)} 卖${px(t.sell)}${pct} 止损${px(t.stop)}`;
+  const hold = t.holdDays != null ? ` · 持${t.holdDays}天` : "";
+  return [
+    `<font color="${c.color}">${c.emoji} ${tagBracket(t.tag)} ${t.name} ${t.code}</font>`,
+    `<font color="${c.color}"> └ ${t.strategy} · ${prices}${hold}</font>`,
+  ].join("\n");
+}
+
+/** markdown 批量：条目间空行。 */
+export function renderTradeLinesMd(items: TradeLine[]): string {
+  return items.map(renderTradeLineMd).join("\n\n");
 }

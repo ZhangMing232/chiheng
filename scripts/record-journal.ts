@@ -272,8 +272,8 @@ async function appendNav(userId: string, point: NavPoint) {
  * 所以：一律 await、返回是否真发出、绝不因为推送异常把记账带崩。
  */
 const pendingPushes: Promise<boolean>[] = [];
-function pushBestEffort(title: string, content: string): Promise<boolean> {
-  const p = sendPushPlus(title, content)
+function pushBestEffort(title: string, content: string, template: "txt" | "markdown" = "txt"): Promise<boolean> {
+  const p = sendPushPlus(title, content, template)
     .then((sent) => {
       if (!sent) console.error(`${time} 推送未发出（未配置或接口失败）：${title}`);
       return sent;
@@ -326,7 +326,7 @@ async function pushNewOpens(userId: string, days: Day[]): Promise<void> {
       let title: string;
       try {
         const { makeTradeLineBuilder, variantNameMap } = await import("../src/lib/market/follow-advice.ts");
-        const { renderTradeLines } = await import("../src/lib/market/trade-line.ts");
+        const { renderTradeLinesMd } = await import("../src/lib/market/trade-line.ts");
         const chal = await readChallengers();
         const build = makeTradeLineBuilder(days as EventDay[], variantNameMap(chal.list), nameOf);
         const lines = pending.map((p) => {
@@ -337,7 +337,7 @@ async function pushNewOpens(userId: string, days: Day[]): Promise<void> {
             buy: t.entry, sell: t.target ?? null, stop: t.stop ?? null, holdDays: t.hold ?? null,
           });
         });
-        body = renderTradeLines(lines);
+        body = renderTradeLinesMd(lines);
         title = pending.length === 1 ? `赤轨开仓 · ${pending[0]!.trade.name} ${pending[0]!.trade.entry}` : `赤轨开仓 · ${pending.length} 笔`;
       } catch {
         // 统一模板失败就退回旧文案，推送绝不因此中断。
@@ -388,7 +388,7 @@ async function pushNewOpens(userId: string, days: Day[]): Promise<void> {
       } catch {
         /* 预算读不到就按旧文案推送，绝不因此漏推 */
       }
-      const ok = await pushBestEffort(title, body);
+      const ok = await pushBestEffort(title, body, "markdown");
       if (ok) for (const p of pending) sent.add(p.key);
     }
     await writeFile(stampPath, JSON.stringify({ sent: [...sent], ...(fresh ? { seededAt: time } : {}) }));

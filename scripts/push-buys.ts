@@ -276,8 +276,8 @@ async function main() {
     bookDays = book.days ?? [];
   } catch { /* 账本读不到：标记降级为「样本少观察」，不阻断推送 */ }
   const { tagForStrategyLabel } = await import("../src/lib/market/follow-advice.ts");
-  const { renderTradeLine } = await import("../src/lib/market/trade-line.ts");
-  const fmt = (s: typeof buys[number]) => renderTradeLine({
+  const { renderTradeLineMd } = await import("../src/lib/market/trade-line.ts");
+  const fmt = (s: typeof buys[number]) => renderTradeLineMd({
     name: s.name, code: s.code,
     strategy: s.strategy, // reviewed 的 strategy 已是中文显示名（低估值/绝望底仓/热点·题材补涨）
     buy: s.buyPrice ?? null, sell: s.target ?? null, stop: s.stop ?? null, holdDays: s.holdDays ?? null,
@@ -436,7 +436,8 @@ async function main() {
   const title = pushType === "change" ? `🔄 买单变化 ${day} +${added.length}` :
     pushType === "weekly" ? `📅 本周底仓 ${day}` : `🟢 今日买单 ${day}`;
   const { sendPushPlus } = await import("../src/lib/market/push.ts");
-  const sent = await sendPushPlus(title, lines.join("\n"), "txt");
+  // 2026-12-17：票卡带颜色（重点跟绿/稳着跟蓝/别跟红/底仓观察灰）→ markdown 模板。
+  const sent = await sendPushPlus(title, lines.join("\n"), "markdown");
   if (sent) writeFileSync(LAST_LIST, JSON.stringify({ date: day, codes: todayCodes }, null, 2));
   writeStamp(stampDay, sent);
   console.log(`[push-buys] ${pushType}｜新增${added.length}移出${removed.length}｜${sent ? "已推送" : "推送失败"}`);

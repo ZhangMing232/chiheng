@@ -4,7 +4,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { renderTradeLine, renderTradeLines, tagBracket } from "./trade-line.ts";
+import { renderTradeLine, renderTradeLines, renderTradeLineMd, renderTradeLinesMd, tagBracket, FOLLOW_COLOR } from "./trade-line.ts";
 import { tagForStrategyLabel } from "./follow-advice.ts";
 import type { EventDay, EventTrade } from "./trade-events.ts";
 
@@ -55,4 +55,32 @@ test("挂单标记：按中文策略标签粗判——低估值母策略标底�
   const tag = tagForStrategyLabel("低估值", days);
   assert.equal(tag.tone, "base");
   assert.match(tag.text, /底仓·别追/);
+});
+
+
+test("markdown 颜色分档：重点跟绿/别跟红/底仓观察灰，emoji 兜底", () => {
+  const base = { name: "X", code: "1", strategy: "S", buy: 10, sell: 12, stop: 9, holdDays: 8 };
+  const green = renderTradeLineMd({ ...base, tag: strong });
+  assert.match(green, /<font color="#22c55e">/, "重点跟=绿");
+  assert.match(green, /🟢/, "emoji 兜底");
+  const red = renderTradeLineMd({ ...base, tag: { text: "别跟", tone: "bad" } });
+  assert.match(red, /<font color="#ef4444">/, "别跟=红");
+  assert.match(red, /🔴/);
+  const grey = renderTradeLineMd({ ...base, tag: { text: "底仓·别追", tone: "base" } });
+  assert.match(grey, /<font color="#9ca3af">/, "底仓=灰");
+  const blue = renderTradeLineMd({ ...base, tag: { text: "稳着跟", tone: "steady" } });
+  assert.match(blue, /<font color="#3b82f6">/, "稳着跟=蓝");
+});
+
+test("颜色映射表覆盖全部五档", () => {
+  assert.deepEqual(Object.keys(FOLLOW_COLOR).sort(), ["bad", "base", "observe", "steady", "strong"]);
+});
+
+test("markdown 批量条目间空行", () => {
+  const body = renderTradeLinesMd([
+    { name: "A", code: "1", strategy: "S", buy: 10, sell: 12, stop: 9, holdDays: 8, tag: strong },
+    { name: "B", code: "2", strategy: "S", buy: 10, sell: 12, stop: 9, holdDays: 8, tag: { text: "别跟", tone: "bad" } },
+  ]);
+  assert.match(body, /\n\n/, "条目间空行");
+  assert.equal((body.match(/<font/g) ?? []).length, 4, "每条两行 font 标签");
 });
