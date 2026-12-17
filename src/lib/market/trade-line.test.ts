@@ -1,0 +1,58 @@
+/**
+ * 统一推送模板守门测试（2026-12-17）：
+ * 一条记录必须含「能不能跟 + 名字代码 + 买入价 + 卖出价 + 止损 + 多久 + 策略」。
+ */
+import test from "node:test";
+import assert from "node:assert/strict";
+import { renderTradeLine, renderTradeLines, tagBracket } from "./trade-line.ts";
+import { tagForStrategyLabel } from "./follow-advice.ts";
+import type { EventDay, EventTrade } from "./trade-events.ts";
+
+const strong = { text: "重点跟(14笔79%胜+9.6%)", tone: "strong" as const };
+
+test("统一行含全部字段：能跟标记 + 名字代码 + 策略 + 买/卖/止损 + 持多久", () => {
+  const line = renderTradeLine({
+    name: "生益科技", code: "600183", strategy: "中期反转·持12天",
+    buy: 63.03, sell: 74.37, stop: 58.59, holdDays: 12, tag: strong,
+  });
+  assert.match(line, /\[重点跟/, "能跟标记");
+  assert.match(line, /生益科技 600183/, "名字+代码");
+  assert.match(line, /中期反转·持12天/, "哪个策略选出来的");
+  assert.match(line, /买63\.03/, "买入价");
+  assert.match(line, /卖74\.37\(\+18%\)/, "卖出价+涨幅");
+  assert.match(line, /止损58\.59/, "止损价");
+  assert.match(line, /持12天/, "大概多久");
+});
+
+test("价格缺失写「—」，不编数字", () => {
+  const line = renderTradeLine({
+    name: "X", code: "000001", strategy: "观察",
+    buy: null, sell: null, stop: null, holdDays: null, tag: { text: "样本少·观察(0笔)", tone: "observe" },
+  });
+  assert.match(line, /买— 卖— 止损—/, "缺失价格显示破折号");
+  assert.ok(!line.includes("持—"), "持天数缺失就整段省略");
+  assert.ok(!line.includes("(%),"), "买价缺失不显示涨幅百分比");
+});
+
+test("批量渲染：每条独立成块，能跟标记各不同", () => {
+  const body = renderTradeLines([
+    { name: "A", code: "1", strategy: "S1", buy: 10, sell: 12, stop: 9, holdDays: 8, tag: strong },
+    { name: "B", code: "2", strategy: "S2", buy: 20, sell: 19, stop: 18, holdDays: 5, tag: { text: "别跟(20笔30%胜-2.0%)", tone: "bad" } },
+  ]);
+  assert.equal((body.match(/🟢/g) ?? []).length, 2, "两条各一块");
+  assert.match(body, /\[重点跟/);
+  assert.match(body, /\[别跟/);
+});
+
+test("tagBracket 方括号格式", () => {
+  assert.equal(tagBracket(strong), "[重点跟(14笔79%胜+9.6%)]");
+});
+
+test("挂单标记：按中文策略标签粗判——低估值母策略标底仓别追", () => {
+  const days: EventDay[] = [{ date: "2026-12-01", trades: [
+    { id: "v", name: "v", entry: 100, exit: 100.5, style: "value" } as EventTrade,
+  ] }];
+  const tag = tagForStrategyLabel("低估值", days);
+  assert.equal(tag.tone, "base");
+  assert.match(tag.text, /底仓·别追/);
+});

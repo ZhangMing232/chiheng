@@ -320,23 +320,33 @@ async function pushNewOpens(userId: string, days: Day[]): Promise<void> {
 
     if (pending.length > 0) {
       const nameOf = (id?: string) => STYLES.find((s) => s.id === id)?.name ?? id ?? "未标";
-      // 2026-12-16（用户拍板）：开仓推送直接标「哪个策略 + 该不该跟」。
+      // 2026-12-17 统一推送模板：开仓和挂单同一套格式——能跟/名字代码/买价/卖价/止损/持多久/策略。
       // 战绩只算已落袋（浮仓不算），变体英文 id 换中文名——都在 follow-advice 纯函数里。
-      let advise: ((t: import("../src/lib/market/trade-events.ts").EventTrade) => string) | undefined;
-      let strategyName: ((style?: string, variant?: string) => string) | undefined;
+      let body: string;
+      let title: string;
       try {
-        const { makeFollowAdvicer, makeStrategyNamer, variantNameMap } = await import("../src/lib/market/follow-advice.ts");
-        const adviseFn = makeFollowAdvicer(days as EventDay[]);
+        const { makeTradeLineBuilder, variantNameMap } = await import("../src/lib/market/follow-advice.ts");
+        const { renderTradeLines } = await import("../src/lib/market/trade-line.ts");
         const chal = await readChallengers();
-        strategyName = makeStrategyNamer(nameOf, variantNameMap(chal.list));
-        advise = adviseFn;
+        const build = makeTradeLineBuilder(days as EventDay[], variantNameMap(chal.list), nameOf);
+        const lines = pending.map((p) => {
+          const t = p.trade;
+          return build({
+            name: t.name, code: t.code ?? "",
+            style: t.style, variant: t.variant,
+            buy: t.entry, sell: t.target ?? null, stop: t.stop ?? null, holdDays: t.hold ?? null,
+          });
+        });
+        body = renderTradeLines(lines);
+        title = pending.length === 1 ? `赤轨开仓 · ${pending[0]!.trade.name} ${pending[0]!.trade.entry}` : `赤轨开仓 · ${pending.length} 笔`;
       } catch {
-        /* 战绩/中文名读不到就退回旧文案，推送绝不因此中断 */
+        // 统一模板失败就退回旧文案，推送绝不因此中断。
+        const msg = pending.length === 1
+          ? formatOpen(pending[0]!, nameOf)
+          : formatOpensBatch(pending, nameOf);
+        body = msg.body;
+        title = msg.title;
       }
-      const msg = pending.length === 1
-        ? formatOpen(pending[0]!, nameOf, advise, strategyName)
-        : formatOpensBatch(pending, nameOf, advise, strategyName);
-      let body = msg.body;
       // 2026-12-16：配了资金预算（data/capital-budget.json）时，开仓推送附上「按账户预算该买多少」——
       // 股数/金额/最大亏损，和 /today 今日跟单方案同一口径（follow-plan.ts sizeFollowOrder）。
       // 没配预算（样本工厂模式）不追加任何内容，文案与旧版完全一致。
@@ -369,7 +379,7 @@ async function pushNewOpens(userId: string, days: Day[]): Promise<void> {
             }
           }
           body = [
-            msg.body,
+            body,
             `仓位（预算模式 · 总资金 ¥${budget.totalCapital} · 单笔上限 ¥${budget.perTrade}）`,
             ...sizingLines,
             `剩余可用 ¥${Math.round(remaining)} · 剩余名额 ${slotsLeft}`,
@@ -378,7 +388,7 @@ async function pushNewOpens(userId: string, days: Day[]): Promise<void> {
       } catch {
         /* 预算读不到就按旧文案推送，绝不因此漏推 */
       }
-      const ok = await pushBestEffort(msg.title, body);
+      const ok = await pushBestEffort(title, body);
       if (ok) for (const p of pending) sent.add(p.key);
     }
     await writeFile(stampPath, JSON.stringify({ sent: [...sent], ...(fresh ? { seededAt: time } : {}) }));

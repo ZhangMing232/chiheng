@@ -107,3 +107,77 @@ export function makeFollowAdvicer(days: EventDay[]): (t: EventTrade) => string {
   const stats = computeClosedStats(days);
   return (t) => followTagOf(t, stats).text;
 }
+
+/**
+ * 挂单推送用：按中文策略标签粗判跟单标记。
+ * reviewed.json 的信号只有中文 strategy（低估值/绝望底仓/热点·题材补涨），没有 style id，
+ * 这里按关键词映射到账本里对应策略的已落袋战绩。显示层提示，不参与任何判决。
+ */
+export function tagForStrategyLabel(label: string, days: EventDay[]): FollowTag {
+  const stats = computeClosedStats(days);
+  const keyHints: Record<string, string[]> = {
+    "低估值": ["value"],
+    "绝望底仓": ["despair"],
+    "热点·题材补涨": ["relay"],
+    "题材补涨": ["relay"],
+  };
+  const prefix = Object.entries(keyHints).find(([k]) => label.includes(k))?.[1] ?? [];
+  const merged: ClosedStat = { n: 0, wins: 0, avgPct: 0 };
+  for (const [key, s] of Object.entries(stats)) {
+    if (!prefix.some((p) => key === p || key.startsWith(`${p}/`))) continue;
+    merged.n += s.n;
+    merged.wins += s.wins;
+    merged.avgPct += s.avgPct * s.n;
+  }
+  if (merged.n > 0) merged.avgPct /= merged.n;
+  if (merged.n < MIN_FOLLOW_SAMPLES) {
+    const isBase = label.includes("低估值") || label.includes("绝望底仓");
+    return isBase ? { text: "底仓·别追", tone: "base" } : { text: `样本少·观察(${merged.n}笔)`, tone: "observe" };
+  }
+  const win = merged.wins / merged.n;
+  if (win >= 0.5 && merged.avgPct >= 1) return { text: `重点跟(${merged.n}笔${(win * 100).toFixed(0)}%胜+${merged.avgPct.toFixed(1)}%)`, tone: "strong" };
+  if (win >= 0.5 && merged.avgPct >= 0) return { text: `稳着跟(${merged.n}笔${(win * 100).toFixed(0)}%胜+${merged.avgPct.toFixed(1)}%)`, tone: "steady" };
+  if (win < 0.45 || merged.avgPct < 0) return { text: `别跟(${merged.n}笔${(win * 100).toFixed(0)}%胜${merged.avgPct >= 0 ? "+" : ""}${merged.avgPct.toFixed(1)}%)`, tone: "bad" };
+  return { text: `观察(${merged.n}笔)`, tone: "observe" };
+}
+
+/** 组装统一推送行所需的原始记录（挂单 signal 与开仓 trade 都能喂进来）。 */
+export type TradeSource = {
+  name: string;
+  code: string;
+  style?: string;
+  variant?: string;
+  buy: number | null;
+  sell: number | null;
+  stop: number | null;
+  holdDays: number | null;
+};
+
+/**
+ * 统一推送行的组装器（两条推送线共用）：给定账本 + 策略中文名解析，
+ * 返回一个把原始记录变成 TradeLine 的函数（策略名 + 跟单标记都填好）。
+ */
+export function makeTradeLineBuilder(
+  days: EventDay[],
+  variantNames: Record<string, string>,
+  baseName: (style?: string) => string,
+): (s: TradeSource) => TradeSource & { strategy: string; tag: FollowTag } {
+  const stats = computeClosedStats(days);
+  const nameOf = makeStrategyNamer(baseName, variantNames);
+  return (s) => {
+    const probe: EventTrade = {
+      id: s.code, name: s.name, entry: s.buy ?? 0, exit: null,
+      style: s.style, variant: s.variant,
+    };
+    return {
+      name: s.name,
+      code: s.code,
+      strategy: nameOf(s.style, s.variant),
+      tag: followTagOf(probe, stats),
+      buy: s.buy,
+      sell: s.sell,
+      stop: s.stop,
+      holdDays: s.holdDays,
+    };
+  };
+}

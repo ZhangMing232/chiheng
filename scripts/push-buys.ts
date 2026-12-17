@@ -267,13 +267,21 @@ async function main() {
     return;
   }
 
-  // 2026-12-15 任务书 006 追加：推送用**策略计划价**（buyPrice/stop/target/holdDays），
-  // 不再把竞价审核价（auctionPrice）标成「挂」——那是审核参考价，不是执行价。
-  const { formatPlanLine } = await import("../src/lib/market/plan-format.ts");
-  const fmt = (s: typeof buys[number]) => formatPlanLine({
-    name: s.name, code: s.code, strategy: s.strategy,
-    buyPrice: s.buyPrice, stop: s.stop, target: s.target, holdDays: s.holdDays,
-    auctionPrice: s.auctionPrice, auctionGap: s.auctionGap,
+  // 2026-12-17 统一推送模板：挂单与开仓同一套格式——能跟/名字代码/买价/卖价/止损/持多久/策略。
+  // 跟单标记按中文策略标签粗判（reviewed 信号没有 style id），账本战绩只算已落袋。
+  let bookDays: { date: string; trades: { exit?: number | null; entry: number; style?: string; variant?: string }[] }[] = [];
+  try {
+    const { readUserBook, OWNER_ID } = await import("../src/lib/market/book-file.ts");
+    const book = await readUserBook<{ date: string; trades: { exit?: number | null; entry: number; style?: string; variant?: string }[] }>(OWNER_ID).catch(() => ({ days: [] }));
+    bookDays = book.days ?? [];
+  } catch { /* 账本读不到：标记降级为「样本少观察」，不阻断推送 */ }
+  const { tagForStrategyLabel } = await import("../src/lib/market/follow-advice.ts");
+  const { renderTradeLine } = await import("../src/lib/market/trade-line.ts");
+  const fmt = (s: typeof buys[number]) => renderTradeLine({
+    name: s.name, code: s.code,
+    strategy: s.strategy, // reviewed 的 strategy 已是中文显示名（低估值/绝望底仓/热点·题材补涨）
+    buy: s.buyPrice ?? null, sell: s.target ?? null, stop: s.stop ?? null, holdDays: s.holdDays ?? null,
+    tag: tagForStrategyLabel(s.strategy, bookDays as never),
   });
 
   const lines: string[] = [];
