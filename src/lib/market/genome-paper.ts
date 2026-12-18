@@ -9,6 +9,13 @@ export const MAX_ACTIVE_GENOME_FAMILIES = 3;
 /** 每个版本独立模拟最多 30 个同时持仓、每天最多新开 3 笔。 */
 export const MAX_OPEN_PER_GENOME = 30;
 export const MAX_DAILY_OPENS_PER_GENOME = 3;
+/**
+ * 纸面观察期上限（自然日）。同家族一次只跑一版，若当前版本长期攒不够判决样本
+ * （如每日最多 3 笔 × 需要 ≥30 笔已平仓），同源排队版本会永远轮不到。
+ * 到期把 running 版本判为 rejected（写 paperVerdict 说清「到期未达门槛」），
+ * 释放家族名额，让同源下一版接上。2026-12-18 加。
+ */
+export const MAX_PAPER_OBSERVATION_DAYS = 60;
 
 export function genomePaperCapacity(
   openCount: number,
@@ -76,6 +83,33 @@ export function startQueuedGenomeTrials(
   candidates: GenomeCandidate[],
   at: string,
 ): GenomeCandidate[] {
+  // 2026-12-18 加：纸面观察期上限。到期仍 running 的版本判 rejected（记清原因），
+  // 释放家族名额，让同源排队版本能轮上。只在 at 可解析时生效。
+  const nowMs = Date.parse(at);
+  const stamped = candidates.map((candidate) => {
+    if (candidate.status !== "promoted" || candidate.paperStatus !== "running") return candidate;
+    const started = Date.parse(candidate.paperResumedAt ?? candidate.paperStartedAt ?? "");
+    if (!Number.isFinite(nowMs) || !Number.isFinite(started)) return candidate;
+    const ageDays = (nowMs - started) / 86_400_000;
+    if (ageDays <= MAX_PAPER_OBSERVATION_DAYS) return candidate;
+    return {
+      ...candidate,
+      paperStatus: "rejected" as const,
+      paperVerdict: {
+        at,
+        trades: candidate.paperVerdict?.trades ?? 0,
+        exitDays: candidate.paperVerdict?.exitDays,
+        excessPp: candidate.paperVerdict?.excessPp ?? null,
+        clusteredT: candidate.paperVerdict?.clusteredT ?? null,
+        halvesSameSign: candidate.paperVerdict?.halvesSameSign ?? null,
+        avgRetPct: candidate.paperVerdict?.avgRetPct ?? null,
+        winRate: candidate.paperVerdict?.winRate ?? null,
+        beatRate: candidate.paperVerdict?.beatRate ?? null,
+        reason: `纸面观察期超过 ${MAX_PAPER_OBSERVATION_DAYS} 天仍未达到判决门槛（${candidate.paperVerdict?.trades ?? 0} 笔已平仓）——到期释放家族名额，不是策略被判负`,
+      },
+    };
+  });
+  candidates = stamped;
   // 兼容补上 familyId 前就启动的旧试验：同源版本只保留列表中最早的一版 running，
   // 其余退回队列，已有交易和首次启动时间都保留；避免旧档案突破家族并行上限。
   const runningFamilies = new Set<string>();

@@ -233,3 +233,34 @@ test("纸面样本必须覆盖至少十个平仓日；统计不够时继续攒�
   const qualified = applyGenomePaperVerdict([row], "g1", { ...input, exitDays: 10 });
   assert.equal(qualified[0]!.paperStatus, "qualified");
 });
+
+// ── 2026-12-18：纸面观察期上限（让同源排队版本能轮上）────────────────
+test("观察期到期：running 超 60 天未达门槛 → 判 rejected 释放家族名额，同源下一版轮上", () => {
+  const old = candidate({
+    id: "old", paperStatus: "running", paperStartedAt: "2026-10-01T09:30:00+08:00",
+    familyId: "factor:f_a", paperVerdict: { at: "2026-10-01", trades: 4, exitDays: 2, excessPp: null, clusteredT: null, halvesSameSign: null, reason: "样本不足" },
+  });
+  const next = candidate({ id: "next", paperStatus: "queued", familyId: "factor:f_a" });
+  const result = startQueuedGenomeTrials([old, next], "2026-12-18T09:30:00+08:00");
+  assert.equal(result[0]!.paperStatus, "rejected", "到期判 rejected");
+  assert.match(result[0]!.paperVerdict!.reason, /观察期超过 60 天/);
+  assert.equal(result[1]!.paperStatus, "running", "同源排队版拿到名额");
+});
+
+test("未到期：running 不足 60 天仍保持运行，同源排队版继续等", () => {
+  const fresh = candidate({ id: "fresh", paperStatus: "running", paperStartedAt: "2026-12-01T09:30:00+08:00", familyId: "factor:f_a" });
+  const next = candidate({ id: "next", paperStatus: "queued", familyId: "factor:f_a" });
+  const result = startQueuedGenomeTrials([fresh, next], "2026-12-18T09:30:00+08:00");
+  assert.equal(result[0]!.paperStatus, "running");
+  assert.equal(result[1]!.paperStatus, "queued", "同源仍排队");
+});
+
+test("重新获得名额的版本按 paperResumedAt 起算观察期", () => {
+  const resumed = candidate({
+    id: "resumed", paperStatus: "running",
+    paperStartedAt: "2026-08-01T09:30:00+08:00", paperResumedAt: "2026-12-01T09:30:00+08:00",
+    familyId: "factor:f_a",
+  });
+  const result = startQueuedGenomeTrials([resumed], "2026-12-18T09:30:00+08:00");
+  assert.equal(result[0]!.paperStatus, "running", "按 resumed 算未到期");
+});

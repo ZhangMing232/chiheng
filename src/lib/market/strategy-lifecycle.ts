@@ -79,7 +79,7 @@ export function buildLifecycle(
   variants: VariantDef[],
   gates: Record<string, GateRecord> = {},
   recentDays = 5,
-  genomeCandidates: { id: string; name?: string; status?: string; paperStatus?: string }[] = [],
+  genomeCandidates: { id: string; name?: string; status?: string; paperStatus?: string; paperVerdict?: { reason?: string } | null }[] = [],
 ): StrategyLifecycle[] {
   const defById = new Map(variants.map((v) => [v.id, v]));
   const genomeById = new Map(genomeCandidates.map((candidate) => [candidate.id, candidate]));
@@ -126,7 +126,11 @@ export function buildLifecycle(
       basis = `闸门停用：${gate.reason ?? "原因未记"}`;
     } else if (genome?.paperStatus === "rejected") {
       state = "已淘汰";
-      basis = "独立纸面验证未过预登记判决门槛";
+      // 观察期到期释放名额（不是策略被判负）要能看出来。
+      const due = genome.paperVerdict?.reason ?? "";
+      basis = due.includes("观察期超过")
+        ? "纸面观察期到期仍未达判决门槛——释放家族名额，不是策略被判负"
+        : "独立纸面验证未过预登记判决门槛";
     } else if (genome?.paperStatus === "qualified") {
       state = "已停";
       basis = "纸面相对超额通过（研究证据）；不代表扣费后绝对盈利，尚未授权进入实盘或跟单";
