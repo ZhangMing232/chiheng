@@ -108,6 +108,22 @@ export interface MetricRow {
   newsTone: number | null;
   /** 事件密度：当日该票的公告数（cninfo）。越多说明信披密集，可能有大动作。 */
   annCount: number | null;
+  /**
+   * KDJ(18,3,3) 的 J 值（0~100）。由 metrics() 用历史序列预计算。
+   * null = 历史不足 n 根，算不出。
+   */
+  kdjJ: number | null;
+  /**
+   * KDJ 三态：下跌(J在K/D下) / 企稳(连续2根拐头向上) / 介入(J上穿K/D)。
+   * 由 metrics() 预计算。null = 数据不足。
+   */
+  kdjState: "下跌" | "企稳" | "介入" | null;
+  /** MACD(6,13,5) 的 DIF 值。null = 数据不足。 */
+  macdDif: number | null;
+  /** MACD 柱 = 2*(DIF-DEA)，>0 红柱，<0 绿柱。null = 数据不足。 */
+  macdHist: number | null;
+  /** MACD 三态：下跌(DIF在DEA下) / 企稳(连续2根拐头向上) / 介入(上穿且红柱)。 */
+  macdState: "下跌" | "企稳" | "介入" | null;
 }
 
 /**
@@ -308,6 +324,54 @@ export const FACTORS: Factor[] = [
       "📌 2026-11-05 实测 t=1.38、G1 单调性 ✓、卡 G2(1.5)。**没有因此再降 G2**——" +
       "刚接上数据只跑一个窗口就为它调门槛，等于看着结果改尺子（见 DECISIONS.md §9.2）。",
     get: (m) => m.annCount,
+  },
+  // ===== KDJ / MACD 三态因子（2026-12-18 新增，用户「低位企稳反转」信号）=====
+  // 状态编码：介入=+1、企稳=+0.5、下跌=-1。这是预注册的方向假设——
+  // 「介入/企稳」后未来超额更高（方向 +1），「下跌」后更弱。
+  // 只把状态编码成数值，不额外引入未来函数；三态判定见 kdj-macd.ts。
+  {
+    id: "kdj_state",
+    name: "KDJ三态",
+    category: "形态",
+    direction: 1,
+    family: "KDJ",
+    rationale:
+      "KDJ(18,3,3) 三态：下跌=-1 / 企稳(连续2根J拐头)=+0.5 / 介入(J上穿K/D)=+1。" +
+      "用户「低位企稳反转」信号的核心：下跌动能衰竭后首次拐头，后续倾向反弹。预注册方向+1。",
+    get: (m) => (m.kdjState === "介入" ? 1 : m.kdjState === "企稳" ? 0.5 : m.kdjState === "下跌" ? -1 : null),
+  },
+  {
+    id: "kdj_j",
+    name: "KDJ的J值",
+    category: "反转",
+    direction: -1,
+    family: "KDJ",
+    rationale:
+      "KDJ 的 J 值本身（0~100）：J 越低越超卖，均值回归倾向越强。预注册方向-1（越小越好）。" +
+      "和 RSI 同源但用高低点区间+三重平滑，信息维度不同。",
+    get: (m) => m.kdjJ,
+  },
+  {
+    id: "macd_state",
+    name: "MACD三态",
+    category: "形态",
+    direction: 1,
+    family: "MACD",
+    rationale:
+      "MACD(6,13,5) 三态：下跌=-1 / 企稳(连续2根DIF拐头)=+0.5 / 介入(上穿DEA且红柱)=+1。" +
+      "用户「低位企稳反转」信号的核心：DIF 由绿转红的拐头。预注册方向+1。",
+    get: (m) => (m.macdState === "介入" ? 1 : m.macdState === "企稳" ? 0.5 : m.macdState === "下跌" ? -1 : null),
+  },
+  {
+    id: "macd_hist",
+    name: "MACD柱",
+    category: "动量",
+    direction: 1,
+    family: "MACD",
+    rationale:
+      "MACD 柱 = 2*(DIF-DEA)，>0 红柱（多头动能），<0 绿柱。柱由绿转红是趋势反转的早期信号。" +
+      "预注册方向+1（越大越好）。",
+    get: (m) => m.macdHist,
   },
 ];
 

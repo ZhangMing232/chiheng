@@ -541,6 +541,13 @@ import {
 } from "@/lib/market/factors";
 import type { DailyRow } from "@/lib/market/factors";
 import { detectWyckoffSpring } from "@/lib/market/wyckoff-spring";
+import { kdj, macd, kdjState, macdState, kdjColumns, macdColumns, type KdjColumns, type MacdColumns } from "@/lib/market/kdj-macd";
+
+/**
+ * KDJ/MACD 列式序列缓存（key 是 rows 引用）。metrics() 每只票每个时间点都会被调用，
+ * 用列式 Float64Array 存储（省内存），WeakMap 保证同一 rows 引用只算一次。
+ */
+const kdjMacdCache = new WeakMap<Row[], { kdj: KdjColumns; macd: MacdColumns }>();
 import { decideGate, costDragRows, formatDragRow, klineRef } from "@/lib/market/backtest-gate";
 import { byDay, dayRowsOf, benchRowsOf } from "@/lib/market/backtest-day";
 import { loadQueueFactors, applyVerdictsToQueue } from "@/lib/market/factor-queue";
@@ -822,6 +829,28 @@ function metrics(
 ) {
   const at = (k: number) => (i - k >= 0 ? rows[i - k].c : null);
   const c = rows[i].c;
+  // KDJ/MACD 状态：预计算整段序列（列式 WeakMap 缓存，同一 rows 引用只算一次），
+  // 这里只取第 i 个点。只用 <= i 的数据，无前视。
+  let cached = kdjMacdCache.get(rows);
+  if (!cached) {
+    const bars = rows.map((r) => ({ date: r.date, c: r.c, h: r.h, l: r.l }));
+    cached = { kdj: kdjColumns(bars), macd: macdColumns(bars) };
+    kdjMacdCache.set(rows, cached);
+  }
+  const kdjCur: { k: number; d: number; j: number } | null =
+    Number.isNaN(cached.kdj.j[i]) ? null : { k: cached.kdj.k[i], d: cached.kdj.d[i], j: cached.kdj.j[i] };
+  const kdjPrev = i > 0 && !Number.isNaN(cached.kdj.j[i - 1]) ? { k: cached.kdj.k[i - 1], d: cached.kdj.d[i - 1], j: cached.kdj.j[i - 1] } : null;
+  const kdjPrev2 = i > 1 && !Number.isNaN(cached.kdj.j[i - 2]) ? { k: cached.kdj.k[i - 2], d: cached.kdj.d[i - 2], j: cached.kdj.j[i - 2] } : null;
+  const macdCur: { dif: number; dea: number; hist: number } | null =
+    Number.isNaN(cached.macd.dif[i]) ? null : { dif: cached.macd.dif[i], dea: cached.macd.dea[i], hist: cached.macd.hist[i] };
+  const macdPrev = i > 0 && !Number.isNaN(cached.macd.dif[i - 1]) ? { dif: cached.macd.dif[i - 1], dea: cached.macd.dea[i - 1], hist: cached.macd.hist[i - 1] } : null;
+  const macdPrev2 = i > 1 && !Number.isNaN(cached.macd.dif[i - 2]) ? { dif: cached.macd.dif[i - 2], dea: cached.macd.dea[i - 2], hist: cached.macd.hist[i - 2] } : null;
+  const kdjJ = kdjCur?.j ?? null;
+  const kdjSt = kdjCur && kdjPrev ? kdjState(kdjPrev, kdjCur, kdjPrev2) : null;
+  const macdDif = macdCur?.dif ?? null;
+  const macdHist = macdCur?.hist ?? null;
+  const macdSt = macdCur && macdPrev ? macdState(macdPrev, macdCur, macdPrev2) : null;
+
   // 事件数据的时间口径：默认查 t 日（盘后公布、t+1 开盘前可得，见 EXT_LAG 注释）；
   // BT_EXT_LAG=1 时严格滞后一根 K 线，只查更早那根 bar 的日期。
   // 用 K 线自身的日期查 ext（ext 按日历日索引），停牌跳日也自然对得上。
@@ -984,6 +1013,12 @@ function metrics(
     // 总市值快照（今日，亿），cap.json 按 sh/sz+6位 命名，和 id 同格式。
     // null 不是 0：拿不到市值时策略函数应排除而非放行。
     cap: capMap[id] ?? null,
+    // KDJ(18,3,3) / MACD(6,13,5) 三态。都是 null（数据不足）而不是 0。
+    kdjJ,
+    kdjState: kdjSt,
+    macdDif,
+    macdHist,
+    macdState: macdSt,
   };
 }
 

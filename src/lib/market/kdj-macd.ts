@@ -21,6 +21,67 @@ export const MACD_DEFAULT: MacdParams = { fast: 6, slow: 13, signal: 5 };
 export type KdjPoint = { k: number; d: number; j: number };
 export type MacdPoint = { dif: number; dea: number; hist: number }; // hist = 2*(dif-dea)，>0 红柱
 
+/**
+ * 列式存储的 KDJ/MACD 序列（省内存，供回测大批量票使用）。
+ * 和上面的对象数组等价，只是把 k/d/j、dif/dea/hist 各存成一列 Float64Array，
+ * 用 NaN 表示「数据不足」。回测里 1200 只票 × 750 根，对象数组会 OOM，
+ * 列式存储把内存降到 ~1/6。
+ */
+export type KdjColumns = { k: Float64Array; d: Float64Array; j: Float64Array };
+export type MacdColumns = { dif: Float64Array; dea: Float64Array; hist: Float64Array };
+
+export function kdjColumns(bars: Bar[], p: KdjParams = KDJ_DEFAULT): KdjColumns {
+  const n = bars.length;
+  const k = new Float64Array(n).fill(NaN);
+  const d = new Float64Array(n).fill(NaN);
+  const j = new Float64Array(n).fill(NaN);
+  if (p.n <= 0) return { k, d, j };
+  let prevK = 50;
+  let prevD = 50;
+  for (let i = p.n - 1; i < n; i++) {
+    let hi = -Infinity;
+    let lo = Infinity;
+    for (let t = i - p.n + 1; t <= i; t++) {
+      if (bars[t].h > hi) hi = bars[t].h;
+      if (bars[t].l < lo) lo = bars[t].l;
+    }
+    if (!(hi > lo)) {
+      k[i] = prevK; d[i] = prevD; j[i] = 3 * prevK - 2 * prevD;
+      continue;
+    }
+    const rsv = ((bars[i].c - lo) / (hi - lo)) * 100;
+    const kk = prevK * (1 - 1 / p.kSmooth) + rsv * (1 / p.kSmooth);
+    const dd = prevD * (1 - 1 / p.dSmooth) + kk * (1 / p.dSmooth);
+    k[i] = kk; d[i] = dd; j[i] = 3 * kk - 2 * dd;
+    prevK = kk; prevD = dd;
+  }
+  return { k, d, j };
+}
+
+export function macdColumns(bars: Bar[], p: MacdParams = MACD_DEFAULT): MacdColumns {
+  const n = bars.length;
+  const dif = new Float64Array(n).fill(NaN);
+  const dea = new Float64Array(n).fill(NaN);
+  const hist = new Float64Array(n).fill(NaN);
+  const closes = bars.map((b) => b.c);
+  const fast = ema(closes, p.fast);
+  const slow = ema(closes, p.slow);
+  for (let i = p.slow - 1; i < n; i++) {
+    if (fast[i] != null && slow[i] != null) dif[i] = fast[i]! - slow[i]!;
+  }
+  const first = p.slow - 1;
+  let prevDea = dif[first];
+  dea[first] = prevDea;
+  hist[first] = 2 * (dif[first] - prevDea);
+  const k = 2 / (p.signal + 1);
+  for (let i = first + 1; i < n; i++) {
+    prevDea = (dif[i] - prevDea) * k + prevDea;
+    dea[i] = prevDea;
+    hist[i] = 2 * (dif[i] - prevDea);
+  }
+  return { dif, dea, hist };
+}
+
 /** EMA 序列（标准递推，首值用第一个数据点）。 */
 export function ema(values: number[], period: number): (number | null)[] {
   const out: (number | null)[] = new Array(values.length).fill(null);
