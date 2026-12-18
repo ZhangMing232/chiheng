@@ -39,6 +39,7 @@ import { evaluateGate, readStrategyGates, writeStrategyGates, readBacktestVerdic
 import {
   appendChampionLog,
   bucketReturns,
+  CHALLENGER_BENCHMARK_KEY,
   isTradingChallenger,
   judgeChallenger,
   loadChallengerRule,
@@ -693,9 +694,12 @@ if (phase.date) {
       // （亏得比它少就算赢）。改用现役 value 冠军同期收益作对照。
       // 2026-12-15 修：豁免变体的对照必须也是「同期」（从解冻日起算）——
       // 原代码用全量 retsByBucket，注释写同期、实现却是全量，口径不一致。
-      const champRets = dresExempt.has(chal.id)
-        ? ((retsByBucketSince ?? retsByBucket).get(`value:champion`) ?? [])
-        : retsByBucket.get(`${chal.style}:champion`) ?? [];
+      // 2026-12-18 用户口径修正：变体是独立策略，来自母体但不属于母体。判决基准
+      // 不再用母策略的 `${chal.style}:champion`（那是拿变体和它妈比、把归属带进胜负），
+      // 所有变体统一和现役基准 CHALLENGER_BENCHMARK_KEY 比；豁免变体仍取同期桶。
+      const champRets = dresExempt.has(chal.id) && retsByBucketSince
+        ? (retsByBucketSince.get(CHALLENGER_BENCHMARK_KEY) ?? [])
+        : retsByBucket.get(CHALLENGER_BENCHMARK_KEY) ?? [];
       const decision = judgeChallenger(
         champRets,
         chalRets,

@@ -34,6 +34,19 @@ import { writeJsonAtomic } from "./json-file.ts";
 export const MAX_RUNNING_PER_STYLE = 2;
 
 /**
+ * 变体判决的统一对照基准桶键（2026-12-18 口径修正）。
+ *
+ * 变体是独立策略：来自母体（parentId/style 只是来源）但不属于母体。
+ * 判决基准因此不能用「该变体所属母策略的 champion」（`${style}:champion`）——
+ * 那是拿变体和它的母体比，把归属关系带进了胜负判定。预登记原文（DECISIONS）
+ * 是「对照 value 冠军同期」。这里把基准统一到现役冠军 value:champion：
+ * 所有变体、无论来自哪套母策略，都和同一个现役基准比，母体不再出现在判决里。
+ * 判决（record-journal）与展示（daily-mail / quotes.functions）共用这一个键，
+ * 免得「还差几笔」按母体算、判决按 value 算，两边对不上。
+ */
+export const CHALLENGER_BENCHMARK_KEY = "value:champion";
+
+/**
  * 挑战者判决规则。这里的数值是「代码默认值」，运行时实际生效值可被
  * data/challenger-rule.json 覆盖（见 loadChallengerRule）——判决规则不再写死在
  * 代码里，优化循环/人工审批改的是数据文件。

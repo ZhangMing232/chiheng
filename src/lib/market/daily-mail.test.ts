@@ -43,18 +43,19 @@ function bookDays(): MailBookDay[] {
   return days;
 }
 
-/** 带样本的账本：breakout 冠军 5 笔、挑战者 2 笔；rebound 两边 0 笔。 */
+/** 带样本的账本：现役基准(value) 5 笔、挑战者 2 笔；rebound 两边 0 笔。
+ *  2026-12-18：对照基准统一到 value:champion，不再按挑战者母策略 breakout 取。 */
 function bookWithSamples(): MailBookDay[] {
   return [
     {
       date: "2026-10-20",
       signalTime: "09:35",
       trades: [
-        { entry: 10, exit: 10.5, style: "breakout" },
-        { entry: 10, exit: 11, style: "breakout" },
-        { entry: 10, exit: 9.9, style: "breakout" },
-        { entry: 10, exit: 10.2, style: "breakout" },
-        { entry: 10, exit: 10.8, style: "breakout" },
+        { entry: 10, exit: 10.5, style: "value" },
+        { entry: 10, exit: 11, style: "value" },
+        { entry: 10, exit: 9.9, style: "value" },
+        { entry: 10, exit: 10.2, style: "value" },
+        { entry: 10, exit: 10.8, style: "value" },
       ],
     },
     {
@@ -170,11 +171,12 @@ test("收集：挑战者进度 = 15 − min(挑战者, 冠军)，没样本说 nu
   });
 });
 
-test("收集：冠军是被转正的挑战者时，样本桶跟着映射走", async () => {
+test("收集：变体的冠军样本统一取现役基准，不因母策略 champions.json 映射走样", async () => {
   await withDataDir(
     {
       challengers: CHALLENGERS,
-      // rebound 的冠军是转正的挑战者：它的已平仓样本应算进「冠军」桶
+      // 旧 champions.json 曾能把 rebound 的冠军映射成转正变体；变体独立后这份映射
+      // 不再影响判决/展示，基准恒为 value:champion。
       champions: { rebound: "rebound-fast-revert" },
     },
     async () => {
@@ -184,13 +186,17 @@ test("收集：冠军是被转正的挑战者时，样本桶跟着映射走", as
           signalTime: "09:35",
           trades: [{ entry: 10, exit: 10.5, style: "rebound", variant: "rebound-fast-revert" }],
         },
+        {
+          date: "2026-10-23",
+          signalTime: "09:35",
+          trades: [{ entry: 10, exit: 11, style: "value" }],
+        },
       ];
       const report = await collectDailyMail({ date: DATE, days });
       const revert = report.challengers.find((c) => c.id === "rebound-fast-revert");
       assert.ok(revert);
-      // 它既是冠军又是挑战者时，两个桶是同一批样本——数字必须一致，不能一个有一个没有
-      assert.equal(revert.chalClosed, 1);
-      assert.equal(revert.champClosed, 1);
+      assert.equal(revert.chalClosed, 1, "挑战者仍按自己的 style:variant 分桶");
+      assert.equal(revert.champClosed, 1, "冠军桶取现役 value:champion 那 1 笔，不是母策略变体");
       assert.equal(revert.need, 14);
     },
   );

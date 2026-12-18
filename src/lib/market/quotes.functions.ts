@@ -1223,7 +1223,7 @@ export const rejectRuleChange = createServerFn({ method: "POST" })
 /** 在跑挑战者各自攒到的已平仓样本数（每侧目标数由运行时规则 minTrades 决定，当前值见 challenger-rule.json）。和记账进程同一个分桶口径。 */
 export const getChallengerSamples = createServerFn({ method: "GET" }).handler(async () => {
   const { OWNER_ID, readUserBook } = await import("@/lib/market/book-file");
-  const { bucketReturns, loadChallengerRule, readChallengers } = await import("@/lib/market/challenger");
+  const { bucketReturns, CHALLENGER_BENCHMARK_KEY, loadChallengerRule, readChallengers } = await import("@/lib/market/challenger");
   const rule = await loadChallengerRule();
   const book = await readUserBook<{ date?: string; signalTime?: string; trades: { entry?: number; exit?: number | null; style?: string; variant?: string }[] }>(OWNER_ID).catch(() => null);
   // 2026-11-17 D-RESUME：解冻变体（experiment-allowlist 点名）的判决样本从
@@ -1252,8 +1252,9 @@ export const getChallengerSamples = createServerFn({ method: "GET" }).handler(as
     counts[c.id] = {
       n,
       target: rule.minTrades,
-      // Welch 判决是双样本检验：挑战者和冠军两边各攒够 minTrades 才判，单边够数不算数
-      champN: (bucketsAll.get(`${c.style}:champion`) ?? []).length,
+      // Welch 判决是双样本检验：挑战者和冠军两边各攒够 minTrades 才判，单边够数不算数。
+      // 2026-12-18：变体独立、不属于母体，对照与判决共用现役基准（不再按 c.style:champion）。
+      champN: (bucketsAll.get(CHALLENGER_BENCHMARK_KEY) ?? []).length,
     };
   }
   return counts;

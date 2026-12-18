@@ -210,7 +210,7 @@ test("因子来源顺序不影响策略家族身份；同源网格版本 revisio
   );
 });
 
-test("同一家族兄弟版本递增 revision，父版本成绩与淘汰状态不继承", () => {
+test("变体来自母体但不属于母体：无因子来源时独立成家族，不继承母体 familyId/revision/成绩", () => {
   const parent = candidate({
     id: "parent",
     status: "rejected",
@@ -223,11 +223,23 @@ test("同一家族兄弟版本递增 revision，父版本成绩与淘汰状态�
   const first = { ...proposal1, ...identity1, status: "proposed" as const, since: "2026-12-17", source: "ai" as const } as GenomeCandidate;
   const proposal2 = { ...spec({ id: "child_two", holdDays: 10 }), parentId: parent.id, rationale: "迭代二" };
   const identity2 = assignGenomeIdentity([parent, first], proposal2);
-  assert.equal(identity1.familyId, "family-a");
-  assert.equal(identity1.revision, 4);
-  assert.equal(identity2.revision, 5);
+  // parentId 记录「来自母体」，但 familyId 不继承母体——变体是独立策略。
+  assert.equal(identity1.parentId, "parent");
+  assert.equal(identity1.familyId, "child_one", "无因子来源的变体用自己的 id 独立成家族，不进母体 family-a");
+  assert.equal(identity2.familyId, "child_two", "兄弟变体各自独立，不共用母体家族");
+  assert.equal(identity1.revision, 1, "独立家族从 revision 1 起算，不接母体的 3");
+  assert.equal(identity2.revision, 1);
   assert.equal(first.status, "proposed");
-  assert.equal(first.verdict, undefined);
+  assert.equal(first.verdict, undefined, "母体成绩与淘汰状态不继承");
+});
+
+test("同源因子派生的版本仍共属一个 factor 家族（研究同源，不是母子归属）", () => {
+  const parent = candidate({ id: "parent", familyId: "factor:f_a", revision: 3 });
+  const proposal = { ...spec({ id: "child_same_factor", holdDays: 9 }), parentId: parent.id, seededFrom: ["f_a"], rationale: "同源因子迭代" };
+  const identity = assignGenomeIdentity([parent], proposal);
+  assert.equal(identity.parentId, "parent", "仍然记录来自母体");
+  assert.equal(identity.familyId, "factor:f_a", "有相同因子来源时共属 factor 家族");
+  assert.equal(identity.revision, 4, "同源家族内 revision 连续递增");
 });
 
 // ── 因子→策略融合 ──────────────────────────────────────────────

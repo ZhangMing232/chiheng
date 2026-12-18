@@ -257,13 +257,14 @@ export function genomeFamilyIdOf(
 export function assignGenomeIdentity(existing: GenomeCandidate[], proposal: GenomeProposal): Pick<GenomeCandidate, "parentId" | "familyId" | "revision" | "fingerprint"> {
   const fingerprint = strategyFingerprint(proposal);
   const parent = proposal.parentId ? existing.find((c) => c.id === proposal.parentId) : undefined;
-  // 2026-12-18 修（要求4）：家族身份由「实际因子组合」决定，不由 parentId 决定。
-  // 父子若用同一因子组合 → familyId 天然相同（同源 v2）；子版本换了因子组合 →
-  // 独立家族、独立收益统计。parentId 只记录研究来源，不继承成绩也不绑架家族身份。
-  // 旧行为「有 parent 就无条件继承父 familyId」会让换了因子的子版本被误判同源、
-  // 挤占同一纸面名额并混淆家族级统计。
+  // 2026-12-18 用户口径：变体是独立策略——「来自母体」的是 parentId（研究来源），
+  // 但家族身份不属于母体。familyId 只由本版本自己的因子组合决定：
+  //  - 有 seededFrom → 同源因子派生的候选共属一个 factor: 家族（它们是研究同源，不是母子归属）；
+  //  - 没有因子来源 → 用它自己的 id 独立成家族，绝不因为写了 parentId 就继承母体 familyId。
+  // 旧行为 `parent ? genomeFamilyIdOf(parent) : id` 把变体塞进母体家族、共用纸面名额与
+  // revision 序列，等于把「来源」当成了「归属」——与「变体独立、不属于母体」矛盾。
   const factorFamily = familyIdFromSeededFactors(proposal.seededFrom);
-  const familyId = factorFamily ?? (parent ? genomeFamilyIdOf(parent) : proposal.id);
+  const familyId = factorFamily ?? proposal.id;
   const familyRows = existing.filter((candidate) => genomeFamilyIdOf(candidate) === familyId);
   const revision = familyRows.length === 0 ? 1 : Math.max(...familyRows.map((candidate) => candidate.revision ?? 1)) + 1;
   if (!parent) return { familyId, revision, fingerprint };

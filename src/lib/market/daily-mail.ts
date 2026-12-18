@@ -25,9 +25,9 @@ import { mailConfigPath } from "./mail-config-store.ts";
 import { readAgentDiagnosis } from "./agent-loop.ts";
 import {
   bucketReturns,
+  CHALLENGER_BENCHMARK_KEY,
   loadChallengerRule,
   readChallengers,
-  readChampions,
   tradingDaysSince,
 } from "./challenger.ts";
 import { readQueue, type QueueStatus } from "./factor-queue.ts";
@@ -159,20 +159,19 @@ export async function collectDailyMail(input: {
   const { date, days } = input;
   const missing: string[] = [];
 
-  // ② 挑战者战况：样本分桶口径和判决/UI 共用（challenger.bucketReturns），
-  // 冠军桶要考虑「冠军是被转正的挑战者」这种情形（champions.json 映射）。
+  // ② 挑战者战况：样本分桶口径和判决/UI 共用（challenger.bucketReturns）。
+  // 2026-12-18 口径修正：变体是独立策略、不属于母体，对照基准与判决统一用
+  // CHALLENGER_BENCHMARK_KEY（现役 value 冠军），不再按母策略 style 取 champion 桶——
+  // 否则「还差几笔」按母体算、判决按 value 算，两边对不上。
   // 判决线用实际生效值（data/challenger-rule.json 覆盖后的），不是代码默认。
   const rule = await loadChallengerRule();
   const rets = bucketReturns(days);
-  const champions = await readChampions();
   const chalList = (await readChallengers()).list;
   const challengers: ChallengerStanding[] = chalList
     .filter((c) => c.status === "running")
     .map((c) => {
-      const champId = champions[c.style];
-      const champKey = champId && champId !== "champion" ? `${c.style}:${champId}` : `${c.style}:champion`;
       const chal = rets.get(`${c.style}:${c.id}`) ?? [];
-      const champ = rets.get(champKey) ?? [];
+      const champ = rets.get(CHALLENGER_BENCHMARK_KEY) ?? [];
       const params = [
         c.holdDays != null ? `持${c.holdDays}天` : null,
         c.stopPct != null ? `止损${c.stopPct}%` : null,

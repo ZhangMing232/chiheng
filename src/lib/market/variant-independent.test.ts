@@ -32,12 +32,30 @@ test("promoted 变体不占挑战者名额（名额只算 running）", async () 
 });
 
 
-test("守门：豁免变体的对照基准取自 since 截断桶（注释与实现一致）", async () => {
+test("守门：判决基准统一用现役冠军，豁免变体取 since 同期桶（注释与实现一致）", async () => {
   const { readFileSync } = await import("node:fs");
   const src = readFileSync("scripts/record-journal.ts", "utf8");
   assert.match(
     src,
-    /dresExempt\.has\(chal\.id\)\s*\n?\s*\? \(\(retsByBucketSince \?\? retsByBucket\)\.get\(`value:champion`\)/,
-    "豁免变体的 champRets 必须用 retsByBucketSince（同期），不许退化成全量",
+    /dresExempt\.has\(chal\.id\) && retsByBucketSince\s*\n?\s*\? \(retsByBucketSince\.get\(CHALLENGER_BENCHMARK_KEY\)/,
+    "豁免变体的 champRets 必须用 retsByBucketSince（同期）的现役基准，不许退化成全量",
   );
+  assert.doesNotMatch(
+    src,
+    /champRets[\s\S]{0,160}?retsByBucket\.get\(`\$\{chal\.style\}:champion`\)/,
+    "判决基准不许再取母策略 champion——变体来自母体但不属于母体",
+  );
+});
+
+test("守门：判决与展示共用同一个基准常量，不各写 style:champion", async () => {
+  const { readFileSync } = await import("node:fs");
+  for (const file of ["scripts/record-journal.ts", "src/lib/market/daily-mail.ts", "src/lib/market/quotes.functions.ts"]) {
+    const src = readFileSync(file, "utf8");
+    assert.match(src, /CHALLENGER_BENCHMARK_KEY/, `${file} 应引用共享基准常量`);
+    assert.doesNotMatch(
+      src,
+      /(champRets|champKey|champN|const champ)\s*=[\s\S]{0,120}?\$\{c(?:hal)?\.?style\}:champion/,
+      `${file} 的变体对照桶不应再按母策略 style 取 champion`,
+    );
+  }
 });
