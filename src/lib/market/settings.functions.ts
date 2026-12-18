@@ -356,9 +356,10 @@ async function healthRows(root: string): Promise<HealthRow[]> {
     const book = await readJson<{ days?: { trades?: { variant?: string; style?: string; entry: number; exit: number | null }[] }[] }>(
       "data/books/dev-user.json",
     );
-    const trades = ((book?.days ?? []) as { trades?: { variant?: string; style?: string; entry: number; exit: number | null }[] }[])
+    const trades = ((book?.days ?? []) as { trades?: { variant?: string; style?: string; entry: number; exit: number | null; strategyId?: string | null }[] }[])
       .flatMap((day) => day?.trades ?? [])
-      .filter((t) => t && typeof t.exit === "number")
+      // 2026-12-18 修（要求2）：排除基因组纸面单（strategyId）与前瞻腿。
+      .filter((t) => t && typeof t.exit === "number" && !t.strategyId && t.variant !== "foresight")
       .map((t) => ({
         variant: t.variant ?? null,
         style: t.style ?? null,

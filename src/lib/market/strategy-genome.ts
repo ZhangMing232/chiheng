@@ -154,18 +154,22 @@ export function isNearTwin(
   candidate: StrategySpec,
   existing: StrategySpec[],
   threshold = 0.6,
-): { twin: boolean; withId?: string; overlap: number } {
+): { twin: boolean; withId?: string; overlap: number; all: { id: string; overlap: number }[] } {
   const sig = specSignature(candidate);
   let best = 0;
   let bestId: string | undefined;
+  // 2026-12-18：同时返回全部 ≥ 阈值的近亲。原来只返回「最强的一个」，
+  // 调用方只要把最强那个写成 parentId 豁免掉，其他近亲就再也不检查了。
+  const all: { id: string; overlap: number }[] = [];
   for (const e of existing) {
     const o = signatureOverlap(sig, specSignature(e));
+    if (o >= threshold) all.push({ id: e.id, overlap: o });
     if (o > best) {
       best = o;
       bestId = e.id;
     }
   }
-  return { twin: best >= threshold, withId: bestId, overlap: best };
+  return { twin: best >= threshold, withId: bestId, overlap: best, all };
 }
 
 // ── 纯函数：校验 AI 产出 ───────────────────────────────────────────
@@ -382,19 +386,34 @@ export function parseGenomeProposals(
       continue;
     }
     // 同一批提案也必须互相去重；否则一次 AI 返回就能塞进多份近亲版本。
-    const twin = isNearTwin(p as StrategySpec, allSpecsForTwin);
-    const twinSpec = twin.withId ? allSpecsForTwin.find((s) => s.id === twin.withId) as StrategyIdentityInput | undefined : undefined;
-    const sameFactorSource = twinSpec
-      ? JSON.stringify(normalizedSeededFactorIds(twinSpec)) === JSON.stringify(seededFrom)
-      : true;
-    const strictFactorNearTwin = p.seededFromHow === "fusion";
-    // 组合是从单因子/低阶组合扩展出来的：只有确实增加新签名 token 时才允许跨复杂度近亲豁免；
-    // 单纯多挂因子 id、条件完全被覆盖的候选仍会被拒绝。
-    const expansionAddsNewToken = twinSpec != null
-      && seededFrom.length > normalizedSeededFactorIds(twinSpec).length
-      && hasNewRuleToken(p as StrategySpec, twinSpec);
-    if (twin.twin && (strictFactorNearTwin || sameFactorSource) && !expansionAddsNewToken && (!p.parentId || p.parentId !== twin.withId)) {
-      fail(`选股逻辑和「${twin.withId}」近亲（签名重叠 ${(twin.overlap * 100).toFixed(0)}%），这是换汤不换药——换正交思路再提`);
+    // 2026-12-18 加严（agent-12 复核）：
+    //  - 原来只拿「最强的那一个近亲」判断，把它写成 parentId 豁免后，其它 ≥0.6 的近亲就再也不检查；
+    //  - 现在对全部 ≥0.6 的近亲逐一判定。
+    //  - 跨因子集合的近亲不能靠「来源不同」自动放行：只有真·扩展（因子集合是真超集 +
+    //    确实新增了 base 没有的规则签名 token）才豁免；或者显式 parentId 指向该近亲
+    //    （同一父版本的迭代，设计允许保留相似骨架，但规则不能与父版本完全相同——上面指纹已拒）。
+    const twins = isNearTwin(p as StrategySpec, allSpecsForTwin);
+    let nearRejected: string | null = null;
+    if (twins.twin) {
+      for (const hit of twins.all) {
+        const twinSpec = allSpecsForTwin.find((s) => s.id === hit.id) as StrategyIdentityInput | undefined;
+        if (!twinSpec) continue;
+        const twinFactorIds = normalizedSeededFactorIds(twinSpec);
+        const superset = twinFactorIds.length > 0
+          && twinFactorIds.every((id) => seededFrom.includes(id))
+          && seededFrom.length > twinFactorIds.length;
+        const addsNewToken = hasNewRuleToken(p as StrategySpec, twinSpec);
+        const genuineExpansion = superset && addsNewToken;
+        const isParentIteration = p.parentId != null && p.parentId === hit.id;
+        if (isParentIteration) continue; // 展示「同一父版本迭代可保留相似骨架」的设计
+        if (!genuineExpansion) {
+          nearRejected = `选股逻辑和「${hit.id}」近亲（签名重叠 ${(hit.overlap * 100).toFixed(0)}%），这是换汤不换药——换正交思路或写 parentId 做真扩展`;
+          break;
+        }
+      }
+    }
+    if (nearRejected) {
+      fail(nearRejected);
       continue;
     }
     ids.add(p.id);

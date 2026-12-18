@@ -76,7 +76,12 @@ function Review() {
   const headlines = news.slice(0, 8);
 
   // 账本：最新一天的建仓 + 所有未平仓的今日表现。拿不到就空态带原因。
-  const days = journal.days;
+  // 2026-12-18 修（要求2）：复盘是真实跟单账户的复盘，排除基因组纸面单（strategyId）
+  // 和前瞻观察腿；它们写在同一个账本文件里，属于研究轨道。
+  const days = journal.days.map((day) => ({
+    ...day,
+    trades: day.trades.filter((t) => !(t as { strategyId?: string | null }).strategyId && (t as { variant?: string | null }).variant !== "foresight"),
+  }));
   const latestDay = days[0] ?? null;
   const openTrades = days.flatMap((day) => day.trades.filter((trade) => trade.exit == null));
   const liveById = new Map(quotes.map((quote) => [quote.id, quote]));

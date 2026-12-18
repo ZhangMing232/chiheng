@@ -1658,13 +1658,22 @@ export const getStrategyPerf = createServerFn({ method: "GET" }).handler(async (
       gates = JSON.parse(await readFile(dataPath("data", "strategy-gates.json"), "utf8"));
     } catch { /* 没有闸门文件 = 没有策略被停用 */ }
 
-    const days = book.days as never;
+    // 2026-12-18 修（要求2/3）：首页「在跑策略 · 收益」只反映真实跟单账户。
+    // 基因组纸面单（strategyId）写在同一个账本文件里，但属独立研究账，混进来会让
+    // 纸面实验以「在跑策略」的身份出现在现役策略榜上（数据泄露）。
+    const followDays = (book.days ?? []).map((d) => ({
+      ...d,
+      trades: (d.trades as { strategyId?: string | null; variant?: string | null }[]).filter(
+        (t) => !t.strategyId && t.variant !== "foresight",
+      ),
+    }));
+    const days = followDays as never;
     const board = buildStrategyBoard(days, variants, rowReturn);
     const lifecycle = buildLifecycle(days, variants, gates, 5, genome.list);
 
     // 近 5 个交易日各策略开了几笔——「在跑」的唯一判据（账本实测，不信配置）。
-    const sorted = [...(book.days ?? [])].sort((a, b) => a.date.localeCompare(b.date));
-    const recentIds = runningStrategyIds(book.days as never);
+    const sorted = [...followDays].sort((a, b) => a.date.localeCompare(b.date));
+    const recentIds = runningStrategyIds(followDays as never);
     const recentBy = new Map<string, number>();
     for (const d of sorted.slice(-5)) {
       for (const t of d.trades as { style?: string; variant?: string | null; strategyId?: string }[]) {

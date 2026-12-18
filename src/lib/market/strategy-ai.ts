@@ -469,9 +469,10 @@ export async function runStrategyAILoop(trigger: "manual" | "auto" = "manual"): 
     const { learnDirection } = await import("./direction-learn.ts");
     const { readUserBook, OWNER_ID } = await import("./book-file.ts");
     const book = await readUserBook<{ days?: { trades?: { variant?: string; style?: string; entry: number; exit: number | null }[] }[] }>(OWNER_ID);
-    const trades = ((book?.days ?? []) as { trades?: { variant?: string; style?: string; entry: number; exit: number | null }[] }[])
+    const trades = ((book?.days ?? []) as { trades?: { variant?: string; style?: string; entry: number; exit: number | null; strategyId?: string | null }[] }[])
       .flatMap((day) => day?.trades ?? [])
-      .filter((t) => t && typeof t.exit === "number" && t.variant !== "foresight") // 前瞻不进方向学习样本
+      // 2026-12-18 修（要求2）：排除基因组纸面单（strategyId）——研究轨道不进方向学习。
+      .filter((t) => t && typeof t.exit === "number" && t.variant !== "foresight" && !t.strategyId)
       .map((t) => ({
         variant: t.variant ?? null,
         style: t.style ?? null,

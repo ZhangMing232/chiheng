@@ -482,7 +482,11 @@ export async function collectLedgerSnapshot(): Promise<LedgerSnapshot> {
   let lossLines: string[] = [];
   try {
     const book = await readUserBook<{ trades?: AttributableTrade[] }>(OWNER_ID);
-    const trades = (book.days ?? []).flatMap((day) => day.trades ?? []).filter((t) => (t as { variant?: string }).variant !== "foresight");
+    // 2026-12-18 修（要求2）：排除基因组纸面单（strategyId），研究轨道不进真实亏损归因。
+    const trades = (book.days ?? []).flatMap((day) => day.trades ?? []).filter((t) => {
+      const x = t as { variant?: string; strategyId?: string | null };
+      return x.variant !== "foresight" && !x.strategyId;
+    });
     const attribs = trades
       .map((trade) => attributeTradeLoss(trade))
       .filter((x): x is NonNullable<typeof x> => x != null);

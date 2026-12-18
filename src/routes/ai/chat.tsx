@@ -56,7 +56,12 @@ export const Route = createFileRoute("/ai/chat")({
     ]);
     // 总开关：off = 对话档也停。读不到/未知一律按关算（fail-closed），不靠「非主人」绕过。
     const masterOn = masterRes.master?.enabled === true;
-    const trades = journal.days.flatMap((d) => d.trades);
+    // 2026-12-18 修（要求2）：排除基因组纸面单（strategyId）和前瞻腿。
+    const followDays = journal.days.map((d) => ({
+      ...d,
+      trades: d.trades.filter((t) => !(t as { strategyId?: string | null }).strategyId && (t as { variant?: string | null }).variant !== "foresight"),
+    }));
+    const trades = followDays.flatMap((d) => d.trades);
     const open = trades.filter((t) => t.exit == null).length;
     // 账本按上海日记账（day.date），今天的成交按日期对；近 7 天柱 = 逐日数笔数
     const serverNow = Date.now();
@@ -64,10 +69,10 @@ export const Route = createFileRoute("/ai/chat")({
       const dt = new Date(serverNow + 8 * 3600_000 + offsetDays * 86_400_000);
       return dt.toISOString().slice(0, 10);
     };
-    const today = journal.days.find((day) => day.date === shanghai(0))?.trades.length ?? 0;
+    const today = followDays.find((day) => day.date === shanghai(0))?.trades.length ?? 0;
     const bars: number[] = [];
     for (let i = 6; i >= 0; i--) {
-      bars.push(journal.days.find((day) => day.date === shanghai(-i))?.trades.length ?? 0);
+      bars.push(followDays.find((day) => day.date === shanghai(-i))?.trades.length ?? 0);
     }
     return {
       masterOn,

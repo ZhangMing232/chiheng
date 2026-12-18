@@ -65,6 +65,10 @@ export async function buildButlerContext(): Promise<string> {
     let open = 0;
     for (const d of book.days ?? []) {
       for (const t of d.trades ?? []) {
+        // 2026-12-18 修（要求2）：排除基因组纸面单（strategyId）和前瞻腿，
+        // 它们不是真实跟单账户的持仓/成交。
+        const x = t as { strategyId?: string | null; variant?: string | null };
+        if (x.strategyId || x.variant === "foresight") continue;
         trades += 1;
         if (t.exit == null) open += 1;
       }

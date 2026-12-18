@@ -65,7 +65,10 @@ test("策略指纹包含规范化因子来源；同 spec 不同因子组合是�
   );
 });
 
-test("parseGenomeProposals：同 spec 不同因子来源分别保留；同来源仍去重", () => {
+test("parseGenomeProposals（2026-12-18 按用户要求5改）：同 spec 只换因子来源也拒绝，不能靠换来源造重复近亲", () => {
+  // 用户要求5：未知因子、非法 parentId、重复近亲策略必须拒绝。
+  // 「规则完全一样、只把 seededFrom 从 f_a 换成 f_b」就是换汤不换药的重复近亲，
+  // 不再当作两个独立策略放行。要独立身份，必须有实质规则差异（或真·因子组合扩展）。
   const proposal = (id: string, seededFrom: string[]) => ({
     id,
     name: id,
@@ -75,7 +78,7 @@ test("parseGenomeProposals：同 spec 不同因子来源分别保留；同来源
     holdDays: 8,
     stopPct: 8,
     targetPct: 20,
-    rationale: "同一规则来自不同因子组合，必须分别统计策略身份",
+    rationale: "同一规则来自不同因子来源，不能算两个独立策略",
     seededFrom,
   });
   const { accepted, rejected } = parseGenomeProposals(
@@ -84,9 +87,9 @@ test("parseGenomeProposals：同 spec 不同因子来源分别保留；同来源
     [],
     ["f_a", "f_b"],
   );
-  assert.deepEqual(accepted.map((p) => p.id), ["factor_a", "factor_b"]);
-  assert.equal(rejected.length, 1);
-  assert.match(rejected[0]!.reason, /完全相同/);
+  assert.deepEqual(accepted.map((p) => p.id), ["factor_a"], "只保留第一条，同规则换因子来源也被拒");
+  assert.ok(rejected.length >= 1);
+  assert.ok(rejected.some((x) => /近亲|完全相同/.test(x.reason)), "拒绝理由说清是近亲/完全相同");
 });
 
 test("parseGenomeProposals：fusion 组合的跨因子近亲不能靠来源不同放行", () => {
@@ -501,4 +504,55 @@ test("融合 prompt 说清「因子变量 ≠ spec 变量」，并列出能直�
   assert.match(p, /shrinkDays/);
   assert.match(p, /d10/, "能直用的同名变量要列出来");
   assert.match(p, /不许拿一个不相干的变量凑数/);
+});
+
+// ── 2026-12-18 近亲判定加严（agent-12 复核发现的绕过路径）────────────
+test("要求5：parentId 指向最强近亲，也不能豁免其它 ≥0.6 的近亲", () => {
+  // 既有 a / b 都与新提案近亲（签名重叠 ≥0.6）。提案把最强的 a 写成 parentId，
+  // 旧逻辑只看 a 就放行；加严后还要查 b，b 是真近亲 → 必须拒。
+  const existing = [
+    candidate({ id: "a", select: ["pe <= 18"], rankBy: "40 - pe" }),
+    candidate({ id: "b", select: ["pe <= 19"], rankBy: "41 - pe" }),
+  ];
+  const raw = JSON.stringify([{
+    id: "child", name: "Child", parentId: "a",
+    select: ["pe <= 20"], rankBy: "50 - pe",
+    pricing: { shape: "spot" }, holdDays: 8, stopPct: 8, targetPct: 20,
+    rationale: "只把最强近亲写成父版本，试图绕过对其它近亲的检查",
+  }]);
+  const { accepted, rejected } = parseGenomeProposals(raw, existing);
+  assert.equal(accepted.length, 0, "其它近亲仍要检查，不能靠 parentId 豁免");
+  assert.match(rejected[0]!.reason, /近亲/);
+});
+
+test("要求5：同规则换因子来源（无实质扩展）也拒，不再当独立策略", () => {
+  const single = {
+    id: "fusion_single", name: "融合基准", select: ["pe <= 18"], rankBy: "40 - pe",
+    pricing: { shape: "spot" }, holdDays: 8, stopPct: 8, targetPct: 20,
+    rationale: "基础规则，用于近亲判定测试的合法提案", seededFrom: ["f_a"], seededFromHow: "fusion",
+  };
+  const sameRuleOtherFactor = { ...single, id: "fusion_other", rationale: "只换因子来源、规则完全没变，不能再当独立策略", seededFrom: ["f_b"] };
+  const { accepted, rejected } = parseGenomeProposals(
+    JSON.stringify([single, sameRuleOtherFactor]), [], [], ["f_a", "f_b"],
+  );
+  assert.deepEqual(accepted.map((p) => p.id), ["fusion_single"]);
+  assert.ok(rejected.some((r) => /近亲|完全相同/.test(r.reason)));
+});
+
+test("要求5：因子集合不是真超集（丢了因子）不算扩展豁免", () => {
+  const base = {
+    id: "base", name: "base", select: ["pe <= 18", "pb <= 2"], rankBy: "40 - pe",
+    pricing: { shape: "spot" }, holdDays: 8, stopPct: 8, targetPct: 20,
+    rationale: "双因子基线的合法提案，用于超集扩展测试", seededFrom: ["f_a", "f_b"], seededFromHow: "fusion",
+  };
+  // 新提案：数量多了，但丢了 f_b（不是真超集）→ 不能豁免
+  const notSuperset = {
+    ...base, id: "not_superset", select: ["pe <= 18", "pb <= 2", "d20 > 0"],
+    rankBy: "(40 - pe) + (d20)", seededFrom: ["f_a", "f_c", "f_d"],
+    rationale: "因子集合更大了但丢了 f_b，不是真超集，不能豁免",
+  };
+  const { accepted } = parseGenomeProposals(
+    JSON.stringify([base, notSuperset]), [], [], ["f_a", "f_b", "f_c", "f_d"],
+  );
+  assert.deepEqual(accepted.map((p) => p.id), ["base"], "非真超集的新增不能算扩展");
 });
