@@ -352,3 +352,13 @@ export function netReturn(entry: number, exit: number): number | null {
   if (!(entry > 0) || !(exit > 0)) return null;
   return exit / entry - 1 - ROUND_TRIP_COST;
 }
+
+/**
+ * 基准（指数）同区间收益，**同样扣往返费**——和回测侧 benchOver（acc - 1 - fee）、
+ * 以及 netReturn 同一口径。纸面超额 = netReturn(个股) - 本函数(指数)，两边都扣费才可比；
+ * 只扣个股一边会把超额凭空抬高约 0.3 个百分点（2026-12-18 修）。
+ */
+export function benchReturn(indexFrom: number, indexTo: number): number | null {
+  if (!(indexFrom > 0) || !(indexTo > 0)) return null;
+  return indexTo / indexFrom - 1 - ROUND_TRIP_COST;
+}

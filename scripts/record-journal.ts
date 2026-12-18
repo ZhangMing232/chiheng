@@ -33,7 +33,7 @@ import {
   formatExitsBatch,
   type EventDay,
 } from "../src/lib/market/trade-events.ts";
-import { hardGate, nthClose, softGate, dayReliable, netReturn } from "../src/lib/market/journal-book.ts";
+import { hardGate, nthClose, softGate, dayReliable, netReturn, benchReturn } from "../src/lib/market/journal-book.ts";
 import { isStuck, settleOne } from "@/lib/market/settle";
 import { evaluateGate, readStrategyGates, writeStrategyGates, readBacktestVerdicts, STRATEGY_GATE } from "../src/lib/market/strategy-gate.ts";
 import {
@@ -1355,7 +1355,9 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
               const exitIndex = byDate.get(trade.exitDate!.replace(/-/g, ""));
               const ret = netReturn(trade.entry, trade.exit!);
               if (entryIndex == null || exitIndex == null || !(entryIndex > 0) || ret == null) return [];
-              return [{ ret, bench: exitIndex / entryIndex - 1, exitDate: trade.exitDate! }];
+              // 2026-12-18 修：bench 走 benchReturn（同样扣往返费），和回测侧 benchOver、
+              // 以及 ret 的 netReturn 同口径。原先 bench 没扣费，超额被凭空抬高约 0.3pp。
+              return [{ ret, bench: benchReturn(entryIndex, exitIndex)!, exitDate: trade.exitDate! }];
             }));
           const paperInput = verdictFromTrades(samples);
           if (

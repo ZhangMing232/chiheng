@@ -9,7 +9,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dayLocked, dayReliable, dayReturns, exitFill, liveGate, losingStreak, nthClose, recentMean } from "@/lib/market/journal-book";
+import { benchReturn, dayLocked, dayReliable, dayReturns, exitFill, liveGate, losingStreak, netReturn, nthClose, recentMean } from "@/lib/market/journal-book";
 
 type Bar = { date: string; h?: number; l?: number; c: number };
 
@@ -256,4 +256,17 @@ test("2026-12-16 修：单位数小时的时间（9:50）按数值口径判，�
   assert.equal(dayLocked({ signalTime: "9:15" }), false);
   assert.equal(dayLocked({ signalTime: "14:40" }), true, "14:40 起冻结不变");
   assert.equal(dayReliable({ signalTime: "9:20" }), true);
+});
+
+
+test("benchReturn 与 netReturn 同口径扣往返费：两边可比，不凭空抬高超额", () => {
+  // 指数 10→11 (+10%)：扣费后应比毛收益少一个 ROUND_TRIP_COST
+  const net = netReturn(10, 11)!;
+  const bench = benchReturn(10, 11)!;
+  assert.ok(Math.abs(net - bench) < 1e-12, "同一涨跌幅下个股净收益与基准净收益应相等");
+  assert.ok(bench < 0.1, "扣费后必须小于毛涨幅 10%");
+  assert.ok(Math.abs(bench - (0.1 - (net === 0 ? 0 : 0.1 - net))) < 1e-9);
+  // 非法输入返回 null
+  assert.equal(benchReturn(0, 11), null);
+  assert.equal(benchReturn(10, -1), null);
 });
