@@ -10,7 +10,7 @@
  * 所有计算只用 <= i 的数据，无前视。
  */
 
-export type Bar = { date: string; c: number; h: number; l: number };
+export type Bar = { date: string; c: number; h: number; l: number; o?: number };
 
 export type KdjParams = { n: number; kSmooth: number; dSmooth: number };
 export type MacdParams = { fast: number; slow: number; signal: number };
