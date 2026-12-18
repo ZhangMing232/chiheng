@@ -3678,7 +3678,12 @@ async function main() {
       console.log(`\n已记录本次运行到 ${RUNS_PATH}（页面 /backtest 能看到了）`);
     }
   }
-  console.log("\n注：单笔收益率等权累加，不是复利；样本含幸存者偏差，实际会差一些。");
+  console.log(
+    "\n注：单笔收益率等权累加，不是复利；" +
+      (survivorshipAware
+        ? "本轮已并入窗口内退市/消失的个股（BT_SURVIVORSHIP=1），幸存者偏差已校正。"
+        : "样本含幸存者偏差（只含今日仍在交易的股票），实际会差一些；开 BT_SURVIVORSHIP=1 可校正。"),
+  );
 }
 
 await main();
