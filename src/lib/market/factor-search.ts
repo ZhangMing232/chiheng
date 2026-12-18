@@ -37,7 +37,11 @@ export type SearchOpts = {
   prefix?: string;
   /** 单因子阈值网格最多生成多少个候选（防爆量，默认 40）。 */
   maxCandidates?: number;
-  /** 是否同时生成受控 pair/triple 组合（默认 true）。 */
+  /**
+   * 是否同时生成受控 pair/triple 组合（默认 false = 单因子阈值网格，保持旧默认行为）。
+   * 组合模式必须显式传 true 才开启——这是 opt-in 闸：组合是「多因子拼接」的新东西，
+   * 默认打开会让每日自动跑批悄悄多出一批组合候选、改掉现有单因子搜索的可预期性。
+   */
   combinations?: boolean;
   /** 最多接受的 pair 组合数（默认 12）。 */
   maxPairs?: number;
@@ -443,8 +447,10 @@ export async function searchFromFactors(
     if (proposals.length >= max) break;
   }
 
-  // 受控 pair/triple 组合：只从 passed 因子生成，独立预算；默认开启。
-  const combination = opts.combinations === false
+  // 受控 pair/triple 组合：只从 passed 因子生成，独立预算。
+  // opt-in（2026-12-18）：默认关闭，只有显式 combinations: true 才生成组合——
+  // 保持单因子网格的默认行为不变，组合模式不悄悄改变每日自动跑批的输出。
+  const combination = opts.combinations !== true
     ? null
     : generateFactorCombinations(passed, {
         maxPairs: opts.maxPairs,

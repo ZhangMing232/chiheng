@@ -154,9 +154,34 @@ test("受控组合搜索：pair/triple 落盘有独立 seededFactors、fingerpri
   assert.equal(tripleRow.status, "proposed");
 });
 
-test("searchFromFactors：默认合并单因子与受控组合，组合只作为 proposed 候选", async () => {
+test("searchFromFactors：默认只跑单因子网格（opt-in 关闭），不悄悄生成组合", async () => {
   const previous = process.env.CHIHENG_DATA_DIR;
-  const dir = mkdtempSync(join(tmpdir(), "chiheng-factor-combo-"));
+  const dir = mkdtempSync(join(tmpdir(), "chiheng-factor-combo-off-"));
+  process.env.CHIHENG_DATA_DIR = dir;
+  try {
+    const passed: PassedFactor[] = [
+      { id: "a", name: "A", expr: "d20", direction: 1 },
+      { id: "b", name: "B", expr: "floatCap", direction: 1 },
+    ];
+    const { result } = await searchFromFactors(passed, {
+      write: false,
+      maxPairs: 2,
+      maxTriples: 1,
+      maxAcceptedCombinations: 3,
+      maxCombinationCandidates: 10,
+    });
+    assert.equal(result.counts?.combinationGenerated ?? 0, 0, "默认不生成组合");
+    assert.ok(result.accepted.every((p) => (p.seededFrom?.length ?? 0) === 1), "只应有单因子候选");
+  } finally {
+    if (previous === undefined) delete process.env.CHIHENG_DATA_DIR;
+    else process.env.CHIHENG_DATA_DIR = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("searchFromFactors：显式 combinations:true 才生成受控 pair/triple 组合，且只作为 proposed 候选", async () => {
+  const previous = process.env.CHIHENG_DATA_DIR;
+  const dir = mkdtempSync(join(tmpdir(), "chiheng-factor-combo-on-"));
   process.env.CHIHENG_DATA_DIR = dir;
   try {
     const passed: PassedFactor[] = [
@@ -166,6 +191,7 @@ test("searchFromFactors：默认合并单因子与受控组合，组合只作为
     ];
     const { result, wrote } = await searchFromFactors(passed, {
       write: false,
+      combinations: true,
       maxCandidates: 0,
       maxPairs: 2,
       maxTriples: 1,

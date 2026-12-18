@@ -71,7 +71,12 @@ async function main() {
     const passed = entries
       .filter((e) => e.status === "passed")
       .map((e) => ({ id: e.id, name: e.name, expr: e.expr, direction: e.direction, rationale: e.rationale }));
-    const { result, wrote } = await searchFromFactors(passed, { write: true });
+    // 组合搜索 opt-in（2026-12-18）：默认只跑单因子阈值网格，保持既有行为不变。
+    // 想开启受控 pair/triple 组合时显式设 FACTOR_COMBINATIONS=1（或直接传 combinations:true）。
+    const { result, wrote } = await searchFromFactors(passed, {
+      write: true,
+      combinations: process.env.FACTOR_COMBINATIONS === "1",
+    });
     console.log(
       `[factor-search] 已过 6 关因子 ${passed.length} 个 → 单因子/受控组合候选 ${result.accepted.length} 个` +
         `${wrote ? "（已写回 genome）" : "（无新增）"}，拒 ${result.rejected.length} 个\n`,
