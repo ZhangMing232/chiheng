@@ -130,7 +130,11 @@ export function buildEvidenceReport(
 ): EvidenceReport {
   const survivorshipAware = options.survivorshipAware === true;
   const limitations = [
-    "股票池是「今天还在交易的股票」，已退市的不在里面：幸存者偏差未校正，所有数字偏乐观。",
+    // 2026-12-18：第一条按「这一轮到底校没校正」说，不校正时才写「已退市的不在里面」。
+    // 之前无论校正与否都写「未校正」，和 survivorshipAware=true 自相矛盾。
+    survivorshipAware
+      ? "股票池已并入窗口内退市/消失的个股（scripts/fetch-delist-list.py 逐日快照差集）：幸存者偏差已校正。仍只覆盖 K 线缓存里有的退市票，名单窗口外的退市票不在内。"
+      : "股票池是「今天还在交易的股票」，已退市的不在里面：幸存者偏差未校正，所有数字偏乐观。",
     "总市值 100 亿门槛用的是今日快照，不是历史市值；PE/PB 用真实逐日序列，但历史流动性是成交量×收盘价折算。",
     "日度序列是「按天等权超额累加」，不是复利净值；夏普/回撤不能和复利口径直接比。",
     "walk-forward/bootstrap 用日度等权，clusterT/超额用逐笔等权；成交笔数在日子之间不均时两者可能不同向，必须并列看，不许拿一个替代另一个。",

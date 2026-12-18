@@ -104,3 +104,14 @@ test("缺邻点时不编敏感度报告", () => {
   );
   assert.equal(report.sensitivity["value-stop10"], null);
 });
+
+test("2026-12-18：survivorshipAware=true 时 limitations 不许再写「已退市的不在里面」", () => {
+  const good = series(40, 2, (d) => 0.005 + 0.001 * Math.sin(d));
+  const aware = buildEvidenceReport({ good }, { survivorshipAware: true });
+  assert.ok(aware.limitations[0]!.includes("已校正"), "校正过就要说已校正");
+  assert.ok(!aware.limitations.some((l) => l.includes("幸存者偏差未校正")), "不许自相矛盾");
+  assert.ok(!aware.limitations.some((l) => l.includes("已退市的不在里面")), "校正后不能说退市票不在池里");
+
+  const unaware = buildEvidenceReport({ good });
+  assert.ok(unaware.limitations.some((l) => l.includes("幸存者偏差未校正")), "没校正就如实说没校正");
+});

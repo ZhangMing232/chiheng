@@ -125,16 +125,21 @@ async function main() {
   try {
     const { buildEvidenceReport } = await import("@/lib/market/money-path-evidence");
     const { writeJsonAtomic } = await import("@/lib/market/json-file");
+    // 2026-12-18：这一轮回测有没有做幸存者偏差校正，由回测 dump 的 env 如实带过来
+    // （BT_SURVIVORSHIP=1 且退市名单读到了才是 true）。不许默认 true——没校正就是没校正。
+    const survivorshipAware = dump.env?.survivorshipAware === true;
     const report = buildEvidenceReport(dump.trades, {
       at: out.at,
       lookback: out.lookback,
       universe: out.universe,
+      survivorshipAware,
       sensitivityGroups: { "value-stop10": ["value-stop8", "value-stop12"] },
     });
     await writeJsonAtomic(join(DATA, "evidence-report.json"), report);
     console.log(
       `证据报告已落盘：纸面候选 ${report.counts.paperCandidates}/${report.counts.total}，` +
-        `可上真钱 ${report.counts.actionable}（幸存者偏差未校正，后者应为 0）`,
+        `可上真钱 ${report.counts.actionable}` +
+        `${survivorshipAware ? "（幸存者偏差已校正）" : "（幸存者偏差未校正，后者应为 0）"}`,
     );
   } catch (e) {
     // 证据报告是旁路产物，算不出来不能把已经跑成的判决也废掉——但要大声说。

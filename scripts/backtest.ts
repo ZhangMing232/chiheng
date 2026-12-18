@@ -2147,7 +2147,48 @@ async function main() {
   const step = Math.max(1, Math.floor(ids.length / SAMPLE));
   const offset = Number(process.env.BT_OFFSET ?? 0);
   const sample = ids.filter((_, i) => (i + offset) % step === 0).slice(0, SAMPLE);
-  console.log(`股票池 ${ids.length} 只，抽样 ${sample.length} 只\n`);
+
+  // 2026-12-18：幸存者偏差校正（BT_SURVIVORSHIP=1 开启）。
+  // 上面这个池来自「今天还在交易的股票」，已退市的不在里面——回测于是永远买不到
+  // 「后来退市的公司」，而它们恰恰是亏得最惨的一批，所有数字系统性偏乐观。
+  // 名单由 scripts/fetch-delist-list.py 用 baostock 逐日快照差集算出（窗口起点在市、
+  // 终点不在市的 A 股个股）。**默认关**：退市票的 K 线要单独回填，缺数据时开这个开关
+  // 只会让 loadKlines 少抓几只（它们没缓存），所以「开没开」必须能在输出里看出来。
+  let survivorshipAdded = 0;
+  let survivorshipMissing = 0;
+  /** 这一轮是否真的做了幸存者校正（开关开 + 名单读到）。dump 与证据报告都读它。 */
+  let survivorshipAware = false;
+  if (process.env.BT_SURVIVORSHIP === "1") {
+    try {
+      const raw = JSON.parse(await readFile(`${CACHE}/../delist-list.json`, "utf8")) as {
+        windowFrom?: string; windowTo?: string;
+        delisted?: { id: string; lastSeen?: string }[];
+      };
+      const delisted = (raw.delisted ?? []).map((r) => r.id).filter((id) => /^(sh|sz)\d{6}$/.test(id));
+      const inSample = new Set(sample);
+      for (const id of delisted) {
+        if (inSample.has(id)) continue;
+        sample.push(id);
+        survivorshipAdded += 1;
+      }
+      survivorshipAware = true;
+      console.log(
+        `幸存者偏差校正已开启：窗口 ${raw.windowFrom ?? "?"} → ${raw.windowTo ?? "?"} 内消失 ${delisted.length} 只，` +
+          `追加 ${survivorshipAdded} 只到样本（它们需要 data/backtest/kline/<id>.json 有缓存，见 scripts/fetch-delist-list.py）\n`,
+      );
+    } catch (e) {
+      console.error(
+        `BT_SURVIVORSHIP=1 但读不到 ${CACHE}/../delist-list.json（${(e as Error).message}）——` +
+          `本次仍按「只有今日在市股票」跑，幸存者偏差**未**校正。先生成名单：python3 scripts/fetch-delist-list.py\n`,
+      );
+      survivorshipMissing = 1;
+    }
+  }
+  console.log(
+    `股票池 ${ids.length} 只，抽样 ${sample.length} 只` +
+      `${survivorshipAdded > 0 ? `（含幸存者校正追加 ${survivorshipAdded} 只）` : ""}` +
+      `${process.env.BT_SURVIVORSHIP === "1" && survivorshipMissing ? "（幸存者校正未生效：缺名单）" : ""}\n`,
+  );
 
   // 指数先抓：一身三职——① 窗口脊（下面的 dates）② 缓存保鲜的尺子 ③ 基准。
   // 以前 klines 取完才抓指数，② 这把尺子根本用不上。
@@ -3575,6 +3616,10 @@ async function main() {
             stop: process.env.BT_RSTOP ?? null,
             target: process.env.BT_RTARGET ?? null,
             experiment: process.env.BT_REBOUND_EXP === "1",
+            // 2026-12-18：这一轮样本有没有做幸存者偏差校正（BT_SURVIVORSHIP=1 且名单读到了）。
+            // 证据报告靠它决定 survivorshipAware——不许默认 true。
+            survivorshipAware: survivorshipAware,
+            survivorshipAdded,
           },
           trades: results,
         }),
