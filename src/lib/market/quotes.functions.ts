@@ -1160,7 +1160,11 @@ export const getLossAttribution = createServerFn({ method: "GET" }).handler(asyn
     exitKind?: "intraday" | "daily";
   };
   const book = await readUserBook<{ trades?: BookTrade[] }>(OWNER_ID).catch(() => null);
-  const trades = (book?.days ?? []).flatMap((day) => day.trades ?? []);
+  // 2026-12-18 修（要求2）：排除基因组纸面单（strategyId）与前瞻腿，真实亏损归因不混研究样本。
+  const trades = (book?.days ?? []).flatMap((day) => day.trades ?? []).filter((t) => {
+    const x = t as BookTrade & { strategyId?: string | null };
+    return !x.strategyId && x.variant !== "foresight";
+  });
   const attribs = trades.map((t) => attributeTradeLoss(t)).filter((x): x is NonNullable<typeof x> => x != null);
   return {
     summary: summarizeTradeLosses(attribs),
