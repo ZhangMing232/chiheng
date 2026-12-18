@@ -28,4 +28,17 @@ test("预算满时无新仓说明单列预算闸（任务书 009）", () => {
   const src = readFileSync("scripts/push-no-open.ts", "utf8");
   assert.match(src, /formatBudgetNotice/, "push-no-open 必须接预算提示");
   assert.match(src, /budgetLine/, "预算提示要传进 formatNoOpenNotice");
+  assert.match(src, /countOpenSince/, "预算仓位数必须沿用跟单口径，排除 startedAt 之前的历史样本工厂仓");
+  assert.doesNotMatch(src, /budgetStatusOf\(b, held\.size\)/, "不能用全量 held.size 造成预算口径漂移");
+});
+
+test("今日新仓挡和成交数使用统一跟单口径，跳过纸面仓与前瞻观察", () => {
+  assert.match(src, /countFollowTrades\(book\.days \?\? \[\], day, "any"\)/, "无新仓挡按当天跟单账户全部交易计数");
+  assert.match(src, /countFollowTrades\(book\.days \?\? \[\], day, "closed"\)/, "成交数按当天已结跟单账户交易计数");
+});
+
+test("账本读失败时不把未知误报成零成交/无新仓", () => {
+  assert.match(src, /账本读不到，跳过本次推送并留给调度器重试/);
+  assert.match(src, /process\.exitCode = 1;\s*return;/);
+  assert.doesNotMatch(src, /let filled = 0|let todayOpened = 0/);
 });

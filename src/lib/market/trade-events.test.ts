@@ -56,9 +56,21 @@ test("同一事件只报一次：stamp 里已有的键不再进 pending", () => 
   assert.equal(pending.length, 0, "已报过的卖出不该再报");
 });
 
-test("去重键严格是 ${开仓日}|${trade.id}", () => {
+test("新去重键包含交易身份字段，且兼容旧 ${开仓日}|${trade.id} stamp", () => {
   const { pending } = collectPendingExits(days, new Set(), "2026-12-14", false);
-  assert.equal(pending[0]!.key, "2026-12-10|a");
+  assert.equal(pending[0]!.key, "2026-12-10|a|000001|value||base");
+  const legacy = collectPendingExits(days, new Set(["2026-12-10|a"]), "2026-12-14", false);
+  assert.equal(legacy.pending.length, 0);
+});
+
+test("同日同 trade.id 的不同策略变体各自推送", () => {
+  const d: EventDay[] = [{ date: "2026-12-17", trades: [
+    T({ id: "same", code: "688048", name: "长光华芯", entry: 142, exit: null, style: "rebound", variant: "base" }),
+    T({ id: "same", code: "688048", name: "长光华芯", entry: 142, exit: null, style: "rebound", variant: "rebound-hold12" }),
+  ] }];
+  const { pending } = collectPendingOpens(d, new Set(), "2026-12-17", false);
+  assert.equal(pending.length, 2);
+  assert.notEqual(pending[0]!.key, pending[1]!.key);
 });
 
 test("首次上线：今天之前已结算的记为已推（seeded），今天结算的补报", () => {
@@ -67,8 +79,8 @@ test("首次上线：今天之前已结算的记为已推（seeded），今天�
     { date: "2026-12-14", trades: [T({ id: "today", name: "今天卖", entry: 10, exit: 11, exitDate: "2026-12-14" })] },
   ];
   const { pending, seeded } = collectPendingExits(d, new Set(), "2026-12-14", true);
-  assert.ok(seeded.has("2026-12-01|old"), "历史卖出进 seeded，不轰炸");
-  assert.ok(!seeded.has("2026-12-14|today"), "今天的补报");
+  assert.ok(seeded.has("2026-12-01|old|000001|value||base"), "历史卖出进 seeded，不轰炸");
+  assert.ok(!seeded.has("2026-12-14|today|000001|value||base"), "今天的补报");
   assert.equal(pending.length, 1);
   assert.equal(pending[0]!.trade.id, "today");
 });
@@ -126,8 +138,19 @@ test("单只/批量开仓文案", () => {
   assert.match(s.body, /开仓日 2026-12-14/);
 
   const batch = formatOpensBatch([one, { day: "2026-12-14", trade: T({ id: "m", name: "另一只", entry: 20, exit: null }), key: "m" }]);
-  assert.match(batch.title, /赤轨开仓 · 2 笔/);
+  assert.match(batch.title, /赤轨开仓 · 新票、另一只/);
   assert.equal(batch.body.split("\n").filter((l) => l.startsWith("🟢")).length, 2);
+});
+
+test("批量标题优先点出挑战者/深扫名称，长光华芯不会被笔数隐藏", () => {
+  const items = [
+    { day: "2026-12-17", trade: T({ id: "plain", name: "普通票", entry: 10, exit: null }), key: "plain" },
+    { day: "2026-12-17", trade: T({ id: "688048", code: "688048", name: "长光华芯", entry: 142.02, exit: null, variant: "rebound-hold12" }), key: "688048" },
+    { day: "2026-12-17", trade: T({ id: "deep", name: "深扫票", entry: 20, exit: null, deepScan: true }), key: "deep" },
+  ];
+  const { title } = formatOpensBatch(items);
+  assert.match(title, /长光华芯/);
+  assert.match(title, /深扫票/);
 });
 
 test("2026-12-16：开仓文案带跟单标记 + 变体中文名；老调用（只传前两参）行为不变", () => {

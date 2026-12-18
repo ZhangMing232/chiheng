@@ -37,6 +37,9 @@ export function computeClosedStats(days: EventDay[]): Record<string, ClosedStat>
   for (const d of days) {
     for (const t of d.trades) {
       if (t.exit == null || !(t.entry > 0)) continue; // 浮仓 / 脏数据不算
+      // 研究仓（strategyId）和前瞻观察腿（variant=foresight）不属于跟单账户，
+      // 不能进“重点跟/别跟”的战绩样本。
+      if (t.strategyId || t.variant === "foresight") continue;
       const key = strategyKey(t);
       const a = (acc[key] ??= { n: 0, wins: 0, avgPct: 0 });
       const net = (t.exit / t.entry - 1) * 100 - ROUND_TRIP_PCT;
@@ -122,14 +125,11 @@ export function tagForStrategyLabel(label: string, days: EventDay[]): FollowTag 
     "题材补涨": ["relay"],
   };
   const prefix = Object.entries(keyHints).find(([k]) => label.includes(k))?.[1] ?? [];
-  const merged: ClosedStat = { n: 0, wins: 0, avgPct: 0 };
-  for (const [key, s] of Object.entries(stats)) {
-    if (!prefix.some((p) => key === p || key.startsWith(`${p}/`))) continue;
-    merged.n += s.n;
-    merged.wins += s.wins;
-    merged.avgPct += s.avgPct * s.n;
-  }
-  if (merged.n > 0) merged.avgPct /= merged.n;
+  // 2026-12-18 修（要求2）：只取母策略自己的战绩，不把它的变体（value/*）合并进来。
+  // 挂单信号的中文标签（「低估值」）指的就是母策略本身；把变体成绩并进来会
+  // 稀释/放大母体战绩，等于混用了两者的样本。变体有各自的精确标记路径（followTagOf）。
+  const key = prefix.find((p) => stats[p] != null);
+  const merged: ClosedStat = key ? { ...stats[key] } : { n: 0, wins: 0, avgPct: 0 };
   if (merged.n < MIN_FOLLOW_SAMPLES) {
     const isBase = label.includes("低估值") || label.includes("绝望底仓");
     return isBase ? { text: "底仓·别追", tone: "base" } : { text: `样本少·观察(${merged.n}笔)`, tone: "observe" };

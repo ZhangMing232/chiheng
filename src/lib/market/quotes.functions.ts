@@ -1641,12 +1641,14 @@ export const getStrategyPerf = createServerFn({ method: "GET" }).handler(async (
     const { buildLifecycle } = await import("./strategy-lifecycle");
     const { runningStrategyIds } = await import("./running-strategy-ids");
     const { readUserBook } = await import("./book-file");
+    const { readGenome } = await import("./strategy-genome");
     const { rowReturn } = await import("./positions");
     const { requireUserId } = await import("@/lib/auth/verify.server");
 
     // 与 getServerJournal 同口径：读当前登录用户的账本，不是硬编码 dev-user。
     const userId = await requireUserId();
     const book = await readUserBook<{ date: string; trades: unknown[] }>(userId);
+    const genome = await readGenome().catch(() => ({ list: [] }));
     let variants: { id: string; style: string; name?: string; status?: string; holdDays?: number; stopPct?: number; targetPct?: number }[] = [];
     try {
       variants = JSON.parse(await readFile(dataPath("data", "challengers.json"), "utf8")).list ?? [];
@@ -1658,15 +1660,15 @@ export const getStrategyPerf = createServerFn({ method: "GET" }).handler(async (
 
     const days = book.days as never;
     const board = buildStrategyBoard(days, variants, rowReturn);
-    const lifecycle = buildLifecycle(days, variants, gates);
+    const lifecycle = buildLifecycle(days, variants, gates, 5, genome.list);
 
     // 近 5 个交易日各策略开了几笔——「在跑」的唯一判据（账本实测，不信配置）。
     const sorted = [...(book.days ?? [])].sort((a, b) => a.date.localeCompare(b.date));
     const recentIds = runningStrategyIds(book.days as never);
     const recentBy = new Map<string, number>();
     for (const d of sorted.slice(-5)) {
-      for (const t of d.trades as { style?: string; variant?: string | null }[]) {
-        const id = t.variant || t.style || "未标";
+      for (const t of d.trades as { style?: string; variant?: string | null; strategyId?: string }[]) {
+        const id = t.strategyId || t.variant || t.style || "未标";
         if (recentIds.has(id)) recentBy.set(id, (recentBy.get(id) ?? 0) + 1);
       }
     }

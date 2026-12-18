@@ -26,6 +26,8 @@ export type EventTrade = {
   exitKind?: "intraday" | "daily";
   style?: string;
   variant?: string;
+  /** 纸面策略/基因组实验的版本身份；有它就不是用户跟单账户的成交。 */
+  strategyId?: string | null;
   deepScan?: boolean;
   /** 买入说明（前瞻腿专用）。 */
   note?: string;
@@ -36,7 +38,22 @@ export type EventDay = { date: string; trades: EventTrade[] };
 export type PendingOpen = { day: string; trade: EventTrade; key: string };
 export type PendingExit = { day: string; trade: EventTrade; key: string };
 
-const keyOf = (day: string, id: string) => `${day}|${id}`;
+/** 批量通知标题优先显示挑战者/深扫票名，避免重要开仓被「N 笔」隐藏。 */
+export function formatOpensBatchTitle(items: PendingOpen[], maxNames = 2): string {
+  if (items.length === 0) return "赤轨开仓";
+  const prioritized = [
+    ...items.filter(({ trade }) => Boolean(trade.variant || trade.deepScan)),
+    ...items.filter(({ trade }) => !trade.variant && !trade.deepScan),
+  ];
+  const names = prioritized.slice(0, maxNames).map(({ trade }) => trade.name);
+  const shown = names.join("、");
+  const more = items.length > names.length ? `等${items.length}笔` : "";
+  return `赤轨开仓 · ${shown}${more}`;
+}
+
+const legacyKeyOf = (day: string, id: string) => `${day}|${id}`;
+const keyOf = (day: string, trade: EventTrade) =>
+  `${day}|${trade.id}|${trade.code ?? ""}|${trade.style ?? ""}|${trade.variant ?? ""}|${trade.deepScan ? "deep" : "base"}`;
 
 /**
  * 扫出未推送的开仓事件。
@@ -54,7 +71,7 @@ export function collectPendingOpens(
     for (const d of days) {
       if (d.date >= today) continue; // 今天的照报
       for (const t of d.trades) {
-        if (t.exit == null) seeded.add(keyOf(d.date, t.id));
+        if (t.exit == null) seeded.add(keyOf(d.date, t));
       }
     }
   }
@@ -62,8 +79,8 @@ export function collectPendingOpens(
   for (const d of days) {
     for (const t of d.trades) {
       if (t.exit != null) continue; // 还在持仓 = 开仓事件
-      const key = keyOf(d.date, t.id);
-      if (sent.has(key) || seeded.has(key)) continue;
+      const key = keyOf(d.date, t);
+      if (sent.has(key) || sent.has(legacyKeyOf(d.date, t.id)) || seeded.has(key)) continue;
       pending.push({ day: d.date, trade: t, key });
     }
   }
@@ -91,7 +108,7 @@ export function collectPendingExits(
         if (t.exit == null) continue;
         // 结算日早于今天的才算历史存量；今天结算的照报。
         if ((t.exitDate ?? d.date) >= today) continue;
-        seeded.add(keyOf(d.date, t.id));
+        seeded.add(keyOf(d.date, t));
       }
     }
   }
@@ -99,8 +116,8 @@ export function collectPendingExits(
   for (const d of days) {
     for (const t of d.trades) {
       if (t.exit == null) continue; // 未平仓不是卖出事件
-      const key = keyOf(d.date, t.id);
-      if (sent.has(key) || seeded.has(key)) continue;
+      const key = keyOf(d.date, t);
+      if (sent.has(key) || sent.has(legacyKeyOf(d.date, t.id)) || seeded.has(key)) continue;
       pending.push({ day: d.date, trade: t, key });
     }
   }
@@ -174,7 +191,7 @@ export function formatOpensBatch(
     const tag = advise?.(t);
     return `🟢 ${t.name} ${t.code ?? ""} @ ${t.entry} · ${label}${tag ? ` · [${tag}]` : ""} · 开仓日 ${day}`;
   });
-  return { title: `赤轨开仓 · ${items.length} 笔`, body: lines.join("\n") };
+  return { title: formatOpensBatchTitle(items), body: lines.join("\n") };
 }
 
 /** 单只卖出文案：什么时候、什么价、买了/卖了什么、原因、盈亏、结算日。 */

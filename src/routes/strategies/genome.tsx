@@ -57,6 +57,13 @@ const STATUS_META: Record<string, { label: string; tone: "brand" | "up" | "down"
   tombstone: { label: "墓碑", tone: "muted" },
 };
 
+const PAPER_STATUS_META: Record<string, { label: string; tone: "brand" | "up" | "down" | "warn" | "muted" }> = {
+  queued: { label: "等待名额", tone: "brand" },
+  running: { label: "纸面验证中", tone: "warn" },
+  qualified: { label: "纸面验证通过", tone: "up" },
+  rejected: { label: "纸面验证未过", tone: "down" },
+};
+
 function GenomePage() {
   const { candidates, strategyVerdicts, evidence } = useLoaderData({ from: "/strategies/genome" });
   const judged = candidates.filter((c) => c.verdict != null).length;
@@ -337,6 +344,64 @@ function CandidateCard({ c }: { c: GenomeCandidate }) {
             </div>
           </div>
           <p className="mt-1.5 text-[12px] text-muted">{v.reason}</p>
+        </div>
+      ) : null}
+
+      {c.status === "promoted" || c.paperStatus ? (
+        <div className="mt-2 rounded-lg border border-brand/30 bg-surface-2 px-2.5 py-2">
+          <div className="flex flex-wrap items-center gap-2 text-[12px] font-medium">
+            <FlaskConical size={12} className="text-brand" />
+            <span>独立纸面验证</span>
+            {c.paperStatus ? (
+              <Tag tone={PAPER_STATUS_META[c.paperStatus]?.tone ?? "muted"}>
+                {c.paperStatus === "queued" && c.paperStartedAt
+                  ? "暂停新开·旧仓继续结算（如有）"
+                  : PAPER_STATUS_META[c.paperStatus]?.label ?? c.paperStatus}
+              </Tag>
+            ) : (
+              <Tag tone="brand">等待进入纸面队列</Tag>
+            )}
+            {c.paperStartedAt ? (
+              <span className="ml-auto text-muted">
+                {c.paperResumedAt ? `本轮恢复于 ${c.paperResumedAt.slice(0, 10)}` : `开始于 ${c.paperStartedAt.slice(0, 10)}`}
+              </span>
+            ) : null}
+          </div>
+          {c.paperVerdict ? (
+            <>
+              <div className="mt-1.5 grid grid-cols-2 gap-x-4 gap-y-1 text-[12px] sm:grid-cols-4">
+                <div>
+                  <span className="text-muted">扣费后平均收益 </span>
+                  <span className={`tabular-nums ${c.paperVerdict.avgRetPct == null ? "text-muted" : c.paperVerdict.avgRetPct > 0 ? "text-up" : "text-down"}`}>
+                    {c.paperVerdict.avgRetPct == null ? "—" : `${c.paperVerdict.avgRetPct >= 0 ? "+" : ""}${c.paperVerdict.avgRetPct.toFixed(2)}%`}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-muted">胜率 </span>
+                  <span className="tabular-nums">{c.paperVerdict.winRate == null ? "—" : `${(c.paperVerdict.winRate * 100).toFixed(1)}%`}</span>
+                </div>
+                <div>
+                  <span className="text-muted">跑赢沪深300 </span>
+                  <span className="tabular-nums">{c.paperVerdict.beatRate == null ? "—" : `${(c.paperVerdict.beatRate * 100).toFixed(1)}%`}</span>
+                </div>
+                <div>
+                  <span className="text-muted">相对超额 </span>
+                  <span className={`tabular-nums ${c.paperVerdict.excessPp == null ? "text-muted" : c.paperVerdict.excessPp > 0 ? "text-up" : "text-down"}`}>
+                    {c.paperVerdict.excessPp == null ? "—" : `${c.paperVerdict.excessPp >= 0 ? "+" : ""}${c.paperVerdict.excessPp.toFixed(2)}pp`}
+                  </span>
+                </div>
+                <div><span className="text-muted">有效平仓 </span><span className="tabular-nums">{c.paperVerdict.trades} 笔 / {c.paperVerdict.exitDays ?? 0} 天</span></div>
+                <div><span className="text-muted">聚类 t </span><span className="tabular-nums">{c.paperVerdict.clusteredT == null ? "—" : c.paperVerdict.clusteredT.toFixed(2)}</span></div>
+                <div><span className="text-muted">前后半段 </span><span>{c.paperVerdict.halvesSameSign == null ? "没算" : c.paperVerdict.halvesSameSign ? "同向" : "翻脸"}</span></div>
+              </div>
+              <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
+                盈利看扣费后平均收益是否大于 0；跑赢基准看相对沪深300的笔数比例；超额是平均收益减去同期基准收益。三者含义不同。基准按开仓日与平仓日收盘价计算，股票可能盘中成交，开仓时点存在近似。
+              </p>
+              <p className="mt-1 text-[12px] text-muted">{c.paperVerdict.reason}</p>
+            </>
+          ) : (
+            <p className="mt-1.5 text-[11px] text-muted">纸面样本尚未形成有效平仓判决。此阶段只记录观察结果，不代表实盘或跟单许可。</p>
+          )}
         </div>
       ) : null}
 

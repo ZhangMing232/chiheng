@@ -13,6 +13,10 @@ import {
   isNearTwin,
   parseGenomeProposals,
   fusionFallback,
+  assignGenomeIdentity,
+  strategyFingerprint,
+  familyIdFromSeededFactors,
+  genomeFamilyIdOf,
   type GenomeCandidate,
   type GenomeContext,
 } from "@/lib/market/strategy-genome";
@@ -42,6 +46,186 @@ function candidate(over: Partial<GenomeCandidate> = {}): GenomeCandidate {
     source: over.source ?? "ai",
   } as GenomeCandidate;
 }
+
+test("策略指纹由规则决定，改名不产生新版本，交易参数变化会变", () => {
+  const base = spec();
+  assert.equal(strategyFingerprint(base), strategyFingerprint({ ...base, name: "另一个名字" }));
+  assert.notEqual(strategyFingerprint(base), strategyFingerprint({ ...base, holdDays: 9 }));
+});
+
+test("策略指纹包含规范化因子来源；同 spec 不同因子组合是独立版本", () => {
+  const base = spec();
+  assert.equal(
+    strategyFingerprint({ ...base, seededFactors: { factorIds: ["f_b", "f_a", "f_a"] } }),
+    strategyFingerprint({ ...base, seededFactors: { factorIds: ["f_a", "f_b"] } }),
+  );
+  assert.notEqual(
+    strategyFingerprint({ ...base, seededFactors: { factorIds: ["f_a"] } }),
+    strategyFingerprint({ ...base, seededFactors: { factorIds: ["f_b"] } }),
+  );
+});
+
+test("parseGenomeProposals：同 spec 不同因子来源分别保留；同来源仍去重", () => {
+  const proposal = (id: string, seededFrom: string[]) => ({
+    id,
+    name: id,
+    select: ["pe <= 18"],
+    rankBy: "40 - pe",
+    pricing: { shape: "spot" },
+    holdDays: 8,
+    stopPct: 8,
+    targetPct: 20,
+    rationale: "同一规则来自不同因子组合，必须分别统计策略身份",
+    seededFrom,
+  });
+  const { accepted, rejected } = parseGenomeProposals(
+    JSON.stringify([proposal("factor_a", ["f_a"]), proposal("factor_b", ["f_b"]), proposal("factor_a_dup", ["f_a"])]),
+    [],
+    [],
+    ["f_a", "f_b"],
+  );
+  assert.deepEqual(accepted.map((p) => p.id), ["factor_a", "factor_b"]);
+  assert.equal(rejected.length, 1);
+  assert.match(rejected[0]!.reason, /完全相同/);
+});
+
+test("parseGenomeProposals：fusion 组合的跨因子近亲不能靠来源不同放行", () => {
+  const base = (id: string, factor: string) => ({
+    id,
+    name: id,
+    select: ["pe <= 18"],
+    rankBy: "40 - pe",
+    pricing: { shape: "spot" },
+    holdDays: 8,
+    stopPct: 8,
+    targetPct: 20,
+    rationale: "组合候选必须经过规则级近亲筛选，不能只靠因子来源绕过",
+    seededFrom: [factor],
+    seededFromHow: "fusion",
+  });
+  const { accepted, rejected } = parseGenomeProposals(
+    JSON.stringify([base("fusion_a", "f_a"), base("fusion_b", "f_b")]),
+    [],
+    [],
+    ["f_a", "f_b"],
+  );
+  assert.equal(accepted.length, 1);
+  assert.equal(rejected.length, 1);
+  assert.match(rejected[0]!.reason, /近亲/);
+});
+
+test("parseGenomeProposals：fusion 组合扩展新增签名 token 可过，冗余挂因子仍拒", () => {
+  const single = {
+    id: "fusion_single",
+    name: "fusion single",
+    select: ["pe <= 18", "pb <= 2"],
+    rankBy: "40 - pe",
+    pricing: { shape: "spot" },
+    holdDays: 8,
+    stopPct: 8,
+    targetPct: 20,
+    rationale: "单因子基础规则，作为组合扩展的基线",
+    seededFrom: ["f_a"],
+    seededFromHow: "fusion",
+  };
+  const expanded = {
+    ...single,
+    id: "fusion_expanded",
+    select: ["pe <= 18", "pb <= 2", "d20 > 0"],
+    rankBy: "(40 - pe) + (d20)",
+    rationale: "在单因子基础上增加新条件与排序变量，属于真正扩展",
+    seededFrom: ["f_a", "f_b"],
+  };
+  const redundant = {
+    ...single,
+    id: "fusion_redundant",
+    rationale: "规则完全相同，只多挂一个因子 id，必须被拒绝",
+    seededFrom: ["f_a", "f_b"],
+  };
+  const { accepted, rejected } = parseGenomeProposals(
+    JSON.stringify([single, expanded, redundant]),
+    [],
+    [],
+    ["f_a", "f_b"],
+  );
+  assert.deepEqual(accepted.map((p) => p.id), ["fusion_single", "fusion_expanded"]);
+  assert.equal(rejected.length, 1);
+  assert.match(rejected[0]!.reason, /近亲|完全相同/);
+});
+
+test("parseGenomeProposals：已提供因子集合时拒绝未知 seededFrom", () => {
+  const raw = JSON.stringify([{
+    id: "unknown_seed",
+    name: "Unknown seed",
+    select: ["pe <= 18"],
+    rankBy: "40 - pe",
+    pricing: { shape: "spot" },
+    holdDays: 8,
+    stopPct: 8,
+    targetPct: 20,
+    rationale: "声明了本轮不存在的因子来源，应该被拒绝",
+    seededFrom: ["made_up_factor"],
+  }]);
+  const { accepted, rejected } = parseGenomeProposals(raw, [], [], ["f_a"]);
+  assert.equal(accepted.length, 0);
+  assert.equal(rejected.length, 1);
+  assert.match(rejected[0]!.reason, /未知因子/);
+});
+
+test("因子来源顺序不影响策略家族身份；同源网格版本 revision 独立递增", () => {
+  assert.equal(familyIdFromSeededFactors(["f_b", "f_a", "f_a"]), "factor:f_a+f_b");
+  assert.equal(familyIdFromSeededFactors(["f_a", "f_b"]), "factor:f_a+f_b");
+  const firstProposal = { ...spec({ id: "grid_one" }), seededFrom: ["largecap_shrink_days"], rationale: "网格一" };
+  const firstIdentity = assignGenomeIdentity([], firstProposal);
+  const first = {
+    ...firstProposal,
+    ...firstIdentity,
+    seededFactors: { factorIds: firstProposal.seededFrom, factorNames: ["大市值缩量活跃"], how: "fusion" as const },
+    status: "proposed" as const,
+    since: "2026-12-17",
+    source: "manual" as const,
+  } as GenomeCandidate;
+  const secondProposal = { ...spec({ id: "grid_two", holdDays: 9 }), seededFrom: ["largecap_shrink_days"], rationale: "网格二" };
+  const secondIdentity = assignGenomeIdentity([first], secondProposal);
+  assert.equal(firstIdentity.familyId, "factor:largecap_shrink_days");
+  assert.equal(secondIdentity.familyId, firstIdentity.familyId);
+  assert.equal(firstIdentity.revision, 1);
+  assert.equal(secondIdentity.revision, 2);
+
+  const legacy = candidate({ id: "legacy-grid", seededFactors: { factorIds: ["largecap_shrink_days"], factorNames: [], how: "fusion" } });
+  assert.equal(genomeFamilyIdOf(legacy), firstIdentity.familyId, "旧候选即使没有 familyId 也能从来源因子归组");
+
+  const oldGrid = {
+    ...candidate({ id: "grid-f50-t1-d0-c1", name: "大市值低换手 阈值 f50 t1 d0 c-1" }),
+    rationale: "组合搜索（2026-12-15）：大市值低换手活跃的阈值网格 f50/t1/d0/c-1。",
+  };
+  assert.equal(genomeFamilyIdOf(oldGrid), firstIdentity.familyId, "能从旧网格明确的来源描述归回因子家族");
+  assert.equal(
+    genomeFamilyIdOf(candidate({ id: "grid-f50-t1-d0-c1", name: "其他阈值候选" })),
+    "grid-f50-t1-d0-c1",
+    "只凭 grid id 不猜家族",
+  );
+});
+
+test("同一家族兄弟版本递增 revision，父版本成绩与淘汰状态不继承", () => {
+  const parent = candidate({
+    id: "parent",
+    status: "rejected",
+    familyId: "family-a",
+    revision: 3,
+    verdict: { at: "2026-12-01", trades: 40, excessPp: -1, clusteredT: -2.2, halvesSameSign: true, reason: "亏损" },
+  });
+  const proposal1 = { ...spec({ id: "child_one", holdDays: 9 }), parentId: parent.id, rationale: "迭代一" };
+  const identity1 = assignGenomeIdentity([parent], proposal1);
+  const first = { ...proposal1, ...identity1, status: "proposed" as const, since: "2026-12-17", source: "ai" as const } as GenomeCandidate;
+  const proposal2 = { ...spec({ id: "child_two", holdDays: 10 }), parentId: parent.id, rationale: "迭代二" };
+  const identity2 = assignGenomeIdentity([parent, first], proposal2);
+  assert.equal(identity1.familyId, "family-a");
+  assert.equal(identity1.revision, 4);
+  assert.equal(identity2.revision, 5);
+  assert.equal(first.status, "proposed");
+  assert.equal(first.verdict, undefined);
+});
 
 // ── 因子→策略融合 ──────────────────────────────────────────────
 
@@ -114,6 +298,79 @@ test("parseGenomeProposals：选股逻辑和已有 spec 近亲的提案直接拒
   assert.equal(accepted[0].id, "cc");
   assert.equal(rejected.length, 1, "B 因近亲被拒");
   assert.match(rejected[0].reason, /近亲/);
+});
+
+test("parseGenomeProposals：同一批近亲候选互相去重", () => {
+  const raw = JSON.stringify([
+    { id: "aa", name: "SpecA", select: ["pe <= 18"], rankBy: "40 - pe", pricing: { shape: "spot" }, holdDays: 8, stopPct: 8, targetPct: 20, rationale: "第一份估值规则候选说明" },
+    { id: "bb", name: "SpecB", select: ["pe <= 22"], rankBy: "50 - pe", pricing: { shape: "spot" }, holdDays: 8, stopPct: 8, targetPct: 20, rationale: "第二份只是阈值变化的近亲候选" },
+  ]);
+  const { accepted, rejected } = parseGenomeProposals(raw, []);
+  assert.equal(accepted.length, 1);
+  assert.equal(rejected.length, 1);
+  assert.match(rejected[0]!.reason, /近亲/);
+});
+
+test("parseGenomeProposals：parentId 不能借用无关父版本绕过近亲检查", () => {
+  const existing = [
+    candidate({ id: "a", select: ["pe <= 18"], rankBy: "40 - pe" }),
+    candidate({ id: "b", select: ["pb < 2"], rankBy: "pb" }),
+  ];
+  const raw = JSON.stringify([
+    { id: "child", name: "Child", parentId: "b", select: ["pe <= 22"], rankBy: "50 - pe", pricing: { shape: "spot" }, holdDays: 8, stopPct: 8, targetPct: 20, rationale: "错误地借用无关父版本绕过近亲检查" },
+  ]);
+  const { accepted, rejected } = parseGenomeProposals(raw, existing);
+  assert.equal(accepted.length, 0);
+  assert.equal(rejected.length, 1);
+  assert.match(rejected[0]!.reason, /近亲/);
+});
+
+test("parseGenomeProposals：任一选股条件无效时拒绝整条提案", () => {
+  const existing = [candidate({ id: "parent", select: ["pe <= 18"], rankBy: "40 - pe" })];
+  const raw = JSON.stringify([
+    {
+      id: "bad_expr",
+      name: "Bad expression",
+      parentId: "parent",
+      select: ["pb >>> 2"],
+      rankBy: "40 - pe",
+      pricing: { shape: "spot" },
+      holdDays: 8,
+      stopPct: 8,
+      targetPct: 20,
+      rationale: "这条提案包含无法编译的选股条件，整条都应该拒绝",
+    },
+    {
+      id: "bad_type",
+      name: "Bad condition type",
+      parentId: "parent",
+      select: [null],
+      rankBy: "40 - pe",
+      pricing: { shape: "spot" },
+      holdDays: 8,
+      stopPct: 8,
+      targetPct: 20,
+      rationale: "选股条件不是字符串时，也应该拒绝整条提案",
+    },
+    {
+      id: "valid_after_bad",
+      name: "Valid child",
+      parentId: "parent",
+      select: ["pe <= 16"],
+      rankBy: "40 - pe",
+      pricing: { shape: "spot" },
+      holdDays: 8,
+      stopPct: 8,
+      targetPct: 20,
+      rationale: "前面的非法提案不能阻止后续合法父版本迭代进入候选队列",
+    },
+  ]);
+
+  const { accepted, rejected } = parseGenomeProposals(raw, existing);
+  assert.deepEqual(accepted.map((proposal) => proposal.id), ["valid_after_bad"]);
+  assert.equal(rejected.length, 2);
+  assert.match(rejected[0]!.reason, /选股条件不过编译/);
+  assert.match(rejected[1]!.reason, /选股条件不过编译/);
 });
 
 test("可判性闸：用回测取不到的变量（inflow/ytd）的提案直接拒，并告诉它能用什么", () => {

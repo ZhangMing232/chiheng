@@ -43,6 +43,13 @@ export type BudgetStatus = {
   blockReason: string | null;
 };
 
+/** 严格校验 YYYY-MM-DD 是否真实存在，避免字符串日期排序把仓位全部截掉。 */
+export function isCalendarDate(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
 /** 从磁盘读预算配置。缺文件 / 读不到 / 格式不合法 → null（= 不限预算）。 */
 export async function readCapitalBudget(dataDir?: string): Promise<CapitalBudget | null> {
   const p = join(dataDir ?? process.env.CHIHENG_DATA_DIR ?? join(process.cwd(), "data"), "capital-budget.json");
@@ -55,8 +62,7 @@ export async function readCapitalBudget(dataDir?: string): Promise<CapitalBudget
     if (!Number.isFinite(total) || total <= 0) return null;
     if (!Number.isFinite(per) || per <= 0) return null;
     if (!Number.isFinite(max) || max < 1) return null;
-    const startedAt =
-      typeof raw.startedAt === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.startedAt) ? raw.startedAt : undefined;
+    const startedAt = isCalendarDate(raw.startedAt) ? raw.startedAt : undefined;
     return {
       totalCapital: total,
       perTrade: per,

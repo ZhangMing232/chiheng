@@ -74,10 +74,11 @@ test("005-② 同数时无 drift（钉住'永远同数'）", () => {
 });
 
 // ④ deepScan 分类唯一权威
-test("005-④ channelOf 是唯一分类： foresight / deepScan / variant / 原版", () => {
+test("005-④ channelOf 是唯一分类：纸面实验 / foresight / deepScan / variant / 原版", () => {
+  assert.equal(channelOf({ strategyId: "genome_v2", variant: null }), "纸面实验");
   assert.equal(channelOf({ variant: "foresight" }), "前瞻");
   assert.equal(channelOf({ variant: "value-stop10", deepScan: true }), "深扫", "deepScan 优先于 variant");
   assert.equal(channelOf({ variant: "value-stop10" }), "挑战者");
   assert.equal(channelOf({}), "现役");
-  assert.deepEqual(CHANNEL_ORDER, ["现役", "挑战者", "深扫", "前瞻"]);
+  assert.deepEqual(CHANNEL_ORDER, ["现役", "挑战者", "深扫", "前瞻", "纸面实验"]);
 });

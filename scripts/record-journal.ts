@@ -16,7 +16,7 @@
 
 // 交易时段里，现价打到这只股票的买入价才记入。买入价写下后不再改。
 // 之后碰到卖出价或止损价就结算；同一天两边都碰到按止损。否则等第 8 个交易日收盘。
-import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { openSync } from "node:fs";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { homedir } from "node:os";
@@ -28,6 +28,7 @@ import {
   collectPendingExits,
   formatOpen,
   formatOpensBatch,
+  formatOpensBatchTitle,
   formatExit,
   formatExitsBatch,
   type EventDay,
@@ -52,18 +53,18 @@ import {
 import { appendChallengerVerdicts, attributeChallengerVerdict } from "../src/lib/market/loss-attrib.ts";
 import { appendGateLog } from "../src/lib/market/gate-log.ts";
 import { readCapitalBudget, budgetStatusOf, type BudgetStatus } from "../src/lib/market/capital-budget.ts";
-import { countOpenSince, formatFollowOrderLine, sizeFollowOrder } from "../src/lib/market/follow-plan.ts";
+import { countOpenSince, formatFollowOrderLine, isFollowAccountTrade, sizeFollowOrder } from "../src/lib/market/follow-plan.ts";
 import { appendSignals } from "../src/lib/market/signal-log.ts";
 import { readRules } from "../src/lib/market/rules-file.ts";
 import { readPrefs } from "../src/lib/market/prefs-file.ts";
 import { matchPrefs } from "../src/lib/market/prefs.ts";
 import { loadIndices, loadKline, loadUniverse } from "../src/lib/market/quotes.functions.ts";
 import { HOLD_SESSIONS, limitTag, planExit } from "../src/lib/market/model.ts";
-import { ACTIVE_STYLES, DEEP_SCAN_TOP, deepScanChallengerBuy, holdOf, STYLES, styleOf, takeBuys, takeChallengerBuy, watchList, type StyleId } from "../src/lib/market/strategies.ts";
+import { ACTIVE_STYLES, DEEP_SCAN_TOP, deepScanChallengerBuy, holdOf, specWatchList, STYLES, styleOf, takeBuys, takeChallengerBuy, watchList, type StyleId } from "../src/lib/market/strategies.ts";
 import { planForesightBuys } from "../src/lib/market/foresight-book.ts";
 import { loadAvoidIndex } from "../src/lib/market/lhb-avoid-index.server.ts";
 import { loadRelay } from "../src/lib/market/sectors.ts";
-import { formatClock, isTradingDay, sessionPhase, dayBarReady } from "../src/lib/market/session.ts";
+import { formatClock, isTradingDay, sessionPhase, dayBarReady, shanghaiMinutes } from "../src/lib/market/session.ts";
 import { intradayFill } from "../src/lib/market/intraday-fill.ts";
 import { sendPushPlus } from "../src/lib/market/push.ts";
 import { readAIPrefs } from "../src/lib/market/ai-prefs.ts";
@@ -71,7 +72,9 @@ import { readAILog } from "../src/lib/market/ai-log.ts";
 import { readFactorRuns } from "../src/lib/market/factor-runs-file.ts";
 import { readAIConfig, runFactorAILoop } from "../src/lib/market/factor-queue.ts";
 import { runStrategyAILoop } from "../src/lib/market/strategy-ai.ts";
-import { runGenomeLoop } from "../src/lib/market/strategy-genome.ts";
+import { readGenome, runGenomeLoop, writeGenome } from "../src/lib/market/strategy-genome.ts";
+import { MAX_OPEN_PER_GENOME, genomePaperCapacity, queueBacktestPassed, selectGenomePaperRows, startQueuedGenomeTrials } from "../src/lib/market/genome-paper.ts";
+import { applyGenomePaperVerdict, verdictFromTrades } from "../src/lib/market/genome-verdict.ts";
 import { robustnessReport, writeRobustness } from "../src/lib/market/challenger-robust.ts";
 import { FACTORS } from "../src/lib/market/factors.ts";
 
@@ -101,6 +104,10 @@ type Trade = {
   exitKind?: "intraday" | "daily";
   /** 挑战者 id。缺省 = 冠军参数。归因和判决按这个字段把两边分开。 */
   variant?: string;
+  /** 基因组模拟策略的独立 id；不会进入母策略或挑战者的盈亏桶。 */
+  strategyId?: string;
+  strategyName?: string;
+  parentStrategyId?: string;
   /**
    * 深扫样本标记（DECISIONS #4 方案 D）：主名单 top-10 全被已持仓挡死时从 11~20
    * 名买的。分数低于主名单，判决落地时必须注明含几笔——不分层等于把低分样本
@@ -167,7 +174,7 @@ async function runForesightCatchup(userId: string, days: Day[], bookDate: string
     const cal = tradingDayCalendar(shiftDate(bookDate, 15), bookDate); // 15 自然日窗口足够覆盖 3 交易日+长假
     const allowed = new Set(cal.slice(-4)); // 含买入日在内的最近 4 个交易日 = 买入日+3 交易日
 
-    const alreadyHeld = new Set(days.flatMap((d) => d.trades).filter((t) => t.exit == null).map((t) => t.id));
+    const alreadyHeld = new Set(days.flatMap((d) => d.trades).filter((t) => t.exit == null && !t.strategyId).map((t) => t.id));
     const alreadyTagged = new Set(
       days.flatMap((day) =>
         day.trades.filter((t) => t.variant === "foresight").map((t) => `${t.id}@${day.date}`),
@@ -290,6 +297,12 @@ async function flushPushes(): Promise<void> {
   await Promise.allSettled(pendingPushes);
 }
 
+async function writePushStamp(path: string, sent: Set<string>, fresh: boolean): Promise<void> {
+  const tmp = `${path}.${process.pid}.tmp`;
+  await writeFile(tmp, JSON.stringify({ sent: [...sent], ...(fresh ? { seededAt: time } : {}) }));
+  await rename(tmp, path);
+}
+
 /**
  * 开仓实时推送（2026-12-14 用户「什么时候在什么价格买了什么，就要赶紧说，让我知道」）。
  *
@@ -310,12 +323,17 @@ async function pushNewOpens(userId: string, days: Day[]): Promise<void> {
     try {
       const raw = JSON.parse(await readFile(stampPath, "utf8")) as { sent?: unknown };
       sent = new Set(Array.isArray(raw.sent) ? raw.sent.filter((x): x is string => typeof x === "string") : []);
-    } catch {
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") {
+        console.error(`${time} 开仓推送去重文件损坏，停止发送以防重复轰炸`);
+        return;
+      }
       // 首次上线：只把今天之前的持仓记为已推，今天的照样补报。
       sent = new Set<string>();
       fresh = true;
     }
-    const { pending, seeded } = collectPendingOpens(days as EventDay[], sent, today, fresh);
+    const pushableDays = days.map((day) => ({ ...day, trades: day.trades.filter((trade) => !trade.strategyId) }));
+    const { pending, seeded } = collectPendingOpens(pushableDays as EventDay[], sent, today, fresh);
     for (const key of seeded) sent.add(key);
 
     if (pending.length > 0) {
@@ -338,7 +356,7 @@ async function pushNewOpens(userId: string, days: Day[]): Promise<void> {
           });
         });
         body = renderTradeLinesMd(lines);
-        title = pending.length === 1 ? `赤轨开仓 · ${pending[0]!.trade.name} ${pending[0]!.trade.entry}` : `赤轨开仓 · ${pending.length} 笔`;
+        title = pending.length === 1 ? `赤轨开仓 · ${pending[0]!.trade.name} ${pending[0]!.trade.entry}` : formatOpensBatchTitle(pending);
       } catch {
         // 统一模板失败就退回旧文案，推送绝不因此中断。
         const msg = pending.length === 1
@@ -391,7 +409,7 @@ async function pushNewOpens(userId: string, days: Day[]): Promise<void> {
       const ok = await pushBestEffort(title, body, "markdown");
       if (ok) for (const p of pending) sent.add(p.key);
     }
-    await writeFile(stampPath, JSON.stringify({ sent: [...sent], ...(fresh ? { seededAt: time } : {}) }));
+    if (fresh || seeded.size > 0 || pending.some((p) => sent.has(p.key))) await writePushStamp(stampPath, sent, fresh);
   } catch (e) {
     // 推送绝不把记账主流程带崩（任务书 002 铁律）。
     console.error(`${time} pushNewOpens 异常（不影响记账）:`, e);
@@ -417,11 +435,16 @@ async function pushNewExits(userId: string, days: Day[]): Promise<void> {
     try {
       const raw = JSON.parse(await readFile(stampPath, "utf8")) as { sent?: unknown };
       sent = new Set(Array.isArray(raw.sent) ? raw.sent.filter((x): x is string => typeof x === "string") : []);
-    } catch {
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") {
+        console.error(`${time} 卖出推送去重文件损坏，停止发送以防重复轰炸`);
+        return;
+      }
       sent = new Set<string>();
       fresh = true;
     }
-    const { pending, seeded } = collectPendingExits(days as EventDay[], sent, today, fresh);
+    const pushableDays = days.map((day) => ({ ...day, trades: day.trades.filter((trade) => !trade.strategyId) }));
+    const { pending, seeded } = collectPendingExits(pushableDays as EventDay[], sent, today, fresh);
     for (const key of seeded) sent.add(key);
 
     if (pending.length > 0) {
@@ -432,7 +455,7 @@ async function pushNewExits(userId: string, days: Day[]): Promise<void> {
       const ok = await pushBestEffort(msg.title, msg.body);
       if (ok) for (const p of pending) sent.add(p.key);
     }
-    await writeFile(stampPath, JSON.stringify({ sent: [...sent], ...(fresh ? { seededAt: time } : {}) }));
+    if (fresh || seeded.size > 0 || pending.some((p) => sent.has(p.key))) await writePushStamp(stampPath, sent, fresh);
   } catch (e) {
     console.error(`${time} pushNewExits 异常（不影响记账）:`, e);
   }
@@ -814,7 +837,8 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
   const speak = userId === OWNER_ID;
   let days = book.days;
   let changed = false;
-  const tagged = days.map((day) => ({ ...day, trades: day.trades.filter((trade) => styleOf(trade) != null) }));
+  // 现役/挑战者沿用 style 过滤；基因组纸面仓以 strategyId 独立登记，不能在重读时被丢掉。
+  const tagged = days.map((day) => ({ ...day, trades: day.trades.filter((trade) => styleOf(trade) != null || Boolean(trade.strategyId)) }));
   if (tagged.some((day, index) => day.trades.length !== days[index].trades.length)) changed = true;
   days = tagged.filter((day) => day.trades.length > 0);
   const canBuy = !book.joinedAt || !phase.date || book.joinedAt <= phase.date;
@@ -822,7 +846,10 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
   // sealed 表示已经过了 15:00。收盘后不再记新仓：那时候拿到的是收盘快照，
   // 用它倒推「盘中是不是打到过买入价」会记下并不存在的成交（22:48 补记那种）。
   if (canBuy && universe && phase.date && !phase.sealed && universe.quotes.some((quote) => quote.amount > 0 && quote.turnover > 0)) {
-    const held = days.flatMap((day) => day.trades);
+    // 2026-12-18 修（要求2）：排重只按真实跟单账户的持仓。
+    // 基因组纸面单（strategyId）和前瞻观察腿写在同一个账本文件里，但属于独立研究账，
+    // 不能因为纸面仓持有一只票就挡住现役策略/变体在同一只票建仓（两本账、独立统计）。
+    const held = days.flatMap((day) => day.trades).filter(isFollowAccountTrade);
     const existing = days.find((day) => day.date === phase.date);
     // 名额按天算：只数这一天已经记下的，前几天还没卖出的不占今天的名额。
     const todayTrades: Trade[] = existing ? [...existing.trades] : [];
@@ -841,7 +868,7 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
     // 原先用毛收益 (exit-entry)/entry，硬闸系统性偏松、偏晚触发；entry<=0 的脏数据也会算出假收益。
     const closedForGate = days.flatMap((day) =>
       day.trades.flatMap((trade) => {
-        if (trade.exit == null || trade.variant === "foresight") return [];
+        if (trade.exit == null || trade.variant === "foresight" || trade.strategyId) return [];
         const ret = netReturn(trade.entry, trade.exit);
         if (ret == null) return [];
         return [{ day, trade, ret }];
@@ -1082,6 +1109,54 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
       }
     }
 
+    // ── 回测通过的基因组版本：独立模拟盘，不占真钱预算、不推成跟单开仓 ──
+    // 每个版本有自己的 strategyId/盈亏样本；同一家族一次只跑一版，最多三个家族并行。
+    // 每个版本每天最多开 3 笔、最多持有 30 笔；纸面单和现役策略互不混样本。
+    if (userId === OWNER_ID) {
+      try {
+        const genomeFile = await readGenome();
+        const queued = queueBacktestPassed(genomeFile.list);
+        const trials = startQueuedGenomeTrials(queued, `${phase.date}T${clockNow()}:00+08:00`);
+        for (const candidate of trials.filter((item) => item.status === "promoted" && item.paperStatus === "running")) {
+          const candidateTrades = days.flatMap((day) => day.trades).filter((trade) => trade.strategyId === candidate.id);
+          const openTrades = candidateTrades.filter((trade) => trade.exit == null);
+          const openedToday = candidateTrades.filter((trade) => days.find((day) => day.trades.includes(trade))?.date === phase.date).length;
+          const newOpens = additions.filter((trade) => trade.strategyId === candidate.id).length;
+          const capacity = genomePaperCapacity(openTrades.length, openedToday, newOpens);
+          if (capacity <= 0) continue;
+          const list = specWatchList(candidate, universe.quotes, (quote) => matchPrefs(quote, prefs), MAX_OPEN_PER_GENOME);
+          const openIds = new Set([...openTrades, ...additions.filter((trade) => trade.strategyId === candidate.id)].map((trade) => trade.id));
+          const rows = selectGenomePaperRows(list, openIds, capacity);
+          for (const row of rows) {
+            const trade: Trade = {
+              id: row.quote.id,
+              code: row.quote.code,
+              name: row.quote.name,
+              entry: row.buy,
+              stop: row.stop,
+              target: row.sell,
+              hold: candidate.holdDays,
+              exit: null,
+              exitDate: null,
+              strategyId: candidate.id,
+              strategyName: candidate.name,
+              ...(candidate.parentId ? { parentStrategyId: candidate.parentId } : {}),
+            };
+            additions.push(trade);
+            held.push(trade);
+            todayTrades.push(trade);
+            openIds.add(trade.id);
+            console.log(`bought-genome-paper ${phase.date} ${candidate.id} ${candidate.name} ${trade.name}`);
+          }
+        }
+        if (JSON.stringify(trials) !== JSON.stringify(genomeFile.list)) {
+          await writeGenome({ list: trials });
+        }
+      } catch (error) {
+        console.error(`${time} 基因组模拟盘开仓失败（不影响正式模拟盘）:`, error);
+      }
+    }
+
     if (additions.length > 0) {
       const next: Day = existing
         ? { ...existing, savedAt: Date.now(), trades: [...existing.trades, ...additions] }
@@ -1101,12 +1176,13 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
       // 原「赤轨买入提醒」只覆盖本段 additions，前瞻补买那条路径一声不吭；
       // pushNewOpens 扫全账本、stamp 重试、批量合并，一个开仓只报一次。
       if (speak) {
-        const shown = additions.slice(0, 3).map((trade) => {
-          const style = STYLES.find((item) => item.id === trade.style)?.name ?? "";
+        const shown = additions.filter((trade) => !trade.strategyId).slice(0, 3).map((trade) => {
+          const style = trade.strategyName ?? STYLES.find((item) => item.id === trade.style)?.name ?? "";
           return `${style}${trade.variant ? "·挑战" : ""} ${trade.name}`.trim();
         });
-        const more = additions.length > shown.length ? `等 ${additions.length} 只` : "";
-        notify(`${shown.join("、")}${more} 已到买入价`);
+        const liveAdditions = additions.filter((trade) => !trade.strategyId);
+        const more = liveAdditions.length > shown.length ? `等 ${liveAdditions.length} 只` : "";
+        if (liveAdditions.length > 0) notify(`${shown.join("、")}${more} 已到买入价`);
       }
       console.log(`bought ${userId} ${phase.date} ${additions.length}`);
     }
@@ -1122,7 +1198,7 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
         const quote = universe.quotes.find((item) => item.id === trade.id);
         if (!quote || limitTag(quote) === "跌停") continue;
         const plan = trade.stop && trade.target ? { stop: trade.stop, target: trade.target } : planExit(trade.entry, null, rules);
-        const style = STYLES.find((item) => item.id === trade.style)?.name ?? "";
+        const style = trade.strategyName ?? STYLES.find((item) => item.id === trade.style)?.name ?? "";
         const label = `${style} ${trade.name}`.trim();
         // 判定和记账用同一个价（intradayFill），曾经这里判定用现价、记账用计划价，
         // 账上虚记最多 9.5 个百分点，而 hardGate 读的就是这个数。详见 intraday-fill.ts。
@@ -1132,7 +1208,7 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
         if (!alerts.has(key)) {
           alerts.add(key);
           alertsChanged = true;
-          if (speak) (fill.reason === "stop" ? stops : targets).push(label);
+          if (speak && !trade.strategyId) (fill.reason === "stop" ? stops : targets).push(label);
         }
         trade.exit = fill.price;
         trade.exitDate = phase.date;
@@ -1144,8 +1220,8 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
       }
     }
     if (speak) {
-      notifyNames("到止损价", stops);
-      notifyNames("到卖出价", targets);
+        notifyNames("到止损价", stops);
+        notifyNames("到卖出价", targets);
       // 微信推送统一走 runBook 末尾的 pushNewExits（2026-12-14 收编「赤轨预警」卖出段）：
       // 到价即结算是一件事，只报一次「赤轨卖出」（带成交价/盈亏），别预警+卖出双响。
     }
@@ -1224,8 +1300,8 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
           if (verdict.reason === "time" && !alerts.has(key)) {
             alerts.add(key);
             alertsChanged = true;
-            if (speak) {
-              const style = STYLES.find((item) => item.id === trade.style)?.name ?? "";
+            if (speak && !trade.strategyId) {
+        const style = trade.strategyName ?? STYLES.find((item) => item.id === trade.style)?.name ?? "";
               due.push(`${style} ${trade.name}`.trim());
             }
           }
@@ -1261,6 +1337,41 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
     }
   }
 
+  // 模拟盘判决只读基因组版本自己的已平仓笔，并用沪深 300 同持有区间作基准。
+  // 指数任一端缺数据就不补 0、不计入有效样本；纸面结果写回独立 paperVerdict。
+  if (userId === OWNER_ID && phase.sealed && phase.date && isTradingDay(phase.date)) {
+    try {
+      const genome = await readGenome();
+      const running = genome.list.filter((candidate) => candidate.status === "promoted" && candidate.paperStatus === "running");
+      if (running.length > 0) {
+        const indexBars = (await kline("sh000300")).bars;
+        const byDate = new Map(indexBars.map((bar) => [bar.date.replace(/[^0-9]/g, "").slice(0, 8), bar.c]));
+        let next = genome.list;
+        for (const candidate of running) {
+          const samples = days.flatMap((day) => day.trades
+            .filter((trade) => trade.strategyId === candidate.id && trade.exit != null && trade.exitDate)
+            .flatMap((trade) => {
+              const entryIndex = byDate.get(day.date.replace(/-/g, ""));
+              const exitIndex = byDate.get(trade.exitDate!.replace(/-/g, ""));
+              const ret = netReturn(trade.entry, trade.exit!);
+              if (entryIndex == null || exitIndex == null || !(entryIndex > 0) || ret == null) return [];
+              return [{ ret, bench: exitIndex / entryIndex - 1, exitDate: trade.exitDate! }];
+            }));
+          const paperInput = verdictFromTrades(samples);
+          if (
+            samples.length === 0 ||
+            (samples.length === (candidate.paperVerdict?.trades ?? -1) &&
+              paperInput.exitDays === (candidate.paperVerdict?.exitDays ?? -1))
+          ) continue;
+          next = applyGenomePaperVerdict(next, candidate.id, paperInput, new Date().toISOString());
+        }
+        if (next.some((candidate, index) => candidate !== genome.list[index])) await writeGenome({ list: next });
+      }
+    } catch (error) {
+      console.error(`${time} 基因组模拟盘判决失败（不影响正式账本）:`, error);
+    }
+  }
+
   // ── 净值沉淀：每个收盘记一个点 ────────────────────────────
   // 设计稿主控台/策略追踪页的净值曲线从这里来。收盘后（sealed）记一次，
   // 同一天重跑覆盖旧点，不会重复。持仓用本轮拿到的现价；没拿到价的笔不进平均，
@@ -1268,6 +1379,7 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
   if (phase.sealed && phase.date && isTradingDay(phase.date) && indexPrice != null) {
     const rets: number[] = [];
     for (const trade of days.flatMap((day) => day.trades)) {
+      if (trade.strategyId) continue; // 实验策略不混进整体净值
       if (trade.exit != null) rets.push((trade.exit - trade.entry) / trade.entry);
       else {
         const quote = universe?.quotes.find((item) => item.id === trade.id);
@@ -1322,7 +1434,7 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
         signals,
         days: days.map((d) => ({
           date: d.date,
-          trades: d.trades.map((t) => ({
+          trades: d.trades.filter((t) => !t.strategyId).map((t) => ({
             code: t.code, name: t.name, entry: t.entry,
             style: t.style, variant: t.variant, deepScan: t.deepScan, exit: t.exit,
           })),
@@ -1340,7 +1452,7 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
   // 板块逻辑梳理（2026-11-05）补的通知缺口：闸门/判决/预警都有推送，唯独
   // 「今天到底结算成什么样」没有——人不在 Mac 前时只能开盘后自己翻账本。
   // 和净值沉淀同一时机（sealed + 交易日），stamp 去重一天只推一次。
-  if (phase.sealed && phase.date && isTradingDay(phase.date)) {
+  if (userId === OWNER_ID && phase.sealed && phase.date && isTradingDay(phase.date)) {
     const stampPath = join("data", `daily-digest-${userId}.json`);
     let digested = "";
     try {
@@ -1349,15 +1461,16 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
       /* 没跑过 */
     }
     if (digested !== phase.date) {
-      const bought = days.find((day) => day.date === phase.date)?.trades ?? [];
-      const soldToday = days.flatMap((day) => day.trades).filter((t) => t.exitDate === phase.date && t.exit != null);
-      const openNow = days.flatMap((day) => day.trades).filter((t) => t.exit == null);
+      const bought = (days.find((day) => day.date === phase.date)?.trades ?? []).filter((trade) => !trade.strategyId);
+      const soldToday = days.flatMap((day) => day.trades).filter((t) => !t.strategyId && t.exitDate === phase.date && t.exit != null);
+      const openNow = days.flatMap((day) => day.trades).filter((t) => !t.strategyId && t.exit == null);
       // 2026-12-16：和账本 netReturn 同口径（扣费后），不再把毛收益写成「已实现合计」。
       const soldRets = soldToday.map((t) => ({ t, ret: netReturn(t.entry, t.exit!) }));
       const realized = soldRets.reduce((sum, x) => sum + (x.ret ?? 0), 0);
       const wins = soldRets.filter((x) => (x.ret ?? 0) > 0).length;
       const byStyle = new Map<string, number>();
       for (const t of bought) {
+        if (t.strategyId) continue;
         const key = t.style ?? "other";
         byStyle.set(key, (byStyle.get(key) ?? 0) + 1);
       }
@@ -1381,6 +1494,52 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
   }
 
   if (changed) await writeUserBook(userId, { joinedAt: book.joinedAt, days, nextSettleAt }, { expectedVersion });
+
+  // ── 跟单计划冻结/对账（独立观测链，失败不影响正式账本）──────────────
+  // 计划以 executionDate 为唯一键，09:26 后第一次运行冻结；收盘再按同一
+  // 冻结计划与当天主人账本对账。这里故意放在正式账本写回之后，避免对账读到
+  // 本轮尚未落盘的成交。即使服务错过盘中窗口，收盘后的 lateFreeze 也会明确
+  // 记录，供审计区分「盘中冻结」和「收盘补冻」。
+  if (userId === OWNER_ID && phase.date && isTradingDay(phase.date) && shanghaiMinutes() >= 9 * 60 + 26) {
+    try {
+      const { freezeFollowPlanJournal, reconcileFollowPlanJournal } = await import("./lib/follow-plan-journal.ts");
+      const dataRoot = process.env.CHIHENG_DATA_DIR ?? join(process.cwd(), "data");
+      const bookDays = days.map((day) => ({ date: day.date, trades: day.trades }));
+      const frozen = await freezeFollowPlanJournal({
+        executionDate: phase.date,
+        dataRoot,
+        bookDays,
+        allowUnavailable: phase.sealed,
+      });
+      if (!frozen.ok) console.warn(`[follow-plan] ${phase.date} 冻结失败（不影响记账）：${frozen.error}`);
+      else if (frozen.created) console.log(`[follow-plan] ${phase.date} 已冻结执行日跟单方案`);
+
+      if (phase.sealed) {
+        const reconcileStamp = join(dataRoot, `plans`, `.follow-plan-reconcile-${phase.date}.stamp`);
+        let alreadyReconciled = false;
+        try {
+          await access(reconcileStamp);
+          alreadyReconciled = true;
+        } catch {
+          /* first sealed pass */
+        }
+        if (!alreadyReconciled) {
+          const reconciled = await reconcileFollowPlanJournal({
+            executionDate: phase.date,
+            dataRoot,
+            bookDays,
+          });
+          if (!reconciled.ok) console.warn(`[follow-plan] ${phase.date} 对账失败（不影响记账）：${reconciled.error}`);
+          else {
+            await writeFile(reconcileStamp, String(Date.now()));
+            console.log(`[follow-plan] ${phase.date} 对账已落盘：${reconciled.path}`);
+          }
+        }
+      }
+    } catch (error) {
+      console.warn(`[follow-plan] ${phase.date} 接线异常（不影响记账）：${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
   // 开仓实时推送：先落账再推；没推出去的下一轮 60 秒内自动重试（stamp 只认真发出）。
   await pushNewOpens(userId, days);
   // 卖出结算实时推送（任务书 002）：覆盖 intraday/daily/time 全部结算路径，
@@ -1540,35 +1699,86 @@ if (phase.sealed && phase.date && isTradingDay(phase.date)) {
     const hasPendingFactor = queueEntries.some((e) => e.status !== "tombstone");
     const hasPendingGenome = genomeCandidates.some((c) => c.status === "proposed" || c.status === "testing");
     if (hasPendingFactor || hasPendingGenome) {
-      const stampDir = join(process.cwd(), "data", "backtest");
-      const stamp = join(stampDir, `.auto-verdict-${phase.date}.stamp`);
-      try {
-        await access(stamp);
-      } catch {
+      const {
+        attachAutoVerdictPid,
+        markAutoVerdictFailed,
+        prepareAutoVerdictLaunch,
+        resolveAutoVerdictDir,
+      } = await import("./lib/auto-verdict-job.mjs");
+      const stampDir = resolveAutoVerdictDir();
+      const decision = prepareAutoVerdictLaunch({ stampDir, day: phase.date });
+      if (decision.recoveredFromCrash) {
+        console.error(
+          `${time} 判决回测上次异常终止未回写状态（已转为失败第 ${decision.state?.attempts ?? 1} 次：${decision.state?.error ?? "未知"}，将按受控间隔重试）`,
+        );
+      }
+      if (decision.action === "skip") {
+        if (decision.reason === "running") {
+          console.log(
+            `${time} 判决回测运行中（pid=${decision.state?.pid ?? "?"}，第 ${decision.state?.attempts ?? 1}/${decision.maxAttempts} 次），跳过重复启动`,
+          );
+        } else if (decision.reason === "cooldown") {
+          const waitMin = Math.max(1, Math.ceil((decision.waitMs ?? 0) / 60_000));
+          console.log(
+            `${time} 判决回测上次失败（第 ${decision.state?.attempts ?? 1}/${decision.maxAttempts} 次：${decision.state?.error ?? "未知"}），冷却中约 ${waitMin} 分钟后重试`,
+          );
+        } else if (decision.reason === "exhausted" && decision.logOnce) {
+          console.error(
+            `${time} 判决回测今日已达最大重试次数（${decision.state?.attempts ?? 0}/${decision.maxAttempts}，最后错误：${decision.state?.error ?? "未知"}），今日不再重试`,
+          );
+        }
+      } else {
+        // 只有 auto-verdict.ts 完整成功后才写 .auto-verdict-<day>.stamp；
+        // 父进程只负责占位 running + 传 runId/day 给 detached 子进程并回填 PID，即使父进程提前退出也不丢状态。
+        const { runId, attempt, maxAttempts } = decision;
+        if (!runId || attempt == null) {
+          throw new Error("prepareAutoVerdictLaunch 返回缺少 runId");
+        }
         await mkdir(stampDir, { recursive: true });
-        const logFd = openSync(join(stampDir, "auto-verdict.log"), "a");
-        // 2026-11-16 修：stamp 在 spawn 成功**之后**写。原先先写 stamp 再 spawn，
-        // 若 spawn 失败/子进程入口前崩溃，stamp 已存在 → 当天判决永久静默跳过、
-        // 无重试无推送。现在失败清 stamp、下个 tick 重试。
         let child;
         try {
+          const logFd = openSync(join(stampDir, "auto-verdict.log"), "a");
           child = spawn(
             process.execPath,
             ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/auto-verdict.ts"],
-            { cwd: process.cwd(), detached: true, stdio: ["ignore", logFd, logFd] },
+            {
+              cwd: process.cwd(),
+              detached: true,
+              stdio: ["ignore", logFd, logFd],
+              env: {
+                ...process.env,
+                CHIHENG_AUTO_VERDICT_DAY: phase.date,
+                CHIHENG_AUTO_VERDICT_RUN_ID: runId,
+              },
+            },
           );
         } catch (spawnErr) {
-          console.error(`${time} 判决回测 spawn 失败（不写 stamp，下轮重试）:`, spawnErr);
+          markAutoVerdictFailed({
+            stampDir,
+            day: phase.date,
+            runId,
+            exitCode: 1,
+            error: `spawn 失败：${spawnErr instanceof Error ? spawnErr.message : String(spawnErr)}`,
+          });
+          console.error(`${time} 判决回测 spawn 失败（第 ${attempt}/${maxAttempts} 次，下轮按受控间隔重试）:`, spawnErr);
           throw spawnErr;
         }
+        if (child.pid) {
+          attachAutoVerdictPid({ stampDir, day: phase.date, runId, pid: child.pid });
+        }
         child.on("error", (err) => {
-          console.error(`${time} 判决回测子进程错误（下轮重试）:`, err.message);
-          import("node:fs/promises").then((fs) => fs.unlink(stamp).catch(() => {}));
+          markAutoVerdictFailed({
+            stampDir,
+            day: phase.date,
+            runId,
+            exitCode: 1,
+            error: `子进程错误：${err.message}`,
+          });
+          console.error(`${time} 判决回测子进程错误（第 ${attempt}/${maxAttempts} 次，下轮按受控间隔重试）:`, err.message);
         });
         child.unref();
-        await writeFile(stamp, String(Date.now()));
         console.log(
-          `${time} 判决回测已异步启动（${phase.date}）` +
+          `${time} 判决回测已异步启动（${phase.date}，第 ${attempt}/${maxAttempts} 次，pid=${child.pid ?? "?"}）` +
             `——待验因子 ${hasPendingFactor ? "有" : "无"}，待判策略 ${hasPendingGenome ? "有" : "无"}`,
         );
       }
@@ -1602,7 +1812,11 @@ if (phase.sealed && phase.date && isTradingDay(phase.date)) {
         }
       };
       const ownerBook = await readUserBook<Day>(OWNER_ID).catch(() => null);
-      const result = await sendDailyDigest({ date, days: ownerBook?.days ?? [] });
+      const digestDays = (ownerBook?.days ?? []).map((day) => ({
+        ...day,
+        trades: day.trades.filter((trade) => !trade.strategyId),
+      }));
+      const result = await sendDailyDigest({ date, days: digestDays });
       if (result.sent) {
         await mkdir(join(process.cwd(), "data"), { recursive: true });
         await writeFile(digestStamp, String(Date.now()));
@@ -1654,7 +1868,7 @@ if (phase.sealed && phase.date && isTradingDay(phase.date)) {
       const changes = (await readRuleChangeLog()).slice(0, 8);
       const ownerBook = await readUserBook<Day>(OWNER_ID).catch(() => null);
       // 规则回验样本不含 foresight（前瞻验证不是规则改动的检验样本）
-      const allTrades = (ownerBook?.days ?? []).flatMap((d) => d.trades).filter((t) => t.variant !== "foresight");
+      const allTrades = (ownerBook?.days ?? []).flatMap((d) => d.trades).filter((t) => t.variant !== "foresight" && !t.strategyId);
       // 2026-11-16 修：交易日必须用日历（isTradingDay），不能用「账本里有成交的日子」——
       // 后者 11-05→11-16 只有 7 天，daysAfter 永远 7，回验卡 pending 到不了 10 天观察期。
       // 日历覆盖到今天+1（让最新一条改动也能被数到），成交样本仍只来自 ownerBook。

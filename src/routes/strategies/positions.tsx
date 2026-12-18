@@ -73,7 +73,7 @@ export const Route = createFileRoute("/strategies/positions")({
     ]);
     // 组合体检（portfolio-health.ts）要行业归属和 PE 分位：只对未平仓的票查，
     // 数量很小（盯盘上限 10 只），逐只读文件可接受；查不到就 null，检查项如实降级。
-    const openTrades = journal.days.flatMap((day) => day.trades).filter((trade) => trade.exit == null);
+    const openTrades = journal.days.flatMap((day) => day.trades).filter((trade) => trade.exit == null && !(trade as { strategyId?: string }).strategyId);
     const [industry, ...valuationHistories] = await Promise.all([
       loadIndustry().catch(() => null),
       ...openTrades.map((trade) => loadValuationHistory(trade.code).catch(() => null)),
@@ -116,7 +116,7 @@ export const Route = createFileRoute("/strategies/positions")({
         })),
         days: journal.days.map((d): ReconcileDay => ({
           date: d.date,
-          trades: d.trades.map((t) => ({
+          trades: d.trades.filter((t) => !(t as typeof t & { strategyId?: string }).strategyId).map((t) => ({
             code: t.code, name: t.name, entry: t.entry,
             style: t.style, variant: t.variant, deepScan: t.deepScan, exit: t.exit,
           })),
@@ -125,6 +125,7 @@ export const Route = createFileRoute("/strategies/positions")({
       }),
       // 策略基因组候选数：只给页头入口显示徽标用，不进任何买卖逻辑。
       genomeCount: genome.candidates.length,
+      genomeCandidates: genome.candidates.map(({ id, name, status, paperStatus }) => ({ id, name, status, paperStatus })),
       // 闸门停用记录：给账本总览判「哪些已淘汰」。
       gates: gates.gates,
       // 「账本买了、/today 没提」的归因依据：当天 signals.jsonl 里出现过的代码。
@@ -136,7 +137,6 @@ export const Route = createFileRoute("/strategies/positions")({
   },
   component: Positions,
 });
-
 const WEEKDAYS: Record<string, string> = { Mon: "周一", Tue: "周二", Wed: "周三", Thu: "周四", Fri: "周五", Sat: "周六", Sun: "周日" };
 
 function weekdayOf(date: string): string {
@@ -165,10 +165,13 @@ function buildRows(days: PaperDay[], universe: Universe | null, rules: EarlyRule
         code: trade.code,
         name: trade.name,
         style: trade.style,
+        strategyId: (trade as typeof trade & { strategyId?: string }).strategyId,
+        strategyName: (trade as typeof trade & { strategyName?: string }).strategyName,
         variant: trade.variant ?? undefined,
         entry: trade.entry,
         stop: trade.stop,
         target: trade.target,
+        hold: trade.hold,
         exit: trade.exit,
         exitDate: trade.exitDate,
         day: day.date,
@@ -679,7 +682,7 @@ function TodayReconcilePanel({
 }
 
 function Positions() {
-  const { universe, journal, nav, rules, date, chal, champions, samples, robust, industry, peRanks, signals, reconcile, genomeCount, signalLog, chalRule, gates } = Route.useLoaderData();
+  const { universe, journal, nav, rules, date, chal, champions, samples, robust, industry, peRanks, signals, reconcile, genomeCount, genomeCandidates, signalLog, chalRule, gates } = Route.useLoaderData();
   const [ready, setReady] = useState(false);
   useEffect(() => {
     // rehydrate() 有时返回 void、有时返回 Promise，两种都当成「读完了」
@@ -694,8 +697,15 @@ function Positions() {
   // getServerJournal 头注（2026-10-05：页面显示成「账本全是 0」，
   // 真实原因是没登录，服务端那边 71 笔好好地躺着）。
   const onServer = journal.personal;
-  const days = journal.days;
+  const journalDays = journal.days;
+  const days = journalDays
+    .map((day) => ({ ...day, trades: day.trades.filter((trade) => !(trade as typeof trade & { strategyId?: string }).strategyId) }))
+    .filter((day) => day.trades.length > 0);
   const rows = useMemo(() => buildRows(days, universe, rules), [days, universe, rules]);
+  const genomeRows = useMemo(
+    () => buildRows(journalDays, universe, rules).filter((row) => Boolean(row.strategyId)),
+    [journalDays, universe, rules],
+  );
   // 全量台账要现价算浮动收益——持仓行从快照取价，口径与上面 buildRows 完全一致。
   const ledgerPriceById = useMemo(
     () => new Map((universe?.quotes ?? []).flatMap((q) => (q.price != null ? [[q.id, q.price] as const] : []))),
@@ -880,6 +890,22 @@ function Positions() {
                 variants={chal as never}
                 caption={`需要现在处理的持仓，共 ${urgent.length} 笔`}
               />
+            </div>
+          </Panel>
+        ) : null}
+
+        {genomeRows.length > 0 ? (
+          <Panel title="策略基因组 · 独立纸面试验" note={`${new Set(genomeRows.map((row) => row.strategyId)).size} 个版本 · 不计入正式模拟盘战绩`}>
+            <div className="space-y-1 px-3 py-2">
+              {genomeRows.map((row) => (
+                <div key={`${row.day}|${row.strategyId}|${row.id}|${row.exit ?? "open"}`} className="flex flex-wrap items-baseline gap-x-2 border-b border-line py-1.5 last:border-0 text-xs">
+                  <span className={row.exit == null ? "text-brand" : "text-muted"}>{row.exit == null ? "纸面持有" : "纸面已平"}</span>
+                  <span className="font-medium">{row.name}</span>
+                  <span className="text-muted">{row.code} · {row.strategyName ?? row.strategyId}</span>
+                  <span className="ml-auto tabular-nums text-muted">买 {row.entry.toFixed(2)} · 止损 {row.stop?.toFixed(2) ?? "—"} · 卖 {row.exit?.toFixed(2) ?? row.target?.toFixed(2) ?? "—"} · {row.hold ?? "—"} 天 · {row.ret == null ? "收益待算" : signedPct(row.ret * 100)}</span>
+                </div>
+              ))}
+              <p className="pt-1 text-[11px] text-muted">纸面试验使用独立策略版本和账本；不会推送跟单提醒，也不进入正式净值、持仓统计或停手判定。</p>
             </div>
           </Panel>
         ) : null}
@@ -1259,7 +1285,7 @@ function Positions() {
           {
             key: "board",
             label: `账本总览 ${days.reduce((n, d) => n + d.trades.length, 0)}`,
-            content: <StrategyBoard days={days as never} variants={chal as never} priceById={ledgerPriceById} gates={gates} />,
+            content: <StrategyBoard days={days as never} variants={chal as never} priceById={ledgerPriceById} gates={gates} genomeCandidates={genomeCandidates} />,
           },
           {
             key: "today",

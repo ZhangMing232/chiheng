@@ -137,6 +137,7 @@ export type FollowPlan = {
   executableCount: number;
   blockedCount: number;
   totalAmount: number;
+  /** 所有可执行单的最大亏损合计。构建方案时会拦截缺失/无效风控参数，故可执行单风险必须可计算。 */
   totalMaxLoss: number;
   /** 风控规则清单（展示用，每条都是一条可执行的纪律）。 */
   rules: string[];
@@ -144,22 +145,97 @@ export type FollowPlan = {
   notes: string[];
 };
 
+/** reviewed.json 只可用于其标注的执行日；缺失、非法或过期日期均拒绝生成今日方案。 */
+export function reviewedDateIssue(reviewedDate: unknown, executionDate: string): string | null {
+  if (typeof reviewedDate !== "string" || !isCalendarDate(reviewedDate)) {
+    return "竞价审核名单日期缺失或格式无效，拒绝生成跟单方案。";
+  }
+  if (reviewedDate !== executionDate) {
+    return `竞价审核名单已过期（名单日期 ${reviewedDate}，今日执行日 ${executionDate}），拒绝按旧名单生成跟单方案。`;
+  }
+  return null;
+}
+
+function isCalendarDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
 /**
  * 统计「跟单口径」下当前未结持仓数。
  * 传 startedAt 时只数该日及之后建仓的持仓（把样本工厂时代的历史仓排除在预算之外）。
  */
 export function countOpenSince(
-  days: readonly { date: string; trades: readonly { exit?: number | null }[] }[],
+  days: readonly {
+    date: string;
+    trades: readonly { exit?: number | null; strategyId?: string | null; variant?: string | null }[];
+  }[],
   startedAt?: string | null,
 ): number {
   let count = 0;
   for (const day of days) {
     if (startedAt && day.date < startedAt) continue;
     for (const trade of day.trades) {
+      if (!isFollowAccountTrade(trade)) continue;
       if (trade.exit == null) count += 1;
     }
   }
   return count;
+}
+
+/** 研究轨道交易与前瞻观察不属于用户跟单账户。 */
+export function isFollowAccountTrade(trade: { strategyId?: string | null; variant?: string | null }): boolean {
+  return !trade.strategyId && trade.variant !== "foresight";
+}
+
+/** 统计一个执行日的跟单账户交易，可按未结/已结/全部筛选。 */
+export function countFollowTrades(
+  days: readonly {
+    date?: string;
+    trades?: readonly {
+      exit?: number | null;
+      strategyId?: string | null;
+      variant?: string | null;
+    }[];
+  }[],
+  date: string,
+  disposition: "open" | "closed" | "any" = "any",
+): number {
+  let count = 0;
+  for (const day of days) {
+    if (day.date !== date) continue;
+    for (const trade of day.trades ?? []) {
+      if (!isFollowAccountTrade(trade)) continue;
+      if (disposition === "open" && trade.exit != null) continue;
+      if (disposition === "closed" && trade.exit == null) continue;
+      count += 1;
+    }
+  }
+  return count;
+}
+
+/** 统一的跟单账户已持仓代码：排除纸面策略与前瞻观察，只挡真实跟单仓。 */
+export function heldFollowCodes(
+  days: readonly {
+    trades?: readonly {
+      code?: string | null;
+      id?: string | null;
+      exit?: number | null;
+      strategyId?: string | null;
+      variant?: string | null;
+    }[];
+  }[],
+): Set<string> {
+  const codes = new Set<string>();
+  for (const day of days) {
+    for (const trade of day.trades ?? []) {
+      if (trade.exit != null || !isFollowAccountTrade(trade)) continue;
+      const code = trade.code ?? (trade.id ? trade.id.replace(/^[a-z]+/i, "") : "");
+      if (code) codes.add(code);
+    }
+  }
+  return codes;
 }
 
 /**
@@ -232,23 +308,37 @@ export function buildFollowPlan(input: {
 
   const orders: FollowPlanOrder[] = [];
   for (const signal of signals) {
-    const sizing = sizeFollowOrder({
-      budget,
-      entry: signal.entry,
-      stop: signal.stop,
-      target: signal.target,
-      slotsLeft,
-      remainingCapital,
-    });
-    if (sizing.allowed && budget) {
+    const missing = missingExecutionRequirements(signal);
+    const sizing = missing.length > 0
+      ? {
+          shares: 0,
+          amount: 0,
+          maxLoss: null,
+          targetProfit: null,
+          allowed: false,
+          blockReason: `计划不完整：${missing.join("、")}`,
+        }
+      : sizeFollowOrder({
+          budget,
+          entry: signal.entry,
+          stop: signal.stop,
+          target: signal.target,
+          slotsLeft,
+          remainingCapital,
+        });
+    // 即使上面的字段检查以后被改动，也不允许“亏损未知”的订单占预算并显示为可跟。
+    const safeSizing = sizing.allowed && sizing.maxLoss == null
+      ? { ...sizing, shares: 0, amount: 0, targetProfit: null, allowed: false, blockReason: "风险未知：最大亏损无法计算" }
+      : sizing;
+    if (safeSizing.allowed && budget) {
       // 滚动扣减：后面的信号看到的是扣掉前面已分配后的剩余名额与资金（额度是池子，不是每笔独立上限）。
       slotsLeft = slotsLeft == null ? null : slotsLeft - 1;
-      remainingCapital = remainingCapital == null ? null : Math.max(0, remainingCapital - sizing.amount);
+      remainingCapital = remainingCapital == null ? null : Math.max(0, remainingCapital - safeSizing.amount);
     }
     orders.push({
       ...signal,
-      ...sizing,
-      weightOfTotalPct: budget && sizing.allowed ? (sizing.amount / budget.totalCapital) * 100 : null,
+      ...safeSizing,
+      weightOfTotalPct: budget && safeSizing.allowed ? (safeSizing.amount / budget.totalCapital) * 100 : null,
     });
   }
 
@@ -264,13 +354,13 @@ export function buildFollowPlan(input: {
     );
   }
   rules.push("触发条件：09:25 集合竞价出清后审核通过（verdict=ok）→ 09:30 前按竞价价挂限价单；没触发不买、不追高");
-  rules.push("止损/目标：盘中现价触及止损或目标按计划价卖出；持有到期（第 N 个交易日）按收盘价结算");
+  rules.push("止损/目标/持有期必须齐全且有效，否则该单拦截、不占预算；盘中触及止损或目标按计划价卖出，到期按收盘价结算");
   rules.push(
     budget
       ? "仓位：每笔股数向下取整到 100 股整手，受「单笔上限」与「剩余总资金」双重约束；买不起 1 手就不买"
       : "仓位：未配置预算，股数按 1 手（100 股）示意，不代表真实仓位",
   );
-  rules.push(`最大亏损：每笔 = 股数 × (买入价 − 止损价)；本方案合计 ¥${totalMaxLoss}`);
+  rules.push(`最大亏损：每笔 = 股数 × (买入价 − 止损价)；只有风险可计算的订单才可执行，本方案合计 ¥${totalMaxLoss}`);
   rules.push("T+1：买入当天不能卖；涨停买不进、跌停封死卖不掉顺延；15:00 后不记新仓");
   rules.push("自动停手：策略闸/硬闸触发（连亏天数或近 20 笔均值超限）时当日不开新仓；满仓/满额只出不进");
   rules.push("红线：本方案是策略计划价的执行清单，不是投资建议；跟单标记只基于已落袋战绩（<10 笔只标观察）");
@@ -302,6 +392,21 @@ export function buildFollowPlan(input: {
     rules,
     notes,
   };
+}
+
+/** 跟单方案必须同时给出可计算的止损、目标和持有期，缺一个就不能标为可执行。 */
+function missingExecutionRequirements(signal: FollowPlanSignal): string[] {
+  const missing: string[] = [];
+  if (!(Number.isFinite(signal.stop) && signal.stop! > 0 && signal.stop! < signal.entry)) {
+    missing.push(signal.stop == null ? "缺止损价，风险未知" : "止损价无效");
+  }
+  if (!(Number.isFinite(signal.target) && signal.target! > signal.entry)) {
+    missing.push(signal.target == null ? "缺目标价" : "目标价无效");
+  }
+  if (!(Number.isInteger(signal.holdDays) && (signal.holdDays ?? 0) > 0)) {
+    missing.push(signal.holdDays == null ? "缺持有期" : "持有期无效");
+  }
+  return missing;
 }
 
 /** 推送里的一行仓位说明：`200 股 · ¥11118 · 最大亏损 ¥672 · 占资金 1.1%`。 */

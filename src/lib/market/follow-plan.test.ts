@@ -8,8 +8,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   buildFollowPlan,
+  countFollowTrades,
   countOpenSince,
+  heldFollowCodes,
   formatFollowOrderLine,
+  reviewedDateIssue,
   sizeFollowOrder,
   toFollowSignals,
   type FollowPlanSignal,
@@ -17,6 +20,14 @@ import {
 import type { CapitalBudget } from "@/lib/market/capital-budget";
 
 const B: CapitalBudget = { totalCapital: 100000, perTrade: 20000, maxOpenPositions: 3 };
+
+test("reviewedDateIssue：只接受有效且属于今日执行日的审核名单日期", () => {
+  assert.equal(reviewedDateIssue("2026-12-17", "2026-12-17"), null);
+  assert.match(reviewedDateIssue("2026-12-16", "2026-12-17") ?? "", /已过期/);
+  assert.match(reviewedDateIssue(undefined, "2026-12-17") ?? "", /缺失或格式无效/);
+  assert.match(reviewedDateIssue("2026-2-17", "2026-12-17") ?? "", /缺失或格式无效/);
+  assert.match(reviewedDateIssue("2026-02-30", "2026-03-02") ?? "", /缺失或格式无效/);
+});
 
 function sig(over: Partial<FollowPlanSignal> = {}): FollowPlanSignal {
   return { code: "600000", name: "浦发银行", strategy: "低估值", leg: "long", entry: 10, stop: 9, target: 12, holdDays: 8, ...over };
@@ -30,6 +41,44 @@ test("countOpenSince：未结持仓按跟单起始日截断", () => {
   assert.equal(countOpenSince(days), 3, "不传起始日 = 全部未结持仓");
   assert.equal(countOpenSince(days, "2026-12-05"), 2, "只数起始日及之后建仓的未结持仓");
   assert.equal(countOpenSince(days, "2026-12-11"), 0);
+});
+
+test("countOpenSince：基因组纸面仓和前瞻观察仓不占跟单账户预算", () => {
+  const days = [{ date: "2026-12-17", trades: [
+    { exit: null },
+    { exit: null, strategyId: "genome_quality_v2" },
+    { exit: null, variant: "foresight" },
+    { exit: 9, strategyId: "genome_quality_v3" },
+  ] }];
+  assert.equal(countOpenSince(days), 1);
+});
+
+test("countFollowTrades：当日新仓/成交计数沿用跟单口径，排除纸面与前瞻记录", () => {
+  const days = [
+    { date: "2026-12-16", trades: [{ exit: null }] },
+    { date: "2026-12-17", trades: [
+      { exit: null },
+      { exit: 10 },
+      { exit: null, strategyId: "genome_quality_v2" },
+      { exit: 9, strategyId: "genome_quality_v3" },
+      { exit: null, variant: "foresight" },
+      { exit: 11, variant: "foresight" },
+    ] },
+  ];
+  assert.equal(countFollowTrades(days, "2026-12-17", "any"), 2, "正式跟单账户当日有一笔开仓和一笔已结算交易");
+  assert.equal(countFollowTrades(days, "2026-12-17", "open"), 1, "已开仓挡只计未结正式账户仓位");
+  assert.equal(countFollowTrades(days, "2026-12-17", "closed"), 1, "成交数只计已结正式账户交易");
+});
+
+test("heldFollowCodes：只挡跟单账户的未结持仓", () => {
+  const held = heldFollowCodes([{ trades: [
+    { code: "600000", exit: null },
+    { id: "sh600001", exit: null },
+    { code: "600002", exit: null, strategyId: "genome_quality_v2" },
+    { code: "600003", exit: null, variant: "foresight" },
+    { code: "600004", exit: 11 },
+  ] }]);
+  assert.deepEqual([...held].sort(), ["600000", "600001"]);
 });
 
 test("sizeFollowOrder：样本工厂模式（无预算）按 1 手示意，不拦截", () => {
@@ -115,16 +164,36 @@ test("buildFollowPlan：未配置预算 = 样本工厂模式，明确说明不�
   assert.ok(plan.rules.some((r) => r.includes("1 手")));
 });
 
-test("buildFollowPlan：止损缺失时最大亏损为 null，不编 0", () => {
+test("buildFollowPlan：缺止损、目标或持有期时拦截该单，不把未知风险显示为可跟", () => {
   const plan = buildFollowPlan({
     date: "2026-12-16",
     budget: B,
     openPositions: 0,
-    signals: [sig({ stop: null, target: null })],
+    signals: [
+      sig({ code: "missing-all", stop: null, target: null, holdDays: null }),
+      sig({ code: "invalid-stop", entry: 10, stop: 10, target: 12, holdDays: 8 }),
+      sig({ code: "valid", stop: 9, target: 12, holdDays: 8 }),
+    ],
   });
-  assert.equal(plan.orders[0]!.maxLoss, null);
-  assert.equal(plan.orders[0]!.targetProfit, null);
-  assert.equal(plan.orders[0]!.allowed, true);
+  const missing = plan.orders.find((order) => order.code === "missing-all")!;
+  assert.equal(missing.maxLoss, null);
+  assert.equal(missing.targetProfit, null);
+  assert.equal(missing.allowed, false);
+  assert.equal(missing.shares, 0);
+  assert.match(missing.blockReason!, /缺止损价，风险未知/);
+  assert.match(missing.blockReason!, /缺目标价/);
+  assert.match(missing.blockReason!, /缺持有期/);
+
+  const invalid = plan.orders.find((order) => order.code === "invalid-stop")!;
+  assert.equal(invalid.allowed, false);
+  assert.match(invalid.blockReason!, /止损价无效/);
+
+  const valid = plan.orders.find((order) => order.code === "valid")!;
+  assert.equal(valid.allowed, true, "被拦的订单不扣减可用资金或持仓名额");
+  assert.equal(valid.maxLoss, 2000);
+  assert.equal(plan.totalMaxLoss, 2000, "汇总只统计风险明确的可执行订单");
+  assert.equal(plan.executableCount, 1);
+  assert.equal(plan.blockedCount, 2);
 });
 
 test("formatFollowOrderLine：推送一行里带股数/金额/最大亏损/占比", () => {

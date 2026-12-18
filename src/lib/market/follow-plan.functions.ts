@@ -12,25 +12,20 @@
 
 import { createServerFn } from "@tanstack/react-start";
 import { readCapitalBudget } from "./capital-budget.ts";
-import {
-  buildFollowPlan,
-  countOpenSince,
-  toFollowSignals,
-  type FollowPlan,
-  type FollowPlanSignal,
-  type ReviewedSignal,
-} from "./follow-plan.ts";
+import type { FollowPlan } from "./follow-plan.ts";
 import { computeClosedStats, type ClosedStat } from "./follow-advice.ts";
 import type { EventDay } from "./trade-events.ts";
 
 type BookTrade = {
   code?: string;
+  id?: string;
   name?: string;
   entry?: number;
   exit?: number | null;
   exitDate?: string | null;
   style?: string;
   variant?: string | null;
+  strategyId?: string | null;
 };
 
 type BookDay = { date: string; trades: BookTrade[] };
@@ -44,6 +39,22 @@ export const getFollowPlan = createServerFn({ method: "GET" }).handler(
     } catch {
       return { plan: null, why: "没登录或登录状态过期，读不到跟单账户" };
     }
+
+    const executionDate = (await import("./session.ts")).shanghaiDate();
+    const dataRoot = process.env.CHIHENG_DATA_DIR ?? `${process.cwd()}/data`;
+    if (userId === (await import("./book-file.ts")).OWNER_ID) {
+      const { readFollowPlanSnapshot } = await import("./follow-plan-snapshot.ts");
+      const frozen = await readFollowPlanSnapshot(executionDate, { root: dataRoot });
+      if (frozen.ok) {
+        return frozen.snapshot.status === "frozen"
+          ? { plan: frozen.snapshot.plan, why: null }
+          : { plan: null, why: frozen.snapshot.why };
+      }
+      if (frozen.kind !== "missing") {
+        return { plan: null, why: `今日跟单方案快照${frozen.kind === "corrupt" ? "损坏" : "读不到"}：${frozen.error}` };
+      }
+    }
+
     const { ensureUserBook, readUserBook } = await import("./book-file.ts");
     let days: BookDay[] = [];
     try {
@@ -58,8 +69,6 @@ export const getFollowPlan = createServerFn({ method: "GET" }).handler(
     }
 
     const budget = await readCapitalBudget();
-    const openPositions = countOpenSince(days, budget?.startedAt ?? null);
-
     // 跟单标记：只算已落袋战绩（与推送同一口径 follow-advice）
     let stats: Record<string, ClosedStat> = {};
     try {
@@ -81,25 +90,31 @@ export const getFollowPlan = createServerFn({ method: "GET" }).handler(
       /* 战绩读不到就少一列跟单标记，不影响方案本身 */
     }
 
-    // 读 09:26 竞价审核名单（一次读盘，日期与信号同源）
-    let signals: FollowPlanSignal[] = [];
-    let why: string | null = null;
-    let date = "";
+    // 读今日竞价审核名单；无冻结快照时仍按与推送相同的 canonical builder 现算。
+    let raw: unknown;
     try {
       const { readFile } = await import("node:fs/promises");
-      const path = `${process.env.CHIHENG_DATA_DIR ?? `${process.cwd()}/data`}/signals/reviewed.json`;
-      const raw = JSON.parse(await readFile(path, "utf8")) as { date?: string; signals?: ReviewedSignal[] };
-      date = typeof raw.date === "string" ? raw.date : "";
-      signals = toFollowSignals(Array.isArray(raw.signals) ? raw.signals : [], stats);
-    } catch {
-      why = "09:26 竞价审核名单还没生成（开盘后才有）";
+      const path = `${dataRoot}/signals/reviewed.json`;
+      raw = JSON.parse(await readFile(path, "utf8")) as unknown;
+    } catch (error) {
+      const detail = error instanceof Error && "code" in error && error.code === "ENOENT"
+        ? "09:26 竞价审核名单还没生成（开盘后才有）"
+        : `09:26 竞价审核名单读不到：${error instanceof Error ? error.message : String(error)}`;
+      return { plan: null, why: detail };
     }
-    if (!date) {
-      const { shanghaiDate } = await import("./session.ts");
-      date = shanghaiDate();
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      return { plan: null, why: "09:26 竞价审核名单格式无效，拒绝生成跟单方案。" };
     }
-
-    const plan = buildFollowPlan({ date, budget, openPositions, signals });
-    return { plan, why };
+    const { buildCanonicalFollowPlanSnapshot } = await import("./follow-plan-snapshot.ts");
+    const preview = buildCanonicalFollowPlanSnapshot({
+      executionDate,
+      frozenAt: new Date().toISOString(),
+      frozenBy: "getFollowPlan-preview",
+      reviewed: raw as { date?: unknown; selectionDate?: unknown; signals?: unknown },
+      budget,
+      bookDays: days.map((day) => ({ date: day.date, trades: day.trades })),
+      stats,
+    });
+    return { plan: preview.plan, why: preview.why };
   },
 );

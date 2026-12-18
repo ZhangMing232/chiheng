@@ -48,3 +48,49 @@ test("007-4 保活端点统一 /today（start-mac 与 keep-alive 都不探 /）"
   assert.match(keep, /\/today/, "keep-alive 探 /today");
   assert.doesNotMatch(startMac, /127\.0\.0\.1:\$\{PORT\}\/"/, "不许探 /");
 });
+
+test("收盘策略判决只有成功才记当天，子进程失败会释放运行锁并重试", () => {
+  const start = src.indexOf("function runStrategyVerdict() {");
+  const end = src.indexOf("function runSignalGen() {", start);
+  const body = src.slice(start, end);
+  assert.match(body, /strategyVerdictRanDay === day \|\| strategyVerdictRunning \|\| shuttingDown/);
+  assert.match(body, /strategyVerdictRunning = true;[\s\S]*?child\.once\("error"/);
+  assert.match(body, /Date\.now\(\) < strategyVerdictRetryAfter/);
+  assert.match(body, /child\.once\("error"[\s\S]*?strategyVerdictRunning = false;/);
+  assert.match(body, /strategyVerdictFailures \+= 1;[\s\S]*?strategyVerdictRetryAfter = Date\.now\(\) \+ delay;/);
+  assert.match(body, /child\.once\("exit", \(code\) => \{[\s\S]*?if \(code === 0\) \{\s*strategyVerdictRanDay = day;/);
+  assert.equal((body.match(/strategyVerdictRanDay = day;/g) ?? []).length, 1, "失败分支不能提前落当天标记");
+});
+
+test("收盘候选生成只有成功或已有当日文件才去重，失败可以重试", () => {
+  const start = src.indexOf("function runSignalGen() {");
+  const end = src.indexOf("function runSignalReview() {", start);
+  const body = src.slice(start, end);
+  assert.match(body, /signalGenRanDay === day \|\| signalGenRunning \|\| shuttingDown/);
+  assert.match(body, /readSignalField\("candidates\.json", "date"\) === day[\s\S]*?signalGenRanDay = day;\s*return;/);
+  assert.match(body, /Date\.now\(\) < signalGenRetryAfter/);
+  assert.match(body, /child\.once\("error"[\s\S]*?signalGenRunning = false;/);
+  assert.match(body, /signalGenFailures \+= 1;[\s\S]*?signalGenRetryAfter = Date\.now\(\) \+ delay;/);
+  assert.match(body, /child\.once\("exit", \(code\) => \{[\s\S]*?if \(code === 0\) \{\s*signalGenRanDay = day;/);
+  assert.equal((body.match(/signalGenRanDay = day;/g) ?? []).length, 2, "仅成功完成或读到当日有效候选时落标");
+});
+
+test("竞价审核失败或空退出码不会记成功，且释放锁后可重试", () => {
+  const start = src.indexOf("function runSignalReview() {");
+  const end = src.indexOf("// ── 竞价买单推送", start);
+  const body = src.slice(start, end);
+  assert.match(body, /signalReviewRunning = true;[\s\S]*?watchRetryableChild\(child/);
+  assert.match(body, /onSuccess: \(\) => \{\s*signalReviewRunning = false;\s*signalReviewRanDay = day;/);
+  assert.match(body, /onFailure: \(failure\) => \{\s*signalReviewRunning = false;/);
+  assert.match(body, /signalReviewFailures \+= 1;\s*const delay = retryDelayMs\(signalReviewFailures\);\s*signalReviewRetryAfter = Date\.now\(\) \+ delay;/);
+  assert.match(body, /Date\.now\(\) < signalReviewRetryAfter/);
+  assert.match(body, /failure\.type === "error" \? failure\.error\.message/);
+  assert.match(src, /import \{ watchRetryableChild \} from "\.\/lib\/retryable-child\.mjs"/);
+});
+
+test("home-server and session calendar share one holiday source", () => {
+  const session = readFileSync("src/lib/market/session.ts", "utf8");
+  assert.match(src, /import \{ MARKET_HOLIDAYS \} from "\.\.\/src\/lib\/market\/market-holidays\.mjs"/);
+  assert.doesNotMatch(src, /const MARKET_HOLIDAYS = new Set\(/);
+  assert.match(session, /import \{ MARKET_HOLIDAYS as HOLIDAYS \} from "\.\/market-holidays\.mjs"/);
+});

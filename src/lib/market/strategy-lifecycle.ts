@@ -79,8 +79,10 @@ export function buildLifecycle(
   variants: VariantDef[],
   gates: Record<string, GateRecord> = {},
   recentDays = 5,
+  genomeCandidates: { id: string; name?: string; status?: string; paperStatus?: string }[] = [],
 ): StrategyLifecycle[] {
   const defById = new Map(variants.map((v) => [v.id, v]));
+  const genomeById = new Map(genomeCandidates.map((candidate) => [candidate.id, candidate]));
   const sorted = [...days].sort((a, b) => (a.date < b.date ? -1 : 1));
 
   // 先按策略汇总账本痕迹
@@ -102,11 +104,12 @@ export function buildLifecycle(
   const out: StrategyLifecycle[] = [];
   for (const [id, a] of acc) {
     const def = defById.get(id);
+    const genome = genomeById.get(id);
     // 原版 = id 就是 style 本身（value / rebound …）；变体 id 带后缀（value-stop10），
     // 一律走它自己的 status，不查母策略名单。
     const mother = isPlainStyle(id, a.style);
     const gate = gates[id];
-    const configStatus = def?.status ?? "";
+    const configStatus = def?.status ?? genome?.paperStatus ?? genome?.status ?? "";
 
     // 距最新交易日隔了几个交易日
     const idx = sorted.findIndex((d) => d.date === a.lastDay);
@@ -121,6 +124,19 @@ export function buildLifecycle(
     if (gate?.state === "disabled") {
       state = "已淘汰";
       basis = `闸门停用：${gate.reason ?? "原因未记"}`;
+    } else if (genome?.paperStatus === "rejected") {
+      state = "已淘汰";
+      basis = "独立纸面验证未过预登记判决门槛";
+    } else if (genome?.paperStatus === "qualified") {
+      state = "已停";
+      basis = "独立纸面验证通过；尚未授权进入实盘或跟单";
+    } else if (genome && (genome.paperStatus === "running" || genome.paperStatus === "queued" || genome.status === "promoted")) {
+      state = genome.paperStatus === "running" && activeLately ? "运行中" : "空转";
+      basis = genome.paperStatus === "queued"
+        ? "回测通过，等待纸面验证名额"
+        : genome.paperStatus === "running"
+          ? activeLately ? "独立纸面验证中，近期有开仓" : "独立纸面验证中，近期无新开仓"
+          : "回测通过，尚未排入纸面验证";
     } else if (mother && CODE_RETIRED.has(id)) {
       state = "已淘汰";
       basis = "代码 RETIRED_STYLES：不再建仓，只结算历史仓";
@@ -159,7 +175,7 @@ export function buildLifecycle(
 
     out.push({
       id,
-      name: def?.name ?? (id === "foresight" ? "前瞻验证" : id),
+      name: genome?.name ?? def?.name ?? (id === "foresight" ? "前瞻验证" : id),
       state,
       basis,
       configStatus,

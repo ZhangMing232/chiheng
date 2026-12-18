@@ -11,50 +11,9 @@
  */
 import type { SessionInfo } from "@/lib/market/types";
 
-const HOLIDAYS = new Set([
-  "2026-01-01",
-  "2026-01-02",
-  "2026-02-16",
-  "2026-02-17",
-  "2026-02-18",
-  "2026-02-19",
-  "2026-02-20",
-  "2026-02-23",
-  "2026-04-06",
-  "2026-05-01",
-  "2026-05-04",
-  "2026-05-05",
-  "2026-06-19",
-  "2026-09-25",
-  "2026-10-01",
-  "2026-10-02",
-  "2026-10-05",
-  "2026-10-06",
-  "2026-10-07",
-  // 2027 年：按《全国年节及纪念日放假办法》（2024 年修订）的调休原则和 2027 年的
-  // 农历、公历日历核对过——只写工作日闭市日，周末和调休补班都不影响交易，所以
-  // 除夕逢周五春节连休 9 天、端午中秋逢周三只放当天这类细节都在这里了。
-  // 国务院办公厅一般在上一年的 11 月前后发布次年具体的放假调休通知，通知发布后
-  // 再最终确认一遍。只写工作日：周末本来就不交易，写进来没有意义。
-  "2027-01-01", // 元旦
-  "2027-02-05", // 除夕（自 2025 年起纳入法定假日）
-  "2027-02-08", // 春节初三；初四至初六，除夕逢周五时连休可达 9 天
-  "2027-02-09",
-  "2027-02-10",
-  "2027-02-11",
-  "2027-02-12",
-  "2027-04-05", // 清明，周一，与前后周末连休三天
-  "2027-05-03", // 劳动节，法定 5/1、5/2 恰逢周末，调休五天
-  "2027-05-04",
-  "2027-05-05",
-  "2027-06-09", // 端午，周三，只在当天
-  "2027-09-15", // 中秋，周三，只在当天
-  "2027-10-01", // 国庆，周五，自 10/1 起调休七天
-  "2027-10-04",
-  "2027-10-05",
-  "2027-10-06",
-  "2027-10-07",
-]);
+// 调度器与页面/脚本共用此表，避免休市口径漂移。
+// 2027 年仍沿用原有推算日期，待官方交易所安排核对；本次不改变任何休市日。
+import { MARKET_HOLIDAYS as HOLIDAYS } from "./market-holidays.mjs";
 
 /** 周末和 HOLIDAYS 里的日期都不是交易日。weekday 不传就按上海时区自己算。 */
 export function isTradingDay(date: string, weekday?: string): boolean {
@@ -66,6 +25,20 @@ export function isTradingDay(date: string, weekday?: string): boolean {
       new Date(`${date}T12:00:00+08:00`),
     );
   return day !== "Sat" && day !== "Sun";
+}
+
+/** 最近一个早于给定日期的交易日；支持跨年和节假日，不依赖年份起点。 */
+export function previousTradingDay(date: string, maxCalendarDays = 366): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  const cursor = new Date(`${date}T00:00:00Z`);
+  if (!Number.isFinite(cursor.getTime()) || cursor.toISOString().slice(0, 10) !== date) return null;
+  const limit = Math.max(1, Math.min(366, Math.floor(maxCalendarDays)));
+  for (let i = 0; i < limit; i += 1) {
+    cursor.setUTCDate(cursor.getUTCDate() - 1);
+    const candidate = cursor.toISOString().slice(0, 10);
+    if (isTradingDay(candidate)) return candidate;
+  }
+  return null;
 }
 
 function shanghaiParts(now: number) {

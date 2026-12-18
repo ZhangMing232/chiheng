@@ -12,6 +12,7 @@
 
 import { readUserBook, OWNER_ID } from "@/lib/market/book-file";
 import { channelOf, styleLabel, type Channel } from "@/lib/market/ledger";
+import { isFollowAccountTrade } from "@/lib/market/follow-plan";
 
 /** 账本里一笔的宽松形状（PaperTrade 之外的字段也读）。 */
 type TradeShape = {
@@ -24,7 +25,16 @@ type TradeShape = {
   variant?: string | null;
   deepScan?: boolean | null;
   hold?: number;
+  /** 2026-12-18：基因组纸面单带 strategyId，属研究轨道，不是用户跟单账户的成交。 */
+  strategyId?: string | null;
 };
+
+/**
+ * 账本摘要的「真实跟单账户」判定复用 follow-plan.isFollowAccountTrade（单一出处）：
+ * 基因组纸面单（strategyId）和前瞻观察腿（variant=foresight）不进摘要——
+ * 它们写在同一个账本文件里，但属于研究/观察轨道，混进推送会被误当成"系统让我跟的单"。
+ * （2026-12-18 要求2/3；判定函数来自 follow-plan，测试在那边。）
+ */
 
 type DayShape = { date?: string; trades?: TradeShape[] };
 
@@ -86,6 +96,7 @@ export async function readBookSummary(): Promise<BookSummary> {
 
     for (const d of days) {
       for (const t of d.trades ?? []) {
+        if (!isFollowAccountTrade(t)) continue; // 纸面单/前瞻腿不进跟单摘要
         if (t.exit != null) continue;
         holdingCount++;
         if (typeof t.entry !== "number") continue;
@@ -103,6 +114,7 @@ export async function readBookSummary(): Promise<BookSummary> {
     }
     open.sort((a, b) => a.entryDate.localeCompare(b.entryDate));
     for (const t of latest?.trades ?? []) {
+      if (!isFollowAccountTrade(t)) continue; // 纸面单/前瞻腿不进跟单摘要
       if (typeof t.entry !== "number") continue;
       const style = t.style ?? "未标";
       opened.push({

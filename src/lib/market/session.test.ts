@@ -14,7 +14,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DAY_BAR_READY_MINUTES, dayBarReady, isTradingDay, sessionPhase, shanghaiDate, shanghaiHour } from "@/lib/market/session";
+import { DAY_BAR_READY_MINUTES, dayBarReady, isTradingDay, previousTradingDay, sessionPhase, shanghaiDate, shanghaiHour } from "@/lib/market/session";
 
 /** 用带 +08:00 的字面量造时刻，不受本机时区影响。 */
 const at = (iso: string): number => Date.parse(`${iso}+08:00`);
@@ -40,6 +40,18 @@ test("休市日恒 true：今天没有这根 K 线，谈不上定型", () => {
 
 test("缓冲就是 5 分钟，写死在这里方便改的时候看见影响面", () => {
   assert.equal(DAY_BAR_READY_MINUTES, 15 * 60 + 5);
+});
+
+test("previousTradingDay：跨周末、节假日和年份边界回到真实前一交易日", () => {
+  assert.equal(previousTradingDay("2026-11-16"), "2026-11-13");
+  assert.equal(previousTradingDay("2026-02-24"), "2026-02-13", "春节休市后回到节前最后一个交易日");
+  assert.equal(previousTradingDay("2027-01-04"), "2026-12-31", "跨年时不能从当年 1 月 1 日开始截断日历");
+});
+
+test("previousTradingDay：拒绝无效日期，并允许调用方收紧回看范围", () => {
+  assert.equal(previousTradingDay("2026-02-30"), null);
+  assert.equal(previousTradingDay("bad-date"), null);
+  assert.equal(previousTradingDay("2026-11-16", 1), null, "范围内只有周末时不猜测交易日");
 });
 
 

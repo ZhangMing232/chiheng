@@ -11,10 +11,11 @@
  *   前瞻 = 昨收落档的验证腿（variant=foresight）
  */
 
-export type Channel = "现役" | "挑战者" | "深扫" | "前瞻";
-export const CHANNEL_ORDER: Channel[] = ["现役", "挑战者", "深扫", "前瞻"];
+export type Channel = "现役" | "挑战者" | "深扫" | "前瞻" | "纸面实验";
+export const CHANNEL_ORDER: Channel[] = ["现役", "挑战者", "深扫", "前瞻", "纸面实验"];
 
-export function channelOf(t: { variant?: string | null; deepScan?: boolean | null }): Channel {
+export function channelOf(t: { variant?: string | null; deepScan?: boolean | null; strategyId?: string | null }): Channel {
+  if (t.strategyId) return "纸面实验";
   if (t.variant === "foresight") return "前瞻";
   if (t.deepScan) return "深扫";
   if (t.variant) return "挑战者";

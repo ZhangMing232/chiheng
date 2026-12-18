@@ -38,6 +38,20 @@ const base: StoredBook<Day> = {
   days: [{ date: "2026-10-20", trades: [{ id: "old" }] }],
 };
 
+test("CHIHENG_DATA_DIR 与全仓同口径：账本走外置数据目录", () => {
+  const dir = mkdtempSync(join(tmpdir(), "chiheng-book-env-"));
+  const prev = process.env.CHIHENG_DATA_DIR;
+  const external = join(dir, "external-data");
+  process.env.CHIHENG_DATA_DIR = external;
+  try {
+    assert.equal(bookPath("dev-user"), join(external, "books", "dev-user.json"));
+  } finally {
+    if (prev === undefined) delete process.env.CHIHENG_DATA_DIR;
+    else process.env.CHIHENG_DATA_DIR = prev;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("读账本带内容版本，写回后版本会变", async () => {
   await withTmp(async () => {
     // 手动建目录（withTmp 只给空目录，bookPath 的父目录要存在）

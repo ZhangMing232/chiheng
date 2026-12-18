@@ -31,8 +31,10 @@ export type StoredBook<T> = {
   nextSettleAt?: number;
 };
 
-const booksDir = () => posixJoin(process.cwd(), "data", "books");
-const legacyPath = () => posixJoin(process.cwd(), "data", "journal.json");
+/** 与全仓一致：外置盘用 CHIHENG_DATA_DIR，缺省才是 cwd/data。 */
+const dataDir = () => (process.env.CHIHENG_DATA_DIR ?? posixJoin(process.cwd(), "data")).replace(/\/+$/, "") || ".";
+const booksDir = () => posixJoin(dataDir(), "books");
+const legacyPath = () => posixJoin(dataDir(), "journal.json");
 
 /** 用户 id 只允许字母、数字、下划线和减号，避免被人写成 ../ 去读别的文件。 */
 export function safeUserId(id: string): string {

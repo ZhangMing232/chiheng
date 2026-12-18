@@ -166,6 +166,7 @@ async function main() {
         const hs = halvesSameSignOf(trades);
         const v = judgeGenomeVerdict({
           ran: true, trades: trades.length,
+          exitDays: cg?.days ?? 0,
           excessPp: cg ? cg.excess * 100 : null,
           clusteredT: cg ? cg.clusterT : null,
           halvesSameSign: hs,

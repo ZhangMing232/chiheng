@@ -10,12 +10,11 @@
  * 轨道负责真正的策略演化。
  *
  * 你需要知道的（纪律）：
- * 1. **新 spec 照样先过 6 关 + 信噪比≥2 才许上线**（STRATEGY-GEN2 §2.1 铁律）。
+ * 1. **新 spec 照样先过 6 关 + 信噪比≥2 才进纸面验证**（STRATEGY-GEN2 §2.1 铁律）。
  *    AI 提的只是候选，判决和换算都不在它手里——它碰不到线上冠军参数、碰不到
  *    6 关判决函数。这条轨道不破坏旧通道的验证闸门。
- * 2. **近亲封禁 + 同家族封禁**：新 spec 的选股逻辑（select 条件抽出的
- *    变量×运算符签名）若和已有 spec 或**已淘汰 spec**高度重合，直接拒——这正是
- *    治「换汤不换药」的核心手段。AI 拿到死因档案，被明确要求「换正交思路，别微调近亲」。
+ * 2. **策略版本身份独立**：每个规则版本有 fingerprint/familyId/revision；parentId 只记录来源，
+ *    父子分别验证和统计。无来源近亲和规则完全相同的提案会拒绝，注明父版本的迭代允许保留相似骨架。
  * 3. 表达式走 factor-expr 的 spec 编译器（白名单 + 比较运算），没有 eval。
  *    选股条件用比较运算写（如 "pe <= 18"），求值 === 1 才入选。
  * 4. 数据在 data/strategy-genome.json（在 .gitignore 里，换机器重跑）。
@@ -35,12 +34,24 @@ const fsApi = () => import("node:fs/promises");
 const posixJoin = (...parts: string[]): string => parts.join("/");
 
 export type GenomeStatus = "proposed" | "testing" | "promoted" | "rejected" | "tombstone";
+export type GenomePaperStatus = "queued" | "running" | "qualified" | "rejected";
 
 /** 一套候选策略 spec，带进化轨道自己的状态机。 */
 export type GenomeCandidate = StrategySpec & {
   status: GenomeStatus;
   since: string;
   source: "ai" | "manual";
+  /** 父子只表示研究来源；盈亏样本与淘汰状态互相独立。 */
+  parentId?: string;
+  familyId?: string;
+  revision?: number;
+  fingerprint?: string;
+  /** 回测通过后的独立模拟盘阶段，不代表真钱许可。 */
+  paperStatus?: GenomePaperStatus;
+  paperStartedAt?: string;
+  /** 从队列重新获得家族名额的时间；保留首次启动时间供审计。 */
+  paperResumedAt?: string;
+  paperVerdict?: { at: string; trades: number; exitDays?: number; excessPp: number | null; clusteredT: number | null; halvesSameSign: boolean | null; avgRetPct?: number | null; winRate?: number | null; beatRate?: number | null; reason: string };
   /** 来自哪次失败死因（post-mortem 溯源），调试/复盘用。 */
   fromFailure?: string;
   /** 若被 6 关/回测淘汰，记败在哪。 */
@@ -64,6 +75,7 @@ export type GenomeCandidate = StrategySpec & {
   verdict?: {
     at: string;
     trades: number;
+    exitDays?: number;
     excessPp: number | null;
     clusteredT: number | null;
     halvesSameSign: boolean | null;
@@ -160,6 +172,7 @@ export function isNearTwin(
 
 export type GenomeProposal = StrategySpec & {
   rationale: string;
+  parentId?: string;
   /**
    * AI 声明「这个 spec 用了哪些已过 6 关的因子」（因子 id 数组）。
    * 这是因子→策略融合的溯源：没有它，页面没法把「过了 6 关的因子」和
@@ -169,6 +182,89 @@ export type GenomeProposal = StrategySpec & {
   /** seededFrom 的来源：fusion = 代码直接熔的兜底；ai = AI 自己声明的。 */
   seededFromHow?: "fusion" | "ai";
 };
+
+type StrategyIdentityInput = StrategySpec & {
+  seededFrom?: readonly string[];
+  seededFactors?: { factorIds?: readonly string[] };
+};
+
+function normalizedSeededFactorIds(spec: StrategyIdentityInput): string[] {
+  const raw = spec.seededFactors?.factorIds ?? spec.seededFrom ?? [];
+  return [...new Set(raw.filter((id): id is string => typeof id === "string").map((id) => id.trim()).filter(Boolean))].sort();
+}
+
+function ruleFingerprintPayload(spec: StrategySpec) {
+  const p = spec.pricing;
+  return {
+    select: [...spec.select].map((x) => x.trim()).sort(),
+    rankBy: spec.rankBy.trim(),
+    pricing: { shape: p.shape, pct: p.pct, buyPe: p.buyPe, sellPe: p.sellPe, stopPe: p.stopPe, buyExpr: p.buyExpr?.trim(), sellExpr: p.sellExpr?.trim(), stopExpr: p.stopExpr?.trim() },
+    holdDays: spec.holdDays,
+    stopPct: spec.stopPct,
+    targetPct: spec.targetPct,
+  };
+}
+
+/** 不含因子来源的规则指纹：用于规则级去重和组合预筛。 */
+export function ruleFingerprint(spec: StrategySpec): string {
+  return JSON.stringify(ruleFingerprintPayload(spec));
+}
+
+/** 规则内容 + 因子来源指纹：名称、判决状态和备注不参与策略身份。 */
+export function strategyFingerprint(spec: StrategyIdentityInput): string {
+  const seededFactors = normalizedSeededFactorIds(spec);
+  return JSON.stringify({
+    ...ruleFingerprintPayload(spec),
+    ...(seededFactors.length > 0 ? { seededFactors } : {}),
+  });
+}
+
+/** 组合扩展是否真的引入了新的选股/排序签名，而不是只在旧规则上多挂一个因子 id。 */
+function hasNewRuleToken(candidate: StrategySpec, base: StrategySpec): boolean {
+  const baseTokens = new Set(specSignature(base));
+  return specSignature(candidate).some((token) => !baseTokens.has(token));
+}
+
+/** 同一组来源因子派生出的阈值/规则候选共属一个试验家族；来源顺序与重复项不影响身份。 */
+export function familyIdFromSeededFactors(factorIds: readonly string[] | null | undefined): string | null {
+  const ids = [...new Set((factorIds ?? []).map((id) => id.trim()).filter(Boolean))].sort();
+  return ids.length > 0 ? `factor:${ids.join("+")}` : null;
+}
+
+/** 读新旧 candidate 都能推导 family，供配额器兼容尚未回填 identity 的旧档案。 */
+export function genomeFamilyIdOf(
+  candidate: Pick<GenomeCandidate, "id" | "name" | "familyId" | "seededFactors" | "note"> & { rationale?: string },
+): string {
+  if (candidate.familyId) return candidate.familyId;
+  const seededFamily = familyIdFromSeededFactors(candidate.seededFactors?.factorIds);
+  if (seededFamily) return seededFamily;
+
+  // 兼容 2026-12-15 旧组合网格：当时候选没有 seededFactors，只有可核实的网格 id、名称和 rationale。
+  // 仅匹配这批明确标注「大市值低换手活跃」来源的历史网格，不从普通名字猜策略家族。
+  const legacyGrid = /^grid-f\d+-t\d+-d\d+-c-?\d+$/.test(candidate.id);
+  const legacySource = `${candidate.name}\n${candidate.note ?? ""}\n${candidate.rationale ?? ""}`;
+  if (legacyGrid && candidate.name.startsWith("大市值低换手 阈值") && legacySource.includes("大市值低换手活跃的阈值网格")) {
+    return familyIdFromSeededFactors(["largecap_shrink_days"]) as string;
+  }
+  return candidate.id;
+}
+
+/** 分配不可变版本/家族身份；从父版本演化也不继承任何成绩。 */
+export function assignGenomeIdentity(existing: GenomeCandidate[], proposal: GenomeProposal): Pick<GenomeCandidate, "parentId" | "familyId" | "revision" | "fingerprint"> {
+  const fingerprint = strategyFingerprint(proposal);
+  const parent = proposal.parentId ? existing.find((c) => c.id === proposal.parentId) : undefined;
+  // 2026-12-18 修（要求4）：家族身份由「实际因子组合」决定，不由 parentId 决定。
+  // 父子若用同一因子组合 → familyId 天然相同（同源 v2）；子版本换了因子组合 →
+  // 独立家族、独立收益统计。parentId 只记录研究来源，不继承成绩也不绑架家族身份。
+  // 旧行为「有 parent 就无条件继承父 familyId」会让换了因子的子版本被误判同源、
+  // 挤占同一纸面名额并混淆家族级统计。
+  const factorFamily = familyIdFromSeededFactors(proposal.seededFrom);
+  const familyId = factorFamily ?? (parent ? genomeFamilyIdOf(parent) : proposal.id);
+  const familyRows = existing.filter((candidate) => genomeFamilyIdOf(candidate) === familyId);
+  const revision = familyRows.length === 0 ? 1 : Math.max(...familyRows.map((candidate) => candidate.revision ?? 1)) + 1;
+  if (!parent) return { familyId, revision, fingerprint };
+  return { parentId: parent.id, familyId, revision, fingerprint };
+}
 
 const ID_RE = /^[a-z][a-z0-9_-]{1,31}$/;
 const PRICING_SHAPES = ["spot", "prevPct", "peAnchor", "breakout", "expr"] as const;
@@ -203,6 +299,8 @@ export function parseGenomeProposals(
   existing: GenomeCandidate[],
   /** 已淘汰 spec 的签名——近亲直接拒，避免「死了又提一模一样的」。 */
   deadSpecs: StrategySpec[] = [],
+  /** 本轮已通过的因子 id；传入时会拒绝 AI 编造的 seededFrom。 */
+  knownFactorIds?: readonly string[],
 ): GenomeCheck {
   const start = raw.indexOf("[");
   const end = raw.lastIndexOf("]");
@@ -220,16 +318,27 @@ export function parseGenomeProposals(
   const ids = new Set(existing.map((c) => c.id));
   const allSpecsForTwin = [...existing, ...deadSpecs];
   for (const item of arr) {
-    const p = item as Partial<GenomeProposal>;
+    // seededFactors 是写盘层/旧档案字段，不在对外 GenomeProposal 类型里；
+    // 这里只在解析入口做宽松形状，随后与 seededFrom 过同一个未知因子闸。
+    const p = item as Partial<GenomeProposal> & { seededFactors?: { factorIds?: readonly string[] } };
     const fail = (reason: string) => rejected.push({ proposal: item, reason });
     if (typeof p?.id !== "string" || !ID_RE.test(p.id)) { fail("id 缺失或不合法（要小写字母开头的 slug）"); continue; }
     if (ids.has(p.id)) { fail(`id「${p.id}」已存在`); continue; }
+    if (p.parentId != null && (typeof p.parentId !== "string" || !existing.some((c) => c.id === p.parentId))) {
+      fail(`parentId「${String(p.parentId)}」不存在；全新策略请省略 parentId`);
+      continue;
+    }
     if (typeof p.name !== "string" || p.name.trim().length < 2) { fail("name 缺失或太短"); continue; }
     if (!Array.isArray(p.select) || p.select.length === 0) { fail("select 必须是非空数组"); continue; }
     if (typeof p.rankBy !== "string" || !exprOk(p.rankBy)) { fail("rankBy 缺失或不过编译"); continue; }
+    let invalidSelectReason: string | undefined;
     for (const cond of p.select) {
-      if (typeof cond !== "string" || !exprOk(cond)) { fail(`选股条件不过编译：${String(cond)}`); break; }
+      if (typeof cond !== "string" || !exprOk(cond)) {
+        invalidSelectReason = `选股条件不过编译：${String(cond)}`;
+        break;
+      }
     }
+    if (invalidSelectReason) { fail(invalidSelectReason); continue; }
     if (!p.pricing || typeof p.pricing !== "object") { fail("pricing 缺失"); continue; }
     const perr = pricingOk(p.pricing);
     if (perr) { fail(perr); continue; }
@@ -237,6 +346,26 @@ export function parseGenomeProposals(
     if (typeof p.stopPct !== "number" || p.stopPct < 3 || p.stopPct > 40) { fail("stopPct 越界（3~40）"); continue; }
     if (typeof p.targetPct !== "number" || p.targetPct < 1 || p.targetPct > 80) { fail("targetPct 越界（1~80）"); continue; }
     if (typeof p.rationale !== "string" || p.rationale.trim().length < 10) { fail("rationale（经济逻辑）太短，少于 10 字"); continue; }
+    // seededFrom 只收字符串数组。若调用方提供了本轮已通过因子集合，未知来源必须拒绝，
+    // 否则 AI 可以制造虚假的 factor family 并污染策略身份/配额。
+    const seededFrom = Array.isArray(p.seededFrom)
+      ? [...new Set(p.seededFrom.filter((x): x is string => typeof x === "string" && x.trim().length > 0).map((x) => x.trim()))].sort()
+      : [];
+    // 2026-12-18 修（要求5）：因子来源有两条通道——seededFrom（AI/融合提案）和
+    // seededFactors.factorIds（写盘层/旧档案）。两条都必须过同一个未知因子闸。
+    // 原来只校 seededFrom，AI 只要把未知因子塞进 seededFactors 就能绕过校验、
+    // 制造虚假 family 并污染 strategyFingerprint。这里统一用两个来源的并集校验。
+    const declaredFactorIds = [...new Set([
+      ...seededFrom,
+      ...(Array.isArray(p.seededFactors?.factorIds)
+        ? p.seededFactors.factorIds.filter((x): x is string => typeof x === "string" && x.trim().length > 0).map((x) => x.trim())
+        : []),
+    ])].sort();
+    if (knownFactorIds && declaredFactorIds.some((id) => !knownFactorIds.includes(id))) {
+      const unknown = declaredFactorIds.filter((id) => !knownFactorIds.includes(id));
+      fail(`因子来源含未知因子：${unknown.join("、")}；只能使用本轮已通过的因子`);
+      continue;
+    }
     // 可判性闸：spec 用到的变量必须回测取得到，否则这条 spec 永远判不了（会一直卡在
     // proposed，等于白提）。**在提议端就拒，并告诉它能用什么**——事后发现判不了更亏。
     const unjudgeable = specVarsUsed(p as StrategySpec).filter((v) => SPEC_UNAVAILABLE[v]);
@@ -248,19 +377,34 @@ export function parseGenomeProposals(
       );
       continue;
     }
-    // 近亲封禁：选股签名和已有/已淘汰 spec 重叠超阈值 → 拒
+    if (allSpecsForTwin.some((s) => strategyFingerprint(s) === strategyFingerprint(p as StrategySpec))) {
+      fail("策略规则与已有版本完全相同；改名称或 id 不算新策略");
+      continue;
+    }
+    // 同一批提案也必须互相去重；否则一次 AI 返回就能塞进多份近亲版本。
     const twin = isNearTwin(p as StrategySpec, allSpecsForTwin);
-    if (twin.twin) {
+    const twinSpec = twin.withId ? allSpecsForTwin.find((s) => s.id === twin.withId) as StrategyIdentityInput | undefined : undefined;
+    const sameFactorSource = twinSpec
+      ? JSON.stringify(normalizedSeededFactorIds(twinSpec)) === JSON.stringify(seededFrom)
+      : true;
+    const strictFactorNearTwin = p.seededFromHow === "fusion";
+    // 组合是从单因子/低阶组合扩展出来的：只有确实增加新签名 token 时才允许跨复杂度近亲豁免；
+    // 单纯多挂因子 id、条件完全被覆盖的候选仍会被拒绝。
+    const expansionAddsNewToken = twinSpec != null
+      && seededFrom.length > normalizedSeededFactorIds(twinSpec).length
+      && hasNewRuleToken(p as StrategySpec, twinSpec);
+    if (twin.twin && (strictFactorNearTwin || sameFactorSource) && !expansionAddsNewToken && (!p.parentId || p.parentId !== twin.withId)) {
       fail(`选股逻辑和「${twin.withId}」近亲（签名重叠 ${(twin.overlap * 100).toFixed(0)}%），这是换汤不换药——换正交思路再提`);
       continue;
     }
     ids.add(p.id);
-    // seededFrom 只收字符串数组（AI 偶尔会塞对象/数字进来，别让它污染类型）。
-    const seededFrom = Array.isArray(p.seededFrom)
-      ? p.seededFrom.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
-      : [];
+    allSpecsForTwin.push(p as StrategySpec);
     accepted.push({
       ...(p as GenomeProposal),
+      // 2026-12-18 修（要求5）：剥掉提案自带的 seededFactors——身份只能由已校验的
+      // seededFrom 决定，写盘层会从 seededFrom 重建 seededFactors（连同因子名）。
+      // 防止提案用未经校验的 seededFactors.factorIds 影响 familyId/指纹。
+      ...({ seededFactors: undefined } as Pick<GenomeCandidate, "seededFactors">),
       fromFailure: (p as { fromFailure?: string }).fromFailure,
       ...(seededFrom.length > 0 ? { seededFrom } : {}),
     });
@@ -387,7 +531,8 @@ const COMMON_VARS: string[] = FACTOR_EXPR_VARS.filter((v) => (SPEC_EXPR_VARS as 
 export function buildGenomePrompt(ctx: GenomeContext): string {
   const specLines = [...ctx.liveSpecs, ...ctx.deadSpecs].map((s) => {
     const sel = s.select.join(" 且 ");
-    return `- ${s.name}（${s.id}，${s.status}）：${sel}；排序 ${s.rankBy}；定价 ${s.pricing.shape}${s.pricing.pct != null ? ` pct=${s.pricing.pct}` : ""}；持有${s.holdDays}天 止损${s.stopPct}% 目标${s.targetPct}%`;
+    const lineage = s.parentId ? `；来源 ${s.parentId} / ${s.familyId ?? s.parentId} v${s.revision ?? "?"}` : `；家族 ${s.familyId ?? s.id} v${s.revision ?? 1}`;
+    return `- ${s.name}（${s.id}，${s.status}${lineage}）：${sel}；排序 ${s.rankBy}；定价 ${s.pricing.shape}${s.pricing.pct != null ? ` pct=${s.pricing.pct}` : ""}；持有${s.holdDays}天 止损${s.stopPct}% 目标${s.targetPct}%`;
   });
   return [
     "你在管理一个 A 股量化项目的「策略基因组」进化轨道。目标不是微调出场参数，而是**产出全新的选股策略**——失败要能总结成「更新后的策略」或「一套全新策略」。",
@@ -401,11 +546,11 @@ export function buildGenomePrompt(ctx: GenomeContext): string {
       "。",
     "",
     "铁律（提案必须遵守）：",
-    "1. **必须和现有/已淘汰策略的选股逻辑正交**——不要只在老策略上改常数或加减一两个条件。要换思路（换选股维度、换排序逻辑、换定价锚）。近亲提案会被直接拒绝。",
+    "1. 全新策略要尽量正交；在现有版本上迭代时写 parentId。每个版本独立判决、独立模拟盘和独立盈亏；无来源近亲会被拒。",
     "2. 失败驱动：下面的死因档案告诉你「什么死过」，你要绕开它们，不是再试一遍。",
     "3. select 至少 1 条、必须含比较运算；rankBy 是数值表达式（越大越优先，如 \"40 - pe\" 或 \"-d60\"）；pricing 至少给形状。",
     "4. 范围：holdDays 1~60、stopPct 3~40、targetPct 1~80。",
-    "5. 每个给：id（小写slug）、name（中文）、select、rankBy、pricing、holdDays、stopPct、targetPct、rationale（经济逻辑，一两句，说清这套为什么可能和死掉的那些不一样）。可附 fromFailure 字段注明你针对哪条死因。",
+    "5. 每个给：id（小写slug）、name（中文）、select、rankBy、pricing、holdDays、stopPct、targetPct、rationale。如果是迭代现有策略，写 parentId；它只记录来源，不继承成绩。可附 fromFailure 字段。",
     "6. **如果你的选股/排序条件来自下面「已通过 6 关的因子」，必须写 seededFrom 字段列出那些因子 id**（数组，如 [\"shrinkDays\"]）。这是「因子→策略融合」的溯源，页面靠它把两层接起来。没用到就别写（别硬凑 id）。",
     "7. 提 1~2 个，宁缺毋滥。只输出 JSON 数组。",
     "",
@@ -496,6 +641,7 @@ export async function runGenomeLoop(trigger: "manual" | "auto" = "manual"): Prom
     raw,
     genome.list,
     deadSpecs.map((d) => d),
+    passedFactorSeeds.map((factor) => factor.id),
   );
   // 融合回退：AI 这轮没产出可用提案，但有已通过 6 关的因子 → 熔成 spec 种子顶上。
   // 遍历全部种子（不只队首），熔不了的如实记原因，不静默跳过、不硬凑（见 fusionFallback）。
@@ -509,25 +655,30 @@ export async function runGenomeLoop(trigger: "manual" | "auto" = "manual"): Prom
     // 因子 id → 名字的查表：AI 声明 seededFrom 时只给 id，名字从已过 6 关的因子里查。
     // 查不到（AI 编了个不存在的 id）→ 名字留空，但 id 照样记着（不替它圆）。
     const factorNameById = new Map(passedFactorSeeds.map((f) => [f.id, f.name]));
+    const acceptedWithIdentity: GenomeCandidate[] = [];
+    for (const proposal of accepted) {
+      acceptedWithIdentity.push({
+        ...proposal,
+        ...assignGenomeIdentity([...genome.list, ...acceptedWithIdentity], proposal),
+        status: "proposed",
+        since: today,
+        source: "ai",
+        note: `AI 提议：${proposal.rationale}`,
+        ...(proposal.seededFrom && proposal.seededFrom.length > 0
+          ? {
+              seededFactors: {
+                factorIds: proposal.seededFrom,
+                factorNames: proposal.seededFrom.map((id) => factorNameById.get(id) ?? ""),
+                how: proposal.seededFromHow ?? "ai",
+              },
+            }
+          : {}),
+      });
+    }
     await writeGenome({
       list: [
         ...genome.list,
-        ...accepted.map((a) => ({
-          ...a,
-          status: "proposed" as const,
-          since: today,
-          source: "ai" as const,
-          note: `AI 提议：${a.rationale}`,
-          ...(a.seededFrom && a.seededFrom.length > 0
-            ? {
-                seededFactors: {
-                  factorIds: a.seededFrom,
-                  factorNames: a.seededFrom.map((id) => factorNameById.get(id) ?? ""),
-                  how: a.seededFromHow ?? "ai",
-                },
-              }
-            : {}),
-        })),
+        ...acceptedWithIdentity,
       ],
     });
   }

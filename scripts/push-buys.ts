@@ -24,13 +24,18 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 process.chdir(ROOT);
+const DATA_ROOT = process.env.CHIHENG_DATA_DIR ?? join(process.cwd(), "data");
+/** 本脚本所有 data/ 读取都走同一个根目录，测试/外置盘不会误读项目真实 data。 */
+const dataPath = (...parts: string[]) => join(DATA_ROOT, ...parts);
 
 const FORCE = process.argv.includes("--force");
+const { shanghaiDate } = await import("../src/lib/market/session.ts");
+const { reviewedForExecutionDay } = await import("../src/lib/market/push-day-label.ts");
 
 /** 现价表（universe-cache），开仓盈亏用；读不到返回空表。 */
 function loadPxMap(): Map<string, number> {
   try {
-    const uni = JSON.parse(readFileSync("data/universe-cache.json", "utf8")) as {
+    const uni = JSON.parse(readFileSync(dataPath("universe-cache.json"), "utf8")) as {
       payload?: { quotes?: { id: string; price: number }[] };
     };
     return new Map((uni.payload?.quotes ?? []).map((q) => [q.id.replace(/^[a-z]+/i, ""), q.price]));
@@ -42,7 +47,7 @@ function loadPxMap(): Map<string, number> {
 /** 【今日预测】各策略预测候选（daily-candidates 同源，系统预测今天该看的票）。 */
 function predictionLines(): string[] {
   try {
-    const dc = JSON.parse(readFileSync("data/daily-candidates.json", "utf8")) as {
+    const dc = JSON.parse(readFileSync(dataPath("daily-candidates.json"), "utf8")) as {
       date: string;
       picks: Record<string, { 策略?: string; 候选?: { name: string; code: string; 挂单: number; 止损?: number; 目标?: number }[] }>;
     };
@@ -82,9 +87,9 @@ type Reviewed = {
 };
 type LastList = { date: string; codes: string[] };
 
-const LAST_LIST = join("data", "signals", "buys-last-list.json");
+const LAST_LIST = dataPath("signals", "buys-last-list.json");
 
-const stampPath = (day: string) => join("data", "signals", `buys-pushed-${day}.stamp`);
+const stampPath = (day: string) => dataPath("signals", `buys-pushed-${day}.stamp`);
 type Stamp = { sent: boolean; attempts: number; lastAt: string };
 
 /** 读当日 stamp。兼容旧格式（裸 ISO 时间串 = 当年「推送成功才写」的印记，等价 sent）。 */
@@ -134,7 +139,7 @@ function shanghaiWeekday(): number {
 async function main() {
   let reviewed: Reviewed;
   try {
-    reviewed = JSON.parse(readFileSync("data/signals/reviewed.json", "utf8"));
+    reviewed = JSON.parse(readFileSync(dataPath("signals", "reviewed.json"), "utf8"));
   } catch {
     console.log("[push-buys] reviewed.json 读不到，跳过");
     return;
@@ -142,7 +147,12 @@ async function main() {
   const day = reviewed.date;
   // 去重键用**日历日**不用 reviewed.date：后者是信号日，9:26 审核落盘前后会翻天
   // （实测同一天上午先写 12-08.stamp 再找 12-09.stamp，去重整个失效）。
-  const stampDay = new Date().toLocaleDateString("sv-SE");
+  const stampDay = shanghaiDate();
+  if (!reviewedForExecutionDay(day, stampDay)) {
+    console.log(`[push-buys] 审核结果日期 ${day} 与执行日 ${stampDay} 不一致，等待今日审核完成`);
+    process.exitCode = 1;
+    return;
+  }
   if (shouldSkip(stampDay)) {
     console.log(`[push-buys] 今日已推过或重试未到点，跳过`);
     return;
@@ -223,9 +233,9 @@ async function main() {
       const { routeStrategy } = await import("../src/lib/market/strategy-router.ts");
       const { todayRegime } = await import("../src/lib/market/regime-thermometer.ts");
       const { readHorizonPref } = await import("../src/lib/market/horizon-pref.ts");
-      const closes = JSON.parse(readFileSync("data/index-closes.json", "utf8")) as { date: string; close: number }[];
+      const closes = JSON.parse(readFileSync(dataPath("index-closes.json"), "utf8")) as { date: string; close: number }[];
       const reg = todayRegime(closes);
-      const dsig = JSON.parse(readFileSync("data/daily-signal.json", "utf8")) as {
+      const dsig = JSON.parse(readFileSync(dataPath("daily-signal.json"), "utf8")) as {
         passed?: { name: string; t: number; meanPct: number; n: number }[];
         verdict?: string;
       };
@@ -252,17 +262,19 @@ async function main() {
     // 预算状态行（任务书 009）：silent 简报同样带预算状态。
     try {
       const { readCapitalBudget, budgetStatusOf, formatBudgetLine } = await import("../src/lib/market/capital-budget.ts");
-      const { readBookSummary } = await import("./lib/book-summary.ts");
-      const budget = await readCapitalBudget();
-      const summary = await readBookSummary();
-      const budgetLine = formatBudgetLine(budgetStatusOf(budget, summary.holdingCount));
+      const budget = await readCapitalBudget(DATA_ROOT);
+      const { readUserBook, OWNER_ID } = await import("../src/lib/market/book-file.ts");
+      const { countOpenSince } = await import("../src/lib/market/follow-plan.ts");
+      const book = await readUserBook<{ date: string; trades: { exit?: number | null; strategyId?: string | null; variant?: string | null }[] }>(OWNER_ID);
+      const openPositions = countOpenSince(book.days ?? [], budget?.startedAt ?? null);
+      const budgetLine = formatBudgetLine(budgetStatusOf(budget, openPositions));
       if (budgetLine) brief.push(`【${budgetLine}】`);
     } catch { /* 预算读不到不影响简报主体 */ }
     brief.push("每天这条简报=系统在运转；名单有变化会另推详情。");
     const { sendPushPlus } = await import("../src/lib/market/push.ts");
     const sent = await sendPushPlus(`今日简报 ${day}`, brief.join("\n"), "txt");
     writeStamp(stampDay, sent);
-    writeFileSync(LAST_LIST, JSON.stringify({ date: day, codes: todayCodes }, null, 2));
+    if (sent) writeFileSync(LAST_LIST, JSON.stringify({ date: day, codes: todayCodes }, null, 2));
     console.log(`[push-buys] 轻量简报（名单未变），${sent ? "已推送" : "推送失败"}`);
     return;
   }
@@ -294,14 +306,14 @@ async function main() {
   // 昨日自证（有推送时附带）
   try {
     const { readdirSync } = await import("node:fs");
-    const auctionDir = join("data", "signals", "auction");
+    const auctionDir = dataPath("signals", "auction");
     const files = readdirSync(auctionDir).filter((f) => /^\d{4}-\d{2}-\d{2}\.json$/.test(f)).sort();
     const yesterdayFile = files.filter((f) => f.slice(0, 10) < day).slice(-1)[0];
     if (yesterdayFile) {
       const y = JSON.parse(readFileSync(join(auctionDir, yesterdayFile), "utf8")) as {
         date: string; rows: { id: string; name: string; auctionPrice?: number | null }[];
       };
-      const uni = JSON.parse(readFileSync("data/universe-cache.json", "utf8")) as {
+      const uni = JSON.parse(readFileSync(dataPath("universe-cache.json"), "utf8")) as {
         payload?: { quotes?: { id: string; price: number }[] };
       };
       const nowPx = new Map((uni.payload?.quotes ?? []).map((q) => [q.id, q.price]));
@@ -327,9 +339,9 @@ async function main() {
     const { routeStrategy } = await import("../src/lib/market/strategy-router.ts");
     const { todayRegime } = await import("../src/lib/market/regime-thermometer.ts");
     const { readHorizonPref } = await import("../src/lib/market/horizon-pref.ts");
-    const closes = JSON.parse(readFileSync("data/index-closes.json", "utf8")) as { date: string; close: number }[];
+    const closes = JSON.parse(readFileSync(dataPath("index-closes.json"), "utf8")) as { date: string; close: number }[];
     const reg = todayRegime(closes);
-    const dsig = JSON.parse(readFileSync("data/daily-signal.json", "utf8")) as {
+    const dsig = JSON.parse(readFileSync(dataPath("daily-signal.json"), "utf8")) as {
       passed?: { name: string; t: number; meanPct: number; n: number }[];
     };
     const horizon = readHorizonPref(); // 读用户在页面选择的资金性质，口径统一
@@ -377,7 +389,7 @@ async function main() {
 
   // 日频判决：把闸门结论接进推送——有 t≥2 信号就说，没有就明确空仓
   try {
-    const gate = JSON.parse(readFileSync("data/daily-signal.json", "utf8")) as { verdict: string; passed: { name: string }[] };
+    const gate = JSON.parse(readFileSync(dataPath("daily-signal.json"), "utf8")) as { verdict: string; passed: { name: string }[] };
     lines.push(`【今日判决】${gate.verdict}`);
     if (gate.passed?.length) lines.push(`  过闸信号：${gate.passed.map((p) => p.name).join("、")}`);
   } catch {
@@ -387,46 +399,90 @@ async function main() {
   // 2026-12-16：配了预算时再附「今日跟单方案」——按账户预算算每只买多少股、花多少钱、最大亏损，
   // 与 /today 跟单方案面板同一口径（follow-plan.ts buildFollowPlan）。
   try {
-    const { readCapitalBudget, budgetStatusOf, formatBudgetLine } = await import("../src/lib/market/capital-budget.ts");
-    const { readBookSummary } = await import("./lib/book-summary.ts");
-    const budget = await readCapitalBudget();
-    const summary = await readBookSummary();
-    if (!budget) {
-      const budgetLine = formatBudgetLine(budgetStatusOf(budget, summary.holdingCount));
-      if (budgetLine) lines.push(`【${budgetLine}】`);
-    } else {
+    const { readCapitalBudget } = await import("../src/lib/market/capital-budget.ts");
+    const budget = await readCapitalBudget(DATA_ROOT);
+    if (budget) {
       const { readUserBook, OWNER_ID } = await import("../src/lib/market/book-file.ts");
-      const { buildFollowPlan, countOpenSince, formatFollowOrderLine } = await import("../src/lib/market/follow-plan.ts");
-      const book = await readUserBook<{ date: string; trades: { exit?: number | null }[] }>(OWNER_ID).catch(() => ({ days: [] }));
-      const openPositions = countOpenSince(book.days ?? [], budget.startedAt ?? null);
-      const plan = buildFollowPlan({
-        date: day,
-        budget,
-        openPositions,
-        signals: buys.map((s) => {
-          const raw = s as typeof s & { stop?: number | null; target?: number | null; holdDays?: number; strategy?: string };
-          return {
-            code: s.code,
-            name: s.name,
-            strategy: raw.strategy ?? "低估值",
-            leg: "long" as const,
-            entry: s.auctionPrice ?? s.buyPrice ?? 0,
-            orderPrice: s.buyPrice ?? null,
-            stop: raw.stop ?? null,
-            target: raw.target ?? null,
-            holdDays: raw.holdDays ?? null,
-            trigger: null,
-          };
-        }),
-      });
-      lines.push(
-        `【今日跟单方案 · 预算模式】可跟 ${plan.executableCount}/${plan.orders.length} 只 · 合计 ¥${Math.round(plan.totalAmount)} · 最大亏损 ¥${Math.round(plan.totalMaxLoss)}（总资金 ¥${budget.totalCapital} · 单笔上限 ¥${budget.perTrade} · 持仓 ${plan.openPositions}/${budget.maxOpenPositions}）`,
-      );
-      for (const o of plan.orders) {
-        lines.push(`  ${o.name}：${o.allowed ? formatFollowOrderLine(o) : (o.blockReason ?? "被拦")}`);
+      const { formatFollowOrderLine } = await import("../src/lib/market/follow-plan.ts");
+      const { buildCanonicalFollowPlanSnapshot, freezeFollowPlanOnce, readFollowPlanSnapshot, shouldFreezeFollowPlan } = await import("../src/lib/market/follow-plan-snapshot.ts");
+      let book: {
+        days?: {
+          date: string;
+          trades: {
+            code?: string;
+            id?: string;
+            name?: string;
+            entry?: number;
+            exit?: number | null;
+            exitDate?: string | null;
+            style?: string;
+            variant?: string | null;
+            strategyId?: string | null;
+            hold?: number;
+          }[];
+        }[];
+      } | null = null;
+      try {
+        book = await readUserBook<{ date: string; trades: { exit?: number | null; strategyId?: string | null; variant?: string | null }[] }>(OWNER_ID);
+      } catch {
+        lines.push("【今日跟单方案不可执行】账本未知，持仓与预算占用无法核实；本次不显示可跟数量。");
+      }
+      if (book) {
+        const frozen = await readFollowPlanSnapshot(day, { root: DATA_ROOT });
+        let plan;
+        if (frozen.ok) {
+          plan = frozen.snapshot.status === "frozen" ? frozen.snapshot.plan : null;
+          if (!plan) lines.push(`【今日跟单方案不可执行】${frozen.snapshot.why ?? "冻结快照没有可执行方案"}`);
+        } else if (frozen.kind === "missing") {
+          // 缺快照时仍然允许预览，但必须走 canonical builder。审核文件在
+          // 09:26 前后可能暂时缺失：此时绝不冻结 unavailable（first-writer-wins
+          // 会把当天唯一快照钉死），等 record-journal 或下一次推送恢复后再冻。
+          let reviewed: unknown = null;
+          try {
+            reviewed = JSON.parse(readFileSync(dataPath("signals", "reviewed.json"), "utf8"));
+          } catch {
+            /* canonical builder 会把缺失名单落成 unavailable */
+          }
+          const preview = buildCanonicalFollowPlanSnapshot({
+            executionDate: day,
+            frozenAt: new Date().toISOString(),
+            frozenBy: "push-buys",
+            reviewed: reviewed as { date?: unknown; selectionDate?: unknown; signals?: unknown } | null,
+            budget,
+            bookDays: (book.days ?? []).map((d) => ({ date: d.date, trades: d.trades })),
+          });
+          plan = null;
+          if (!shouldFreezeFollowPlan(preview, false)) {
+            lines.push(`【今日跟单方案待审核】${preview.why ?? "审核名单尚未生成，稍后重试"}`);
+          } else {
+            const created = await freezeFollowPlanOnce(preview, { root: DATA_ROOT });
+            const frozenAfter = created.created
+              ? { ok: true as const, snapshot: preview }
+              : created.existing;
+            if (frozenAfter.ok) {
+              plan = frozenAfter.snapshot.status === "frozen" ? frozenAfter.snapshot.plan : null;
+              if (!plan) lines.push(`【今日跟单方案不可执行】${frozenAfter.snapshot.why ?? "冻结快照没有可执行方案"}`);
+            } else {
+              lines.push(`【今日跟单方案不可执行】冻结快照${frozenAfter.kind === "corrupt" ? "损坏" : "读不到"}，本次不显示可跟数量。`);
+            }
+          }
+        } else {
+          plan = null;
+          lines.push(`【今日跟单方案不可执行】冻结快照${frozen.kind === "corrupt" ? "损坏" : "读不到"}，本次不显示可跟数量。`);
+        }
+        if (plan) {
+          lines.push(
+            `【今日跟单方案 · 预算模式】可跟 ${plan.executableCount}/${plan.orders.length} 只 · 合计 ¥${Math.round(plan.totalAmount)} · 最大亏损 ¥${Math.round(plan.totalMaxLoss)}（总资金 ¥${budget.totalCapital} · 单笔上限 ¥${budget.perTrade} · 持仓 ${plan.openPositions}/${budget.maxOpenPositions}）`,
+          );
+          for (const o of plan.orders) {
+            lines.push(`  ${o.name}：${o.allowed ? formatFollowOrderLine(o) : (o.blockReason ?? "被拦")}`);
+          }
+        }
       }
     }
-  } catch { /* 预算读不到不影响买单推送主体 */ }
+  } catch {
+    lines.push("【今日跟单方案不可执行】预算或计划数据未知；本次不显示可跟数量。");
+  }
   lines.push("注：低估值是长期固定股票池（本质银行beta），不是每日新机会——名单不变就不推。");
   lines.push("注：挂单/止损/目标/持有期均为策略计划价（quoteOrder 单一出处）；竞价审核价仅作审核参考，不是执行价。");
   // 挂单预期管理（任务书 003）：change/weekly/first 三种都走这里（同一 lines 数组），

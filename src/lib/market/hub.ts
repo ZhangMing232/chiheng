@@ -33,6 +33,8 @@ export type BookTradeShape = {
   variant?: string | null;
   deepScan?: boolean | null;
   hold?: number;
+  strategyId?: string | null;
+  strategyName?: string;
 };
 
 /** challengers.json 里一个变体的定义（参数来源）。 */
@@ -78,9 +80,10 @@ export function styleNameOf(style: string): string {
  * @param variants  challengers.json 的 list；不传就退化成「母策略名·变体id」
  */
 export function strategyNameOf(
-  t: Pick<BookTradeShape, "style" | "variant">,
+  t: Pick<BookTradeShape, "style" | "variant" | "strategyId" | "strategyName">,
   variants: VariantDef[] = [],
 ): string {
+  if (t.strategyName) return t.strategyName;
   const id = strategyIdOf(t);
   if (id === "foresight") return "前瞻验证";
   const def = variants.find((v) => v.id === id);
@@ -93,8 +96,8 @@ export function strategyNameOf(
  * 一笔账的策略 id。
  * 有 variant 就是那个变体（独立策略），没有就是母策略原版。
  */
-export function strategyIdOf(t: Pick<BookTradeShape, "style" | "variant">): string {
-  return t.variant || t.style || "未标";
+export function strategyIdOf(t: Pick<BookTradeShape, "style" | "variant" | "strategyId">): string {
+  return t.strategyId || t.variant || t.style || "未标";
 }
 
 /** 变体的参数摘要，如「持12天 / 止损7%」。 */
@@ -112,7 +115,7 @@ export type StrategyStat = {
   /** 给人看的策略名。变体优先用 challengers.json 的中文名，没有就用「母策略·id」。 */
   name: string;
   /** 选股规则出处：变体是 challengers.json，母策略是策略本身。 */
-  origin: "变体" | "原版";
+  origin: "变体" | "原版" | "策略版本";
   /** 建仓通道（唯一权威 trade-channel.channelOf）——与全量台账的分通道展示一致。 */
   channel: Channel;
   /** 改了什么参数。 */
@@ -158,7 +161,7 @@ export function buildStrategyBoard(
 ): StrategyStat[] {
   const defById = new Map(variants.map((v) => [v.id, v]));
   const acc = new Map<string, {
-    n: number; closed: number; holding: number; wins: number; cumRet: number; lastDay: string; style: string; channel: Channel;
+      n: number; closed: number; holding: number; wins: number; cumRet: number; lastDay: string; style: string; channel: Channel; name?: string; isGenome: boolean;
   }>();
 
   for (const day of days) {
@@ -166,7 +169,7 @@ export function buildStrategyBoard(
       const id = strategyIdOf(t);
       let a = acc.get(id);
       if (!a) {
-        a = { n: 0, closed: 0, holding: 0, wins: 0, cumRet: 0, lastDay: "", style: t.style ?? "", channel: channelOf(t) };
+        a = { n: 0, closed: 0, holding: 0, wins: 0, cumRet: 0, lastDay: "", style: t.style ?? "", channel: channelOf(t), name: t.strategyName, isGenome: Boolean(t.strategyId) };
         acc.set(id, a);
       }
       a.n++;
@@ -202,8 +205,8 @@ export function buildStrategyBoard(
           : `${styleNameOf(a.style)}·${id}`;
     out.push({
       id,
-      name: def?.name ?? fallbackName,
-      origin: isVariant ? "变体" : "原版",
+      name: a.name ?? def?.name ?? fallbackName,
+      origin: a.isGenome ? "策略版本" : isVariant ? "变体" : "原版",
       channel: a.channel,
       params: def ? paramsOf(def) : "",
       status: def?.status ?? "",

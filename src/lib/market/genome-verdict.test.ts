@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   GENOME_MIN_TRADES,
+  GENOME_MIN_EXIT_DAYS,
   GENOME_T_GATE,
   applyGenomeVerdict,
   clusterTOf,
@@ -68,20 +69,20 @@ test("笔数不够 → 只说还没结论，不判死（不许把没验当死了
 });
 
 test("信噪比没到 |t|≥2 → 判死，败在「信噪比」", () => {
-  const r = judgeGenomeVerdict({ ran: true, trades: 350, excessPp: 0.58, clusteredT: 0.72, halvesSameSign: true });
+  const r = judgeGenomeVerdict({ ran: true, trades: 350, exitDays: GENOME_MIN_EXIT_DAYS, excessPp: 0.58, clusteredT: 0.72, halvesSameSign: true });
   assert.equal(r.status, "rejected");
   assert.deepEqual(r.failedGates, ["信噪比"]);
   assert.match(r.reason, /信噪比=0\.72/);
 });
 
 test("信噪比够了但前后半段翻脸 → 判死，败在「前后同向」", () => {
-  const r = judgeGenomeVerdict({ ran: true, trades: 350, excessPp: 0.58, clusteredT: 2.5, halvesSameSign: false });
+  const r = judgeGenomeVerdict({ ran: true, trades: 350, exitDays: GENOME_MIN_EXIT_DAYS, excessPp: 0.58, clusteredT: 2.5, halvesSameSign: false });
   assert.equal(r.status, "rejected");
   assert.deepEqual(r.failedGates, ["前后同向"]);
 });
 
 test("🔴 三关全过才站住：|t|≥2 + 前后同向 + 超额为正", () => {
-  const r = judgeGenomeVerdict({ ran: true, trades: 350, excessPp: 0.58, clusteredT: 2.8, halvesSameSign: true });
+  const r = judgeGenomeVerdict({ ran: true, trades: 350, exitDays: GENOME_MIN_EXIT_DAYS, excessPp: 0.58, clusteredT: 2.8, halvesSameSign: true });
   assert.equal(r.status, "promoted");
   assert.deepEqual(r.failedGates, []);
   assert.match(r.reason, /过线/);
@@ -92,20 +93,20 @@ test("🔴 稳定跑输（超额为负但 |t| 过线）判死，不许标站住�
   // 实测抓到的真事故：fused_vol_confirmed_momentum，clusteredT=-2.85、
   // excessPp=-1.24、halvesSameSign=true，原实现判成 promoted。
   // |t| 只证明「稳」，不证明「赢」；稳定亏损要被判死并写明「反向信号」。
-  const r = judgeGenomeVerdict({ ran: true, trades: 2352, excessPp: -1.24, clusteredT: -2.85, halvesSameSign: true });
+  const r = judgeGenomeVerdict({ ran: true, trades: 2352, exitDays: GENOME_MIN_EXIT_DAYS, excessPp: -1.24, clusteredT: -2.85, halvesSameSign: true });
   assert.equal(r.status, "rejected", "超额为负不能判 promoted");
   assert.deepEqual(r.failedGates, ["超额为正"]);
   assert.match(r.reason, /稳定跑输|反向信号/, "理由要说清是稳定跑输，不是没测出来");
 });
 
 test("超额为 0 不算赢：等于打平，不站住", () => {
-  const r = judgeGenomeVerdict({ ran: true, trades: 350, excessPp: 0, clusteredT: 2.5, halvesSameSign: true });
+  const r = judgeGenomeVerdict({ ran: true, trades: 350, exitDays: GENOME_MIN_EXIT_DAYS, excessPp: 0, clusteredT: 2.5, halvesSameSign: true });
   assert.equal(r.status, "rejected");
   assert.deepEqual(r.failedGates, ["超额为正"]);
 });
 
 test("超额算不出来 → 不判赢，退回 testing（不知道赢没赢就不许站住）", () => {
-  const r = judgeGenomeVerdict({ ran: true, trades: 350, excessPp: null, clusteredT: 2.5, halvesSameSign: true });
+  const r = judgeGenomeVerdict({ ran: true, trades: 350, exitDays: GENOME_MIN_EXIT_DAYS, excessPp: null, clusteredT: 2.5, halvesSameSign: true });
   assert.equal(r.status, "testing");
   assert.match(r.reason, /超额算不出来/);
 });
@@ -113,26 +114,49 @@ test("超额算不出来 → 不判赢，退回 testing（不知道赢没赢就�
 test("🔴 前后同向算不出来(null) 不算过关——两道关缺一道就是还没结论", () => {
   // 2026-11-08 全量体检：原先 null 直接落到 promoted，理由还写「过线且前后同向」。
   // 判决不许说没验证过的话。
-  const r = judgeGenomeVerdict({ ran: true, trades: 350, excessPp: 0.58, clusteredT: 3.2, halvesSameSign: null });
+  const r = judgeGenomeVerdict({ ran: true, trades: 350, exitDays: GENOME_MIN_EXIT_DAYS, excessPp: 0.58, clusteredT: 3.2, halvesSameSign: null });
   assert.equal(r.status, "testing", "算不出前后同向不能判 promoted");
   assert.ok(!/同向/.test(r.reason) || /算不出来/.test(r.reason), "理由不许声称已同向");
 });
 
 test("负的信噪比按绝对值过线，但仍要超额为正才站住", () => {
   // 负 t + 负超额 = 稳定跑输 → 判死（原测试断言 promoted，是旧 bug 行为）
-  const lose = judgeGenomeVerdict({ ran: true, trades: 350, excessPp: -0.6, clusteredT: -2.5, halvesSameSign: true });
+  const lose = judgeGenomeVerdict({ ran: true, trades: 350, exitDays: GENOME_MIN_EXIT_DAYS, excessPp: -0.6, clusteredT: -2.5, halvesSameSign: true });
   assert.equal(lose.status, "rejected", "负 t + 负超额 = 稳定跑输");
   // 负 t 但超额为正：罕见（可能是聚类口径残差），按「超额为正」这一关放行，
   // 由 |t| 与前后同向把关——这里只钉住「符号关不误伤正超额」。
-  const odd = judgeGenomeVerdict({ ran: true, trades: 350, excessPp: 0.6, clusteredT: -2.5, halvesSameSign: true });
+  const odd = judgeGenomeVerdict({ ran: true, trades: 350, exitDays: GENOME_MIN_EXIT_DAYS, excessPp: 0.6, clusteredT: -2.5, halvesSameSign: true });
   assert.equal(odd.status, "promoted");
+});
+
+test("回测至少覆盖二十个有效平仓日；三十笔集中成交仍继续 testing", () => {
+  const base = { ran: true, trades: GENOME_MIN_TRADES, excessPp: 0.8, clusteredT: 2.4, halvesSameSign: true };
+  const missing = judgeGenomeVerdict(base);
+  assert.equal(missing.status, "testing");
+  assert.match(missing.reason, /平仓日不足（0 天/);
+  const waiting = judgeGenomeVerdict({ ...base, exitDays: GENOME_MIN_EXIT_DAYS - 1 });
+  assert.equal(waiting.status, "testing");
+  assert.match(waiting.reason, /19 天 < 20 天/);
+  assert.equal(judgeGenomeVerdict({ ...base, exitDays: GENOME_MIN_EXIT_DAYS }).status, "promoted");
+});
+
+test("verdictFromTrades：未知平仓日不计日期覆盖，集中成交不得虚增覆盖天数", () => {
+  const rows = Array.from({ length: GENOME_MIN_TRADES }, (_, i) => ({
+    ret: 0.02 + Math.sin(i) * 0.005,
+    bench: 0,
+    exitDate: i < 20 ? "2026-01-05" : undefined,
+  }));
+  const input = verdictFromTrades(rows);
+  assert.equal(input.trades, GENOME_MIN_TRADES);
+  assert.equal(input.exitDays, 1);
+  assert.equal(judgeGenomeVerdict(input).status, "testing");
 });
 
 // ── 回写 ────────────────────────────────────────────────────────
 
 test("applyGenomeVerdict：写回状态 + 记下判决数字，别动别的候选", () => {
   const list = [cand({ id: "g1" }), cand({ id: "g2", name: "候选二" })];
-  const out = applyGenomeVerdict(list, "g1", { ran: true, trades: 350, excessPp: 0.58, clusteredT: 0.72, halvesSameSign: true }, "2026-11-05T10:00:00Z");
+  const out = applyGenomeVerdict(list, "g1", { ran: true, trades: 350, exitDays: GENOME_MIN_EXIT_DAYS, excessPp: 0.58, clusteredT: 0.72, halvesSameSign: true }, "2026-11-05T10:00:00Z");
   assert.equal(out[0].status, "rejected");
   assert.deepEqual(out[0].failedGates, ["信噪比"]);
   assert.equal(out[0].verdict?.clusteredT, 0.72);
@@ -144,7 +168,7 @@ test("applyGenomeVerdict：写回状态 + 记下判决数字，别动别的候�
 
 test("applyGenomeVerdict：找不到这个 id 就原样返回（不静默吞掉）", () => {
   const list = [cand({ id: "g1" })];
-  const out = applyGenomeVerdict(list, "nope", { ran: true, trades: 350, excessPp: 0, clusteredT: 3, halvesSameSign: true });
+  const out = applyGenomeVerdict(list, "nope", { ran: true, trades: 350, exitDays: GENOME_MIN_EXIT_DAYS, excessPp: 0, clusteredT: 3, halvesSameSign: true });
   assert.equal(out.length, list.length);
   assert.equal(out[0].status, "proposed");
 });
@@ -212,6 +236,32 @@ test("halvesSameSignOf：前后半段反向 → false；同向 → true", () => 
   assert.equal(halvesSameSignOf(mixed), false);
 });
 
+test("halvesSameSignOf：同日大量成交整体留在同一半，以平仓日均值比较", () => {
+  const ts: VerdictTrade[] = [
+    ...Array.from({ length: 4 }, (_, i) => ({ ret: 0.01, bench: 0, exitDate: `2026-01-0${i + 1}` })),
+    // 这 100 笔是同一个平仓日的簇，不能被逐笔切半后同时支撑前后两段。
+    ...Array.from({ length: 100 }, () => ({ ret: 0.02, bench: 0, exitDate: "2026-01-05" })),
+    ...Array.from({ length: 4 }, (_, i) => ({ ret: -0.04, bench: 0, exitDate: `2026-01-${String(i + 6).padStart(2, "0")}` })),
+  ];
+  assert.equal(halvesSameSignOf(ts), false);
+});
+
+test("halvesSameSignOf：缺失平仓日的成交合并为一个未知簇，样本门槛按平仓日数计算", () => {
+  const ts: VerdictTrade[] = [
+    ...Array.from({ length: 20 }, () => ({ ret: 0.01, bench: 0 })),
+    ...Array.from({ length: 6 }, (_, i) => ({ ret: 0.01, bench: 0, exitDate: `2026-01-${String(i + 1).padStart(2, "0")}` })),
+  ];
+  assert.equal(halvesSameSignOf(ts), null, "20 笔未知日期属于一个簇，总平仓日仅 7 日");
+});
+
+test("halvesSameSignOf：未知日期不占用前后半段的等权平仓日", () => {
+  const ts = [
+    ...Array.from({ length: 8 }, (_, i) => ({ ret: 0.01, bench: 0, exitDate: `2026-01-${String(i + 1).padStart(2, "0")}` })),
+    ...Array.from({ length: 20 }, () => ({ ret: -0.5, bench: 0 })),
+  ];
+  assert.equal(halvesSameSignOf(ts), true);
+});
+
 test("verdictFromTrades：从逐笔明细造出判决输入", () => {
   const v = verdictFromTrades(trades(40, 1));
   assert.equal(v.ran, true);
@@ -227,7 +277,7 @@ test("GENOME_T_GATE 就是白皮书 §4 的 |t|≥2（别偷偷改松）", () =>
 
 test("判决段幂等：跑第二次判决不重复堆 note（每日刷新会天天写一次）", () => {
   const list = [cand({ id: "g1", note: "AI 提议：原始理由" })];
-  const input = { ran: true, trades: 350, excessPp: 0.58, clusteredT: 0.72, halvesSameSign: true };
+  const input = { ran: true, trades: 350, exitDays: GENOME_MIN_EXIT_DAYS, excessPp: 0.58, clusteredT: 0.72, halvesSameSign: true };
   const once = applyGenomeVerdict(list, "g1", input, "2026-11-05T10:00:00Z");
   const twice = applyGenomeVerdict(once, "g1", input, "2026-11-06T10:00:00Z");
   const count = (twice[0].note ?? "").split("｜判决 ").length - 1;

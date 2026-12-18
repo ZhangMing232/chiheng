@@ -6,25 +6,19 @@
  * 推送层用它把候选分成「已持有·不重复挂」和「今日可挂」。
  */
 import { readUserBook, OWNER_ID } from "@/lib/market/book-file";
+import { heldFollowCodes } from "../../src/lib/market/follow-plan.ts";
 
 type DayShape = {
-  trades?: { code?: string; id?: string; exit?: number | null }[];
+  trades?: { code?: string; id?: string; exit?: number | null; strategyId?: string | null; variant?: string | null }[];
 };
 
 /** 未结持仓的股票 code 集合（六位数字码）。读不到账本返回空集（宁可重复不误杀）。 */
 export async function heldCodes(): Promise<Set<string>> {
-  const out = new Set<string>();
   try {
     const book = await readUserBook<DayShape>(OWNER_ID);
-    for (const d of book.days ?? []) {
-      for (const t of d.trades ?? []) {
-        if (t.exit != null) continue;
-        const code = t.code ?? (t.id ? t.id.replace(/^[a-z]+/i, "") : "");
-        if (code) out.add(code);
-      }
-    }
+    return heldFollowCodes(book.days ?? []);
   } catch {
     /* 账本读不到就不挡——推送宁可重复，不能误杀真信号 */
   }
-  return out;
+  return new Set();
 }

@@ -27,9 +27,13 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join } from "node:path";
 import { barAfter, limitPct, loadAllKlines, tradingDates, type Bar } from "./lib/kline-store.ts";
 import { boardLimitRatio } from "../src/lib/market/model.ts";
+import { nextSessionLabel, shanghaiDate } from "../src/lib/market/session.ts";
+import { isPeriodForExecution, previousTradingDay } from "../src/lib/market/forecast-period-date.ts";
+import { runCli } from "./lib/run-cli.mjs";
 
 const OUT = "data/history/forecast";
 const BACKTEST_DAYS = Number(process.env.FORECAST_DAYS ?? 60);
+const morningStamp = (day: string) => join("data", "signals", `.forecast-morning-${day}.stamp`);
 
 type Pick = {
   code: string;
@@ -454,10 +458,12 @@ async function pushTomorrow(picks: Pick[], day: string) {
   }
   try {
     const { sendPushPlus } = await import("../src/lib/market/push.ts");
-    const sent = await sendPushPlus(`📌 前瞻观察 · 明日3只（观察台账，非买入单）· 选股日 ${day}`, body, "txt");
-    console.log(sent ? "明日买入单已推送微信" : "明日买入单没推出去（没配 token 或被接口拒绝）");
+    const sent = await sendPushPlus(`📌 前瞻观察 · 下个交易日${nextSessionLabel()}（观察台账，非买入单）· 选股日 ${day}`, body, "txt");
+    console.log(sent ? "前瞻观察已推送微信" : "前瞻观察没推出去（没配 token 或被接口拒绝）");
+    if (!sent) process.exitCode = 1;
   } catch (e) {
-    console.log(`明日买入单推送失败: ${e instanceof Error ? e.message : String(e)}`);
+    console.log(`前瞻观察推送失败: ${e instanceof Error ? e.message : String(e)}`);
+    process.exitCode = 1;
   }
 }
 
@@ -564,27 +570,37 @@ async function verify(all: Map<string, Bar[]>) {
  * 早上看的时候正好要下单。消息内容一样，只把「下一个交易日」改成「今天」。
  */
 async function pushMorning() {
-  const files = readdirSync(OUT).filter((f) => /^\d{4}-\d{2}-\d{2}\.json$/.test(f)).sort();
-  const latest = files.at(-1);
-  if (!latest) {
-    console.log("[forecast] 还没有落档，早上没东西可推");
+  const today = shanghaiDate();
+  const expectedPickDate = previousTradingDay(today);
+  if (!expectedPickDate || !isPeriodForExecution({ date: expectedPickDate }, today)) {
+    console.log(`[forecast] ${today} 不是可执行的交易日，跳过早上前瞻观察`);
     return;
   }
-  const p = JSON.parse(readFileSync(join(OUT, latest), "utf8")) as Period;
-  const today = new Date().toLocaleDateString("sv-SE");
-  if (p.date >= today) {
-    console.log(`[forecast] 最新落档就是今天（${p.date}），早上不用推昨天的`);
+  if (existsSync(morningStamp(today))) {
+    console.log(`[forecast] 执行日 ${today} 的前瞻观察已发送，跳过重复推送`);
+    return;
+  }
+  const expectedFile = join(OUT, `${expectedPickDate}.json`);
+  if (!existsSync(expectedFile)) {
+    console.log(`[forecast] 缺少上一交易日 ${expectedPickDate} 的落档，拒绝推送旧的观察清单`);
+    process.exitCode = 1;
+    return;
+  }
+  const p = JSON.parse(readFileSync(expectedFile, "utf8")) as Period;
+  if (!isPeriodForExecution(p, today)) {
+    console.log(`[forecast] 落档 ${p.date}（结算日 ${p.nextDate ?? "未记录"}）与执行日 ${today} 不匹配，拒绝推送`);
+    process.exitCode = 1;
     return;
   }
   const lines: string[] = [];
-  lines.push(`选股日 ${p.date} 收盘 · 今天开盘买入、今天收盘结算`);
+  lines.push(`选股日 ${p.date} · 执行日 ${today}（前瞻观察，非买入单）`);
   lines.push("──────────────────");
   for (const k of p.picks) {
     lines.push(`${k.rule}｜${k.name} ${k.code}｜选股价 ${k.basis.close}｜${k.basis.streak}板`);
   }
   lines.push("──────────────────");
-  lines.push("怎么买：9:30 开盘价买。开盘就在涨停价、且今天没低过涨停价＝一字板，挂单排不进，放弃别追。");
-  lines.push("怎么卖：今天收盘卖（这套是隔日口径，不留过夜）。");
+  lines.push("验证口径：历史回验以 9:30 开盘价作为模拟买入价；一字涨停视为不可成交，不构成下单建议。");
+  lines.push("结算口径：以执行日收盘价统计观察结果，不留过夜。");
   lines.push("诚实提示：60 天 180 笔里 15 笔（8.3%）买不进；方向命中 49.1%，全市场基准 46.0%；追买 87.9% 跑输基准 94.4%。买不到的最强，能买到的更弱。");
   const body = lines.join("\n");
   if (process.argv.includes("--no-push")) {
@@ -593,10 +609,15 @@ async function pushMorning() {
   }
   try {
     const { sendPushPlus } = await import("../src/lib/market/push.ts");
-    const sent = await sendPushPlus("📌 前瞻观察 · 今天验证3只（观察台账，非买入单）", body, "txt");
-    console.log(sent ? "早上买入单已推送微信" : "早上买入单没推出去（没配 token 或被接口拒绝）");
+    const sent = await sendPushPlus(`📌 前瞻观察 · 执行日 ${today} · 验证3只（非买入单）`, body, "txt");
+    console.log(sent ? "早上前瞻观察已推送微信" : "早上前瞻观察没推出去（没配 token 或被接口拒绝）");
+    if (sent) {
+      mkdirSync(join("data", "signals"), { recursive: true });
+      writeFileSync(morningStamp(today), new Date().toISOString());
+    } else process.exitCode = 1;
   } catch (e) {
-    console.log(`早上买入单推送失败: ${e instanceof Error ? e.message : String(e)}`);
+    console.log(`早上前瞻观察推送失败: ${e instanceof Error ? e.message : String(e)}`);
+    process.exitCode = 1;
   }
 }
 
@@ -612,7 +633,4 @@ async function main() {
     await verify(all);
   }
 }
-main().then(() => process.exit(0)).catch((e) => {
-  console.error(e);
-  process.exit(1);
-});
+void runCli(main);

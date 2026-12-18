@@ -73,7 +73,7 @@ async function main() {
       .map((e) => ({ id: e.id, name: e.name, expr: e.expr, direction: e.direction, rationale: e.rationale }));
     const { result, wrote } = await searchFromFactors(passed, { write: true });
     console.log(
-      `[factor-search] 已过 6 关因子 ${passed.length} 个 → 网格候选 ${result.accepted.length} 个` +
+      `[factor-search] 已过 6 关因子 ${passed.length} 个 → 单因子/受控组合候选 ${result.accepted.length} 个` +
         `${wrote ? "（已写回 genome）" : "（无新增）"}，拒 ${result.rejected.length} 个\n`,
     );
   } catch (e) {
@@ -159,7 +159,7 @@ async function writeGenomeVerdicts(trades: Record<string, Trade[]>): Promise<voi
   const genomeKeys = Object.keys(trades).filter((k) => k.startsWith("genome_"));
   if (genomeKeys.length === 0) return;
   const { readGenome, writeGenome } = await import("@/lib/market/strategy-genome");
-  const { applyGenomeVerdict, judgeGenomeVerdict, verdictFromTrades } = await import("@/lib/market/genome-verdict");
+  const { applyGenomeVerdict, judgeGenomeVerdict, verdictFromTrades, halvesMeanExcessOf } = await import("@/lib/market/genome-verdict");
   const file = await readGenome();
   let list = file.list;
   for (const key of genomeKeys) {
@@ -168,17 +168,12 @@ async function writeGenomeVerdicts(trades: Record<string, Trade[]>): Promise<voi
     const input = verdictFromTrades(ts);
     const outcome = judgeGenomeVerdict(input);
     list = applyGenomeVerdict(list, specId, input);
-    const sorted = [...ts]
-      .filter((t) => typeof t.ret === "number" && typeof t.bench === "number")
-      .sort((a, b) => (a.exitDate ?? "").localeCompare(b.exitDate ?? ""));
-    const half = Math.floor(sorted.length / 2);
-    const mean = (rows: Trade[]) =>
-      rows.length === 0 ? null : rows.reduce((s, t) => s + ((t.ret as number) - (t.bench as number)), 0) / rows.length;
-    const h1 = mean(sorted.slice(0, half));
-    const h2 = mean(sorted.slice(half));
+    const halves = halvesMeanExcessOf(ts);
+    const h1 = halves?.first ?? null;
+    const h2 = halves?.second ?? null;
     console.log(
       `  基因组判决 ${specId}：${outcome.status}｜${outcome.reason}` +
-        `（前半 ${h1 == null ? "?" : (h1 * 100).toFixed(2)}pp / 后半 ${h2 == null ? "?" : (h2 * 100).toFixed(2)}pp）`,
+        `（按平仓日等权：前半 ${h1 == null ? "?" : (h1 * 100).toFixed(2)}pp / 后半 ${h2 == null ? "?" : (h2 * 100).toFixed(2)}pp）`,
     );
   }
   await writeGenome({ list });

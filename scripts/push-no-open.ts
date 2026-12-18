@@ -13,8 +13,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { shanghaiDate, shanghaiMinutes } from "@/lib/market/session";
 import { sendPushPlus } from "@/lib/market/push";
-import { OWNER_ID } from "@/lib/market/book-file";
-import { heldCodes } from "./lib/held.ts";
+import { OWNER_ID, readUserBook } from "@/lib/market/book-file";
 import {
   classifyOpenStatus,
   withFilled,
@@ -26,6 +25,17 @@ import {
 const FORCE = process.argv.includes("--force");
 
 type Stamp = { sent?: boolean; tradingDate?: string; at?: string; attempts?: number };
+type NoOpenBookDay = {
+  date: string;
+  trades?: {
+    code?: string;
+    id?: string;
+    exit?: number | null;
+    strategyId?: string | null;
+    variant?: string | null;
+    entry?: number;
+  }[];
+};
 
 function stampPath(userId: string): string {
   return join("data", `no-open-push-${userId}.json`);
@@ -68,7 +78,17 @@ async function main(): Promise<void> {
     console.log(`[push-no-open] reviewed.json 是 ${reviewed.date}，不是今天 ${day}，跳过`);
     return;
   }
-  const held = await heldCodes();
+  const { countFollowTrades, countOpenSince, heldFollowCodes } = await import("../src/lib/market/follow-plan.ts");
+  let book: { days?: NoOpenBookDay[] };
+  try {
+    book = await readUserBook<NoOpenBookDay>(userId);
+  } catch (error) {
+    // 不能把账本损坏或权限错误当成「0 笔成交/没有新仓」继续发结论。
+    console.error(`[push-no-open] 账本读不到，跳过本次推送并留给调度器重试: ${error instanceof Error ? error.message : String(error)}`);
+    process.exitCode = 1;
+    return;
+  }
+  const held = heldFollowCodes(book.days ?? []);
   let gates: GateBlockLite[] = [];
   try {
     const rows = (await readFile("data/gate-blocks.jsonl", "utf8")).split("\n").filter(Boolean);
@@ -85,33 +105,11 @@ async function main(): Promise<void> {
 
   const status = classifyOpenStatus(reviewed.signals ?? [], held, gates, day);
 
-  // 触价成交数：读今日账本已平的笔数（开仓日=day 且 exit!=null）。
-  // 没有就当 0——任务书要求"今日触价成交 0 只"时如实写 0。
-  let filled = 0;
-  try {
-    const book = JSON.parse(await readFile(join("data", "books", `${userId}.json`), "utf8")) as {
-      days?: { date?: string; trades?: { exit?: number | null }[] }[];
-    };
-    for (const d of book.days ?? []) {
-      if (d.date !== day) continue;
-      for (const t of d.trades ?? []) if (t.exit != null) filled++;
-    }
-  } catch {
-    /* 账本读不到就按 0 报，并说明来源缺失 */
-  }
+  // 触价成交数：只数当日正式跟单账户已结交易；缺账本时上面已 fail closed。
+  const filled = countFollowTrades(book.days ?? [], day, "closed");
   // 2026-12-16 修：任务书 003 是「到 10:30 仍无新仓时」才推。今天已经有新仓的
   // 一律不推——原来只看 stamp/reviewed.date，24 笔新仓照样推「无新仓」。
-  let todayOpened = 0;
-  try {
-    const book = JSON.parse(await readFile(join("data", "books", `${userId}.json`), "utf8")) as {
-      days?: { date?: string; trades?: unknown[] }[];
-    };
-    for (const d of book.days ?? []) {
-      if (d.date === day) todayOpened += d.trades?.length ?? 0;
-    }
-  } catch {
-    /* 账本读不到：按没仓处理（宁可推说明，也不装死） */
-  }
+  const todayOpened = countFollowTrades(book.days ?? [], day, "any");
   if (!FORCE && todayOpened > 0) {
     console.log(`[push-no-open] ${day} 已有 ${todayOpened} 笔新仓，不推无新仓说明`);
     return;
@@ -125,7 +123,11 @@ async function main(): Promise<void> {
   try {
     const { readCapitalBudget, budgetStatusOf, formatBudgetNotice } = await import("../src/lib/market/capital-budget.ts");
     const b = await readCapitalBudget();
-    budgetLine = formatBudgetNotice(budgetStatusOf(b, held.size));
+    const openPositions = countOpenSince(
+      (book.days ?? []).map((d) => ({ date: d.date, trades: d.trades ?? [] })),
+      b?.startedAt ?? null,
+    );
+    budgetLine = formatBudgetNotice(budgetStatusOf(b, openPositions));
   } catch {
     /* 预算读不到不影响无新仓说明主体 */
   }

@@ -454,7 +454,7 @@ export async function runStrategyAILoop(trigger: "manual" | "auto" = "manual"): 
     const book = await readUserBook<{ trades?: unknown[] }>(OWNER_ID);
     const attribs = (book.days ?? [])
       .flatMap((day) => day.trades ?? [])
-      .filter((t) => (t as { variant?: string }).variant !== "foresight") // 前瞻验证不混进策略死因
+      .filter((t) => (t as { variant?: string }).variant !== "foresight" && !(t as { strategyId?: string }).strategyId) // 前瞻与基因组纸面仓不混进参数死因
       .map((trade) => attributeTradeLoss(trade as never))
       .filter((x): x is NonNullable<typeof x> => x != null);
     lossLines = lossAttribLines(summarizeTradeLosses(attribs));

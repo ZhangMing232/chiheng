@@ -43,6 +43,18 @@ test("computeClosedStats：只算已平仓，浮仓不算", () => {
   assert.ok(Math.abs(s["value"]!.avgPct - 9.698) < 0.01, "扣费 +10%-0.302% ≈ 9.698%");
 });
 
+test("computeClosedStats：研究仓与前瞻观察腿不进跟单战绩", () => {
+  const days: EventDay[] = [{ date: "2026-12-01", trades: [
+    T({ id: "real", name: "实盘", entry: 100, exit: 110, style: "value" }),
+    T({ id: "paper", name: "研究仓", entry: 100, exit: 200, style: "value", strategyId: "genome-1" }),
+    T({ id: "fore", name: "前瞻", entry: 100, exit: 300, style: "relay", variant: "foresight" }),
+  ] }];
+  const s = computeClosedStats(days);
+  assert.equal(s["value"]?.n, 1);
+  assert.equal(s["relay/foresight"], undefined);
+  assert.equal(Object.keys(s).length, 1);
+});
+
 test("followTagOf：赚钱变体→重点跟，稳定微赚→稳着跟，亏→别跟", () => {
   const strong = computeClosedStats(closedDays("rebound", "rebound-hold12", Array(14).fill(10)));
   assert.equal(followTagOf(T({ id: "x", name: "x", entry: 1, exit: null, style: "rebound", variant: "rebound-hold12" }), strong).tone, "strong");

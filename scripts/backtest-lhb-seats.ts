@@ -147,6 +147,7 @@ async function evaluate(cat: Cat, events: Ev[], index: Map<string, number>) {
     const v = judgeGenomeVerdict({
       ran: true,
       trades: trades.length,
+      exitDays: cg?.days ?? 0,
       excessPp: cg ? cg.excess * 100 : null,
       clusteredT: cg ? cg.clusterT : null,
       halvesSameSign: hs,

@@ -62,7 +62,8 @@ export type Combo = {
  *   挑战者  → variant（challengers.json 的 id 与 variant 同名）
  *   冠军    → "champion:<style>"（现役策略的原版参数）
  */
-export function comboIdOf(t: Pick<PaperTrade, "variant" | "deepScan" | "style">): string {
+export function comboIdOf(t: Pick<PaperTrade, "variant" | "deepScan" | "style" | "strategyId">): string {
+  if (t.strategyId) return t.strategyId;
   if (t.variant === "foresight") return "foresight";
   if (t.variant) return t.variant;
   return `champion:${t.style ?? "未标"}`;
@@ -75,6 +76,8 @@ export type LedgerRow = {
   id: string;
   code: string;
   name: string;
+  strategyId?: string;
+  strategyName?: string;
   style: string;
   variant: string;
   channel: Channel;
@@ -118,6 +121,8 @@ export function buildLedgerRows(
         id: t.id,
         code: t.code,
         name: t.name,
+        strategyId: t.strategyId,
+        strategyName: t.strategyName,
         style: t.style ?? "未标",
         variant: t.variant ?? "",
         channel: channelOf(t),
@@ -197,6 +202,18 @@ export function buildCombos(rows: LedgerRow[], challengers: ChallengerLite[] = [
   const seen = new Map<string, Combo>();
   for (const r of rows) {
     if (seen.has(r.combo)) continue;
+    if (r.channel === "纸面实验") {
+      seen.set(r.combo, {
+        id: r.combo,
+        label: r.strategyName ?? r.strategyId ?? r.combo,
+        style: r.style,
+        channel: r.channel,
+        note: "策略基因组独立纸面验证",
+        status: "",
+        params: r.hold == null ? "" : `持${r.hold}天`,
+      });
+      continue;
+    }
     if (r.combo === "foresight") {
       seen.set(r.combo, {
         id: r.combo,

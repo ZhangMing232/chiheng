@@ -61,14 +61,16 @@ export function clusterTOf(
     else byDay.set(d, [exc[i]]);
   }
   const g = byDay.size;
+  // 未知日期仍作为一个统计簇参与稳健方差，但不能冒充一个已知平仓日满足覆盖门槛。
+  const days = new Set(usable.map((trade) => trade.exitDate).filter((day): day is string => Boolean(day))).size;
   // 全部同一天平仓 = 只有 1 个簇，簇稳健方差估不出来（cluster-t.py 返回 nan）。
-  if (g < 2) return { clusterT: null, excess: mean, n, days: g, tIid };
+  if (g < 2) return { clusterT: null, excess: mean, n, days, tIid };
 
   // 退化检测：所有超额几乎完全相同 → 方差在数值上是 0，代公式会炸出假的大 t。
   const maxDev = exc.reduce((m, x) => Math.max(m, Math.abs(x - mean)), 0);
   const scale = Math.max(Math.abs(mean), 1e-12);
   if (maxDev <= scale * 1e-12) {
-    return { clusterT: null, excess: mean, n, days: g, tIid };
+    return { clusterT: null, excess: mean, n, days, tIid };
   }
 
   // meat = Σ_g (Σ_{i∈g} (e_i - mean))²
@@ -81,25 +83,45 @@ export function clusterTOf(
   const small = (n - 1) / (n - 1);
   const vClu = ((g / (g - 1)) * small * meat) / (n * n);
   const clusterT = vClu > 0 ? mean / Math.sqrt(vClu) : null;
-  return { clusterT, excess: mean, n, days: g, tIid };
+  return { clusterT, excess: mean, n, days, tIid };
 }
 
 /**
- * 前后半段方向是否同向（按平仓日排序切一半，比两段的超额均值）。
- * null = 算不出来（样本太短）——**null 不等于「前后不同向」**，判决时区别对待。
+ * 前后半段方向是否同向（先算每个平仓日的平均超额，再按平仓日切半）。
+ * 同日交易共享市场冲击，必须整体留在同一半；日期缺失的交易共用一个未知日期簇。
+ * null = 算不出来（有效平仓日太少）——**null 不等于「前后不同向」**，判决时区别对待。
  */
-export function halvesSameSignOf(trades: VerdictTrade[]): boolean | null {
-  const usable = trades
-    .filter((t) => typeof t.ret === "number" && typeof t.bench === "number")
-    .sort((a, b) => (a.exitDate ?? "").localeCompare(b.exitDate ?? ""));
-  if (usable.length < 8) return null;
-  const half = Math.floor(usable.length / 2);
-  const mean = (rows: VerdictTrade[]) =>
-    rows.length === 0 ? null : rows.reduce((s, t) => s + ((t.ret as number) - (t.bench as number)), 0) / rows.length;
-  const h1 = mean(usable.slice(0, half));
-  const h2 = mean(usable.slice(half));
+export function halvesMeanExcessOf(trades: VerdictTrade[]): { first: number; second: number } | null {
+  const excessByDay = new Map<string, number[]>();
+  for (const trade of trades) {
+    if (typeof trade.ret !== "number" || typeof trade.bench !== "number") continue;
+    const day = trade.exitDate ?? "";
+    const values = excessByDay.get(day);
+    const excess = trade.ret - trade.bench;
+    if (values) values.push(excess);
+    else excessByDay.set(day, [excess]);
+  }
+  const dailyMeans = [...excessByDay.entries()]
+    .map(([day, values]) => ({ day, mean: values.reduce((sum, value) => sum + value, 0) / values.length }))
+    // 未知日期只能参与逐笔/聚类统计，不能成为前后半段的伪平仓日；
+    // 否则一批缺日期的成交会占据一个等权半段样本并改变方向判定。
+    .filter(({ day }) => day.length > 0)
+    .sort((a, b) => a.day.localeCompare(b.day));
+  if (dailyMeans.length < 8) return null;
+  const half = Math.floor(dailyMeans.length / 2);
+  const mean = (rows: typeof dailyMeans) =>
+    rows.length === 0 ? null : rows.reduce((sum, row) => sum + row.mean, 0) / rows.length;
+  const h1 = mean(dailyMeans.slice(0, half));
+  const h2 = mean(dailyMeans.slice(half));
   if (h1 == null || h2 == null) return null;
-  return Math.sign(h1) === Math.sign(h2);
+  return { first: h1, second: h2 };
+}
+
+/** 前后半段方向是否同向。相邻日期权重相同，同日成交先聚合成单个日期样本。 */
+export function halvesSameSignOf(trades: VerdictTrade[]): boolean | null {
+  const halves = halvesMeanExcessOf(trades);
+  if (!halves) return null;
+  return Math.sign(halves.first) === Math.sign(halves.second);
 }
 
 /** 从逐笔明细造出判决输入（跑成了、有多少笔、超额多少、信噪比多少、前后同不同向）。 */
@@ -116,6 +138,7 @@ export function verdictFromTrades(trades: VerdictTrade[]): GenomeVerdictInput {
   return {
     ran: true,
     trades: n,
+    exitDays: new Set(usable.map((t) => t.exitDate).filter((d): d is string => Boolean(d))).size,
     excessPp: s ? s.excess * 100 : null,
     clusteredT: s ? s.clusterT : null,
     halvesSameSign: halvesSameSignOf(trades),
@@ -126,6 +149,8 @@ export function verdictFromTrades(trades: VerdictTrade[]): GenomeVerdictInput {
 }
 /** 判决所需的最小成交笔数。低于这个数不判生死，只说「还没结论」。 */
 export const GENOME_MIN_TRADES = 30;
+/** 最低平仓日数与赚钱路径证据报告的正式候选门槛一致。 */
+export const GENOME_MIN_EXIT_DAYS = 20;
 
 /** 白皮书 §4 的 |t| 门槛（聚类稳健 t）。 */
 export const GENOME_T_GATE = 2;
@@ -135,6 +160,8 @@ export type GenomeVerdictInput = {
   ran: boolean;
   /** 成交笔数。 */
   trades: number;
+  /** 有效样本覆盖的平仓日数；回测需 20 日，纸面观察需 10 日。 */
+  exitDays?: number;
   /** 超额（百分点）：逐笔 (ret - bench) 等权均值。 */
   excessPp: number | null;
   /** 聚类稳健 t（按 exitDate 聚类）。 */
@@ -182,7 +209,7 @@ export type GenomeVerdictOutcome = {
  * 「没测出来」，是「测出来了，是反向的」，这两种要分开说（与 P1-3 页面
  * 「反向·不可用」的文案口径一致）。
  */
-export function judgeGenomeVerdict(v: GenomeVerdictInput): GenomeVerdictOutcome {
+function judgeGenomeVerdictWithMinExitDays(v: GenomeVerdictInput, minExitDays: number): GenomeVerdictOutcome {
   if (!v.ran) {
     return { status: "testing", failedGates: [], reason: `回测没跑成，不算判决${v.note ? `：${v.note}` : ""}` };
   }
@@ -191,6 +218,13 @@ export function judgeGenomeVerdict(v: GenomeVerdictInput): GenomeVerdictOutcome 
       status: "testing",
       failedGates: [],
       reason: `样本不足（${v.trades} 笔 < ${GENOME_MIN_TRADES} 笔），不是判决——继续攒，别当成死了`,
+    };
+  }
+  if ((v.exitDays ?? 0) < minExitDays) {
+    return {
+      status: "testing",
+      failedGates: [],
+      reason: `平仓日不足（${v.exitDays ?? 0} 天 < ${minExitDays} 天），相关性样本太少，继续观察`,
     };
   }
   if (v.clusteredT == null || !Number.isFinite(v.clusteredT)) {
@@ -242,6 +276,11 @@ export function judgeGenomeVerdict(v: GenomeVerdictInput): GenomeVerdictOutcome 
     failedGates: [],
     reason: `信噪比=${t.toFixed(2)} 过线、前后同向、超额 ${fmtPp(v.excessPp)} 为正（${v.trades} 笔）`,
   };
+}
+
+/** 回测判决要求 20 个有效平仓日，避免集中在少数日期的成交虚增样本量。 */
+export function judgeGenomeVerdict(v: GenomeVerdictInput): GenomeVerdictOutcome {
+  return judgeGenomeVerdictWithMinExitDays(v, GENOME_MIN_EXIT_DAYS);
 }
 
 function fmtPp(x: number | null): string {
@@ -305,11 +344,58 @@ export function applyGenomeVerdict(
       verdict: {
         at,
         trades: v.trades,
+        exitDays: v.exitDays,
         excessPp: v.excessPp,
         clusteredT: v.clusteredT,
         halvesSameSign: v.halvesSameSign,
         winRate: v.winRate ?? null,
         avgRetPct: v.avgRetPct ?? null,
+        beatRate: v.beatRate ?? null,
+        reason: outcome.reason,
+      },
+    };
+  });
+}
+
+/** 纸面阶段的独立判决：先要求足够成交样本与平仓日，再复用回测的统计门槛。 */
+export const GENOME_PAPER_MIN_EXIT_DAYS = 10;
+
+export function judgeGenomePaperVerdict(v: GenomeVerdictInput): GenomeVerdictOutcome {
+  if (!v.ran || v.trades < GENOME_MIN_TRADES) return judgeGenomeVerdictWithMinExitDays(v, GENOME_PAPER_MIN_EXIT_DAYS);
+  if ((v.exitDays ?? 0) < GENOME_PAPER_MIN_EXIT_DAYS) {
+    return {
+      status: "testing",
+      failedGates: [],
+      reason: `模拟盘样本已到 ${v.trades} 笔，但只覆盖 ${v.exitDays ?? 0}/${GENOME_PAPER_MIN_EXIT_DAYS} 个平仓日，继续观察`,
+    };
+  }
+  // 纸面阶段沿用其 10 日门槛，不再套用回测的 20 日门槛。
+  const outcome = judgeGenomeVerdictWithMinExitDays(v, GENOME_PAPER_MIN_EXIT_DAYS);
+  return { ...outcome, reason: `模拟盘：${outcome.reason}` };
+}
+
+/** 模拟盘结论只写 paperStatus/paperVerdict，不更改回测的 status/verdict。 */
+export function applyGenomePaperVerdict(
+  list: GenomeCandidate[],
+  specId: string,
+  v: GenomeVerdictInput,
+  at: string = new Date().toISOString(),
+): GenomeCandidate[] {
+  const outcome = judgeGenomePaperVerdict(v);
+  return list.map((candidate) => {
+    if (candidate.id !== specId) return candidate;
+    return {
+      ...candidate,
+      paperStatus: outcome.status === "promoted" ? "qualified" : outcome.status === "rejected" ? "rejected" : "running",
+      paperVerdict: {
+        at,
+        trades: v.trades,
+        exitDays: v.exitDays ?? 0,
+        excessPp: v.excessPp,
+        clusteredT: v.clusteredT,
+        halvesSameSign: v.halvesSameSign,
+        avgRetPct: v.avgRetPct ?? null,
+        winRate: v.winRate ?? null,
         beatRate: v.beatRate ?? null,
         reason: outcome.reason,
       },

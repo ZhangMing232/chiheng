@@ -21,6 +21,7 @@ export function StrategyBoard({
   variants,
   priceById,
   gates = {},
+  genomeCandidates = [],
 }: {
   days: BookDay[];
   /** challengers.json 的 list：提供变体的中文名、参数、状态。 */
@@ -29,11 +30,12 @@ export function StrategyBoard({
   priceById: Map<string, number>;
   /** strategy-gates.json：母策略闸门的停用记录。 */
   gates?: Record<string, GateRecord>;
+  genomeCandidates?: { id: string; name?: string; status?: string; paperStatus?: string }[];
 }) {
   const board = useMemo(() => buildStrategyBoard(days, variants, rowReturn), [days, variants]);
   const total = useMemo(() => bookTotal(days, rowReturn), [days]);
   // 状态登记簿：状态从账本实测推断（近期没下单就是空转），不只信配置。
-  const lifecycle = useMemo(() => buildLifecycle(days, variants, gates), [days, variants, gates]);
+  const lifecycle = useMemo(() => buildLifecycle(days, variants, gates, 5, genomeCandidates), [days, variants, gates, genomeCandidates]);
   const stateCount = useMemo(() => countByState(lifecycle), [lifecycle]);
 
   // 点开某个策略看它的每一笔

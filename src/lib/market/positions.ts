@@ -70,6 +70,9 @@ export type PositionRow = {
   code: string;
   name: string;
   style?: string;
+  /** 基因组独立纸面试验的版本身份。 */
+  strategyId?: string;
+  strategyName?: string;
   /** 挑战者/前瞻标记（2026-11-17 补）：strategyLabelOf 靠它识别 foresight。
    *  之前漏了导致持仓页把前瞻票标成「次日补涨」——假修复。 */
   variant?: string;
@@ -77,6 +80,7 @@ export type PositionRow = {
   entry: number;
   stop?: number;
   target?: number;
+  hold?: number;
   /** 卖出价，没卖是 null */
   exit: number | null;
   exitDate: string | null;

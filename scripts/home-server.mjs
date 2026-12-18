@@ -14,6 +14,8 @@ import { spawn, execFileSync } from "node:child_process";
 import { existsSync, readdirSync, statSync, readFileSync, writeFileSync, unlinkSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { MARKET_HOLIDAYS } from "../src/lib/market/market-holidays.mjs";
+import { watchRetryableChild } from "./lib/retryable-child.mjs";
 
 // 日志前缀带完整日期（2026-11-15 补）：serve.log 跨天追加写，旧格式只有 HH:MM 或
 // 无前缀，几万行叠一起分不清哪天。统一给本进程自己的 console 输出加上海日期。
@@ -78,18 +80,9 @@ const PID_FILE = join(ROOT, "data", "serve.pid");
  * 都不该在非交易日跑——2026-11-01（周日）实测 generate/review 照跑、照给主人
  * 推「今日信号」，就是缺了这个闸。
  *
- * ⚠️ 假日表要和 src/lib/market/session.ts 的 HOLIDAYS 保持同步——那边是唯一定义处，
- * 这里复制一份是因为 home-server 是纯 .mjs、不能 import TS。加新一年的假日时两处都改。
+ * 调度器与 session.ts 共用 market-holidays.mjs，新增休市日只改这一份表。
  * 必须放在文件靠前的位置：runAlerts() 在启动时就调用，会用到 isMarketOpen。
  */
-const MARKET_HOLIDAYS = new Set([
-  "2026-01-01", "2026-01-02", "2026-02-16", "2026-02-17", "2026-02-18", "2026-02-19", "2026-02-20", "2026-02-23",
-  "2026-04-06", "2026-05-01", "2026-05-04", "2026-05-05", "2026-06-19", "2026-09-25",
-  "2026-10-01", "2026-10-02", "2026-10-05", "2026-10-06", "2026-10-07",
-  "2027-01-01", "2027-02-05", "2027-02-08", "2027-02-09", "2027-02-10", "2027-02-11", "2027-02-12",
-  "2027-04-05", "2027-05-03", "2027-05-04", "2027-05-05", "2027-06-09", "2027-09-15",
-  "2027-10-01", "2027-10-04", "2027-10-05", "2027-10-06", "2027-10-07",
-]);
 
 function isMarketOpen(day) {
   if (MARKET_HOLIDAYS.has(day)) return false;
@@ -211,9 +204,22 @@ every(runAlerts, 60_000);
  * candidates.json 的 date 是我今天写的、reviewed.json 的 date 是今天，就不再跑。
  */
 let signalGenRanDay = "";
+let signalGenRunning = false;
+let signalGenRetryDay = "";
+let signalGenFailures = 0;
+let signalGenRetryAfter = 0;
 let signalReviewRanDay = "";
 let klineRefreshRanDay = "";
 let strategyVerdictRanDay = "";
+let strategyVerdictRunning = false;
+let strategyVerdictRetryDay = "";
+let strategyVerdictFailures = 0;
+let strategyVerdictRetryAfter = 0;
+
+const RETRY_DELAYS_MS = [60_000, 5 * 60_000, 15 * 60_000, 30 * 60_000];
+function retryDelayMs(failures) {
+  return RETRY_DELAYS_MS[Math.min(Math.max(0, failures - 1), RETRY_DELAYS_MS.length - 1)];
+}
 
 /** 读 data/signals 下某个 json 的某个字段；文件不在 / 格式坏一律当「没有」。 */
 function readSignalField(file, field) {
@@ -224,6 +230,14 @@ function readSignalField(file, field) {
     return typeof v === "string" ? v : null;
   } catch {
     return null;
+  }
+}
+function readSignalFlag(file, field) {
+  try {
+    const raw = readFileSync(join(process.cwd(), "data", "signals", file), "utf8");
+    return JSON.parse(raw)?.[field] === true;
+  } catch {
+    return false;
   }
 }
 
@@ -260,44 +274,100 @@ function runKlineRefresh() {
  */
 function runStrategyVerdict() {
   const day = shDay();
-  if (strategyVerdictRanDay === day) return;
+  if (strategyVerdictRanDay === day || strategyVerdictRunning || shuttingDown) return;
   if (!isMarketOpen(day)) return; // 休市不跑回测（数据没变）
   const _m = shMinutes();
   const hour = Math.floor(_m / 60);
   const min = _m % 60;
   if (hour < 15 || (hour === 15 && min < 15)) return; // 15:15 后
-  strategyVerdictRanDay = day;
+  if (strategyVerdictRetryDay !== day) {
+    strategyVerdictRetryDay = day;
+    strategyVerdictFailures = 0;
+    strategyVerdictRetryAfter = 0;
+  }
+  if (Date.now() < strategyVerdictRetryAfter) return;
+  strategyVerdictRunning = true;
   const child = spawnT(
     process.execPath,
     ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/strategy-verdict.ts"],
     { stdio: "inherit" },
   );
-  child.on("exit", (code) => {
-    if (code) console.error("回测判决刷新失败，策略闸门沿用上一份 verdict");
+  let settled = false;
+  child.once("error", (err) => {
+    if (settled) return;
+    settled = true;
+    strategyVerdictRunning = false;
+    strategyVerdictFailures += 1;
+    const delay = retryDelayMs(strategyVerdictFailures);
+    strategyVerdictRetryAfter = Date.now() + delay;
+    console.error(`回测判决启动失败，策略闸门沿用上一份 verdict；${Math.ceil(delay / 60_000)} 分钟后重试：${err.message}`);
+  });
+  child.once("exit", (code) => {
+    if (settled) return;
+    settled = true;
+    strategyVerdictRunning = false;
+    if (code === 0) {
+      strategyVerdictRanDay = day;
+      strategyVerdictFailures = 0;
+      strategyVerdictRetryAfter = 0;
+      return;
+    }
+    strategyVerdictFailures += 1;
+    const delay = retryDelayMs(strategyVerdictFailures);
+    strategyVerdictRetryAfter = Date.now() + delay;
+    console.error(`回测判决刷新失败（exit ${code}），策略闸门沿用上一份 verdict；${Math.ceil(delay / 60_000)} 分钟后重试`);
   });
 }
 
 function runSignalGen() {
   const day = shDay();
-  if (signalGenRanDay === day) return;
+  if (signalGenRanDay === day || signalGenRunning || shuttingDown) return;
   if (!isMarketOpen(day)) return; // 休市不生成信号
   const _m = shMinutes();
   const hour = Math.floor(_m / 60);
   const min = _m % 60;
   if (hour < 15 || (hour === 15 && min < 30)) return; // 15:30 后跑，等 15:10 的 K 线刷新完成
+  if (signalGenRetryDay !== day) {
+    signalGenRetryDay = day;
+    signalGenFailures = 0;
+    signalGenRetryAfter = 0;
+  }
+  if (Date.now() < signalGenRetryAfter) return;
   // 跨重启去重：今天已经写过候选文件就别再扫一遍（否则每重启一次多推一条）
   if (readSignalField("candidates.json", "date") === day) {
     signalGenRanDay = day;
     return;
   }
-  signalGenRanDay = day;
+  signalGenRunning = true;
   const child = spawnT(
     process.execPath,
     ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/generate-signals.ts"],
     { stdio: "inherit" },
   );
-  child.on("exit", (code) => {
-    if (code) console.error("信号生成失败，明天开盘前再补跑");
+  let settled = false;
+  child.once("error", (err) => {
+    if (settled) return;
+    settled = true;
+    signalGenRunning = false;
+    signalGenFailures += 1;
+    const delay = retryDelayMs(signalGenFailures);
+    signalGenRetryAfter = Date.now() + delay;
+    console.error(`信号生成启动失败，${Math.ceil(delay / 60_000)} 分钟后重试：${err.message}`);
+  });
+  child.once("exit", (code) => {
+    if (settled) return;
+    settled = true;
+    signalGenRunning = false;
+    if (code === 0) {
+      signalGenRanDay = day;
+      signalGenFailures = 0;
+      signalGenRetryAfter = 0;
+      return;
+    }
+    signalGenFailures += 1;
+    const delay = retryDelayMs(signalGenFailures);
+    signalGenRetryAfter = Date.now() + delay;
+    console.error(`信号生成失败（exit ${code}），${Math.ceil(delay / 60_000)} 分钟后重试`);
   });
 }
 
@@ -308,10 +378,13 @@ function runSignalGen() {
  * 以前是「spawn 之前就落标记」，跑挂了当天也不会再试，静默丢一天的审核。
  */
 let signalReviewRunning = false;
+let signalReviewRetryDay = "";
+let signalReviewFailures = 0;
+let signalReviewRetryAfter = 0;
 
 function runSignalReview() {
   const day = shDay();
-  if (signalReviewRanDay === day || signalReviewRunning) return;
+  if (signalReviewRanDay === day || signalReviewRunning || shuttingDown) return;
   if (!isMarketOpen(day)) return; // 休市无竞价，不审核
   const now = new Date();
   const _m = shMinutes(now);
@@ -324,8 +397,14 @@ function runSignalReview() {
   // 旧写法 `if (!(hour === 9 && min >= 26) && hour < 9) return;` 漏了后半段，
   // 实测 9:00 / 9:20 / 10:00 / 15:05 / 19:00 全都会跑，只有 9 点前才跳过。
   if (hour < 9 || (hour === 9 && min < 26) || hour >= 12) return;
+  if (signalReviewRetryDay !== day) {
+    signalReviewRetryDay = day;
+    signalReviewFailures = 0;
+    signalReviewRetryAfter = 0;
+  }
+  if (Date.now() < signalReviewRetryAfter) return;
   // 跨重启去重：reviewed.json 已经是今天的，说明今天审核过了，重启不再重跑
-  if (readSignalField("reviewed.json", "date") === day) {
+  if (readSignalField("reviewed.json", "date") === day && readSignalFlag("reviewed.json", "pushesSent")) {
     signalReviewRanDay = day;
     return;
   }
@@ -335,14 +414,22 @@ function runSignalReview() {
     ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/review-auction.ts"],
     { stdio: "inherit" },
   );
-  child.on("exit", (code) => {
-    signalReviewRunning = false;
-    if (code) {
-      // 不落标记：下一个心跳（60 秒后）还会再试，直到成功或过了 12 点窗口
-      console.error(`竞价审核失败（exit ${code}），60 秒后重试`);
-      return;
-    }
-    signalReviewRanDay = day;
+  watchRetryableChild(child, {
+    onSuccess: () => {
+      signalReviewRunning = false;
+      signalReviewRanDay = day;
+      signalReviewFailures = 0;
+      signalReviewRetryAfter = 0;
+    },
+    onFailure: (failure) => {
+      signalReviewRunning = false;
+      signalReviewFailures += 1;
+      const delay = retryDelayMs(signalReviewFailures);
+      signalReviewRetryAfter = Date.now() + delay;
+      // 包括启动 error 和被信号终止（exit=null）；不落完成标记，退避后可重试。
+      const why = failure.type === "error" ? failure.error.message : `exit ${failure.code}`;
+      console.error(`竞价审核失败（${why}），${Math.ceil(delay / 60_000)} 分钟后重试`);
+    },
   });
 }
 
@@ -581,26 +668,44 @@ function runAfterSnapshot() {
 // scripts/push-decision.ts 留着，手动补发/排障时用：
 //   node --experimental-strip-types --import ./scripts/alias.mjs scripts/push-decision.ts --push
 
-// ── 早上「今天买这 3 只」推送：9:20–9:30 发（昨晚落档的清单）──
+// ── 早盘前瞻观察：9:20–9:30 发（昨晚落档的清单，明确执行日，不作为买入单）──
 // 用户 2026-11-12 定：只要早上这条，收盘后不推。晚上收到容易被刷掉，
 // 早上看的时候正好要下单。过了 9:30 就不发了——发出来也来不及下单。
 let forecastMorningDay = "";
+let forecastMorningRunning = false;
 function runForecastMorning() {
   const day = shDay();
-  if (forecastMorningDay === day) return;
+  if (forecastMorningDay === day || forecastMorningRunning) return;
+  if (existsSync(join(ROOT, "data", "signals", `.forecast-morning-${day}.stamp`))) {
+    forecastMorningDay = day;
+    return;
+  }
   if (!isMarketOpen(day)) return;
   const now = new Date();
   const hm = shMinutes(now);
   if (hm < 9 * 60 + 20 || hm > 9 * 60 + 30) return;
-  forecastMorningDay = day;
+  forecastMorningRunning = true;
   const child = spawnT(
     process.execPath,
     ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/forecast.ts", "--push-morning"],
     { stdio: "inherit" },
   );
-  child.on("exit", (code) => {
-    if (code) console.error("早上买入单没推出去，/huiyan 上还能看");
+  let finished = false;
+  const finish = (code) => {
+    if (finished) return;
+    finished = true;
+    forecastMorningRunning = false;
+    if (code === 0) {
+      forecastMorningDay = day;
+      return;
+    }
+    console.error("早上前瞻观察推送失败，下个 tick 重试（/huiyan 可查看）");
+  };
+  child.on("error", (err) => {
+    console.error(`早上前瞻观察任务拉起失败: ${err.message}`);
+    finish(1);
   });
+  child.on("close", finish);
 }
 
 // ── 前瞻回验「买入日实况」：9:35–15:05 每 10 分钟抓一次 ──
@@ -956,6 +1061,7 @@ every(runMarketIntel, 60_000);
 every(runThemeRotation, 60_000);
 every(runForecastLive, 60_000);
 every(runForecastMorning, 60_000);
+every(runSeatsArchive, 60_000);
 every(runStrategyVerdict, 60_000);
 every(runSignalGen, 60_000);
 every(runSignalReview, 60_000);
@@ -1321,7 +1427,7 @@ function spawnDSH() {
 }
 
 function clock() {
-  return new Date().toLocaleTimeString("zh-CN", { hour12: false, hour: "2-digit", minute: "2-digit" });
+  return new Date().toLocaleTimeString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false, hour: "2-digit", minute: "2-digit" });
 }
 
 /**

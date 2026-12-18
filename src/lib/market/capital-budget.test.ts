@@ -9,6 +9,7 @@ import {
   budgetStatusOf,
   formatBudgetLine,
   formatBudgetNotice,
+  isCalendarDate,
   type CapitalBudget,
 } from "./capital-budget.ts";
 
@@ -16,6 +17,26 @@ const B: CapitalBudget = { totalCapital: 600000, perTrade: 20000, maxOpenPositio
 
 test("缺配置 / 坏配置 = 不限预算（样本工厂模式，向后兼容）", async () => {
   assert.equal(await readCapitalBudget("/nonexistent/dir/xyz"), null);
+});
+
+test("startedAt：只接受真实日历日期，格式像日期的非法值会忽略", async () => {
+  assert.equal(isCalendarDate("2026-12-16"), true);
+  assert.equal(isCalendarDate("2026-02-31"), false);
+  assert.equal(isCalendarDate("2026-13-99"), false);
+  assert.equal(isCalendarDate("昨天"), false);
+  const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "chiheng-budget-date-"));
+  try {
+    writeFileSync(join(dir, "capital-budget.json"), JSON.stringify({
+      totalCapital: 100000, perTrade: 20000, maxOpenPositions: 5, startedAt: "2026-02-31",
+    }));
+    const budget = await readCapitalBudget(dir);
+    assert.equal(budget?.startedAt, undefined, "非法日期忽略后，会数全部未结仓位，避免 undercount");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("三个字段必须是正数，缺一个就当没配（不拿 0/NaN 把开仓全停）", () => {

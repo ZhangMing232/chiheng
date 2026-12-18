@@ -38,6 +38,10 @@ export type PaperTrade = {
    * 不是常规现役策略建的仓。对账时要单独归因（P2 报告 §5-①）。
    */
   variant?: string | null;
+  /** 策略基因组独立纸面版本；从正式模拟盘统计与提醒中隔离。 */
+  strategyId?: string;
+  strategyName?: string;
+  parentStrategyId?: string;
   /** 深扫标记：挑战者用 depth scan 额外扫出来的票。和 variant 一起判「实验田」。 */
   deepScan?: boolean | null;
 };

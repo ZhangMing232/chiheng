@@ -17,8 +17,26 @@ import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { legOf, orderFieldsOf, type Leg } from "./lib/signal-legs.ts";
 import { boardLimitPct } from "@/lib/market/short-forms";
 import { heldCodes } from "./lib/held.ts";
+import { auctionPushDayLine, auctionPushTitle } from "../src/lib/market/push-day-label.ts";
+import { isTradingDay, previousTradingDay, shanghaiDate, shanghaiMinutes } from "../src/lib/market/session.ts";
+import { missingCandidateNoticeDue, nextMissingCandidateNoticeState } from "./lib/missing-candidates-notice.mjs";
+import { auctionReviewPolicy, validateAuctionCandidates } from "./lib/auction-review-policy.mjs";
 
 const DATA = process.env.CHIHENG_DATA_DIR ?? "data";
+const pushStampPath = (day: string, leg: "long" | "short") => `${DATA}/signals/.auction-${leg}-${day}.stamp`;
+
+async function wasLegPushed(day: string, leg: "long" | "short"): Promise<boolean> {
+  try {
+    await readFile(pushStampPath(day, leg), "utf8");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function markLegPushed(day: string, leg: "long" | "short"): Promise<void> {
+  await writeFile(pushStampPath(day, leg), new Date().toISOString());
+}
 
 interface Candidate {
   date: string;
@@ -47,31 +65,62 @@ interface Reviewed extends Candidate {
 async function main() {
   // 1. 读候选信号
   let candidates: { date: string; signals: Candidate[] };
+  let rawCandidates: string;
   try {
-    candidates = JSON.parse(await readFile(`${DATA}/signals/candidates.json`, "utf8"));
+    rawCandidates = await readFile(`${DATA}/signals/candidates.json`, "utf8");
   } catch {
-    // 管道断了也要有声音（2026-11-09 修静默洞）：原来这里直接 return，早上什么都不推，
-    // 用户看到的是「没有推送」而不是「没跑成」。现在推一条说明 + 落日期标记挡住重启重推。
+    // 管道断了也要有声音：限频提示，且保持非零退出让服务在竞价窗口内继续检查候选恢复。
     console.log("没有候选信号文件");
+    const today = shanghaiDate();
+    const noticePath = `${DATA}/signals/.auction-candidates-missing-${today}.json`;
+    let noticeState: { attempts?: number; lastAttemptAt?: string; sent?: boolean } | null = null;
     try {
-      const { sendPushPlus } = await import("../src/lib/market/push.ts");
-      await sendPushPlus(
-        "⚠️ 明日买入单 · 候选文件缺失",
-        [
-          `信号日：${new Date().toLocaleDateString("sv-SE")}`,
-          "昨天 15:30 信号生成没跑成（data/signals/candidates.json 不在），今天没有买入单。",
-          "不是没有信号，是管道断了——看 home-server 日志。",
-        ].join("\n"),
-        "txt",
-      );
-    } catch (e) {
-      console.log(`PushPlus 推送失败: ${e instanceof Error ? e.message : String(e)}`);
+      noticeState = JSON.parse(await readFile(noticePath, "utf8"));
+    } catch {
+      // 首次发送；损坏的诊断状态也只影响提示限频，不影响候选恢复检查。
     }
-    await mkdir(`${DATA}/signals`, { recursive: true });
-    await writeFile(
-      `${DATA}/signals/reviewed.json`,
-      JSON.stringify({ date: new Date().toISOString().slice(0, 10), candidates: 0, reviewed: 0, ok: 0, warn: 0, skip: 0, signals: [], missing: true }, null, 2),
-    );
+    if (missingCandidateNoticeDue(noticeState)) {
+      let sent = false;
+      try {
+        const { sendPushPlus } = await import("../src/lib/market/push.ts");
+        sent = await sendPushPlus(
+          `⚠️ 今日计划 · 执行日 ${today} · 候选文件缺失`,
+          [
+            `选股日未知 · 执行日 ${today}`,
+            "昨日收盘后的信号文件缺失，今天暂时没有可审核的计划。",
+            "这是管道缺口，不代表策略确认没有信号。",
+          ].join("\n"),
+          "txt",
+        );
+      } catch (e) {
+        console.log(`PushPlus 推送失败: ${e instanceof Error ? e.message : String(e)}`);
+      }
+      try {
+        await mkdir(`${DATA}/signals`, { recursive: true });
+        await writeFile(noticePath, JSON.stringify(nextMissingCandidateNoticeState(noticeState, sent), null, 2));
+      } catch (e) {
+        console.error(`缺失候选提示状态写入失败: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    // 缺候选时绝不写 reviewed.json；非零退出使 scheduler 重试，候选若恢复可继续审核。
+    process.exitCode = 1;
+    return;
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(rawCandidates);
+    candidates = validateAuctionCandidates(parsed) as { date: string; signals: Candidate[] };
+  } catch (error) {
+    console.error(`候选信号文件格式无效，拒绝审核：${error instanceof Error ? error.message : String(error)}`);
+    process.exitCode = 1;
+    return;
+  }
+
+  const executionDay = shanghaiDate();
+  const expectedSelectionDay = previousTradingDay(executionDay);
+  if (!isTradingDay(executionDay) || candidates.date !== expectedSelectionDay) {
+    console.error(`候选信号日期 ${candidates.date ?? "缺失"} 不是执行日前一交易日 ${expectedSelectionDay ?? "未知"}，拒绝审核旧候选`);
+    process.exitCode = 1;
     return;
   }
 
@@ -166,13 +215,11 @@ async function main() {
 
   // 窗口标记：只有 9:26~12:00 的腾讯「开盘价」才是今晨竞价；别的时间跑（手动预演/
   // 补跑）拿到的是当日开盘价代用——标【预演】，不让代用数字冒充竞价。
-  const nowM = new Date();
-  const hm = nowM.getHours() * 60 + nowM.getMinutes();
-  const inWindow = hm >= 9 * 60 + 26 && hm < 12 * 60;
+  const hm = shanghaiMinutes();
+  const { inWindow, sendPushes, persistReviewed } = auctionReviewPolicy(hm);
   const tag = inWindow ? "" : "【预演】";
-  const dayLine = inWindow
-    ? `信号日：${nowM.toLocaleDateString("sv-SE")}（竞价已核对）`
-    : `信号日：${nowM.toLocaleDateString("sv-SE")}（预演：非竞价窗口，「竞价」价以当日开盘价代用）`;
+  const selectionDay = candidates.date;
+  const dayLine = auctionPushDayLine(selectionDay, executionDay, inWindow);
 
   /**
    * 每只票近 5 日平均振幅 (H-L)/C，用来定「这只票能容忍多高的高开」。
@@ -184,8 +231,7 @@ async function main() {
         | { date: string; c: number; h: number; l: number }[]
         | { bars: { date: string; c: number; h: number; l: number }[] };
       const bars = Array.isArray(raw) ? raw : raw.bars;
-      const today = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
-      const past = bars.filter((b) => b.date < today).slice(-5);
+      const past = bars.filter((b) => b.date < executionDay).slice(-5);
       const vals = past.map((b) => (b.c > 0 ? (b.h - b.l) / b.c : 0)).filter((v) => v > 0);
       if (vals.length < 3) return null;
       return vals.reduce((a, b) => a + b, 0) / vals.length;
@@ -242,22 +288,25 @@ async function main() {
     return out;
   })();
 
+  let longPushSent = await wasLegPushed(executionDay, "long");
+  let shortPushSent = await wasLegPushed(executionDay, "short");
+
   // ── PushPlus 推送：两腿各推一条（2026-11-09 晚补「早上看不到短线」的洞：
   //    短线原来只有 15:10 收盘热榜，早盘管道里根本没有它）。每天必响——
   //    无候选也推「今日无候选」，静默只留给「服务没开」。─────────────────
-  try {
+  if (sendPushes) try {
     const { sendPushPlus } = await import("../src/lib/market/push.ts");
+    const held = await heldCodes();
     const gapText = (r: (typeof reviewed)[number]) =>
       r.auctionGap != null ? `${r.auctionGap > 0 ? "+" : ""}${r.auctionGap}%` : "--";
 
     // 中长线腿：原「明日买入单」格式不动（2026-11-09 用户要求「选出→告诉我让我买入」）：
     // 执行行压成「买 价格 | 止损 | 目标」三要素，一眼可下单；纪律一行钉死。
-    {
+    if (!longPushSent) {
       const fmt = (r: (typeof reviewed)[number], mark: string) =>
         `${mark} ${r.name} ${r.code} | ${orderFieldsOf({ ...r, auctionPrice: r.auctionPrice, atrPct: atrMap.get(r.id) ?? null })} | 竞价${r.auctionPrice} ${gapText(r)}`;
       // 已持仓挡（2026-12-10 用户点破「买过就不重复挂」）：账本未结的票不重复挂——
       // 挑战者线早有这道挡，推送层今天才接上。已持有的只报名单，不报挂单行。
-      const held = await heldCodes();
       const heldRows = longRows.filter((r) => held.has(r.code));
       const freshRows = longRows.filter((r) => !held.has(r.code));
       const lok = freshRows.filter((r) => r.verdict === "ok");
@@ -267,11 +316,7 @@ async function main() {
         ...lok.slice(0, 10).map((r) => fmt(r, "🟢")),
         ...lwarn.slice(0, 10).map((r) => fmt(r, "🟡")),
       ];
-      const title = lok.length + lwarn.length === 0
-        ? `${tag}明日买入单 · 今日无中长线候选`
-        : lok.length > 0
-          ? `${tag}明日买入单 · 🟢${lok.length} 可执行`
-          : `${tag}今日观望 · 🟡${lwarn.length} 只`;
+      const title = auctionPushTitle(tag, executionDay, "long", lok.length, lwarn.length, lskip.length);
       const sent = await sendPushPlus(title, [
         dayLine,
         ...marketLines,
@@ -284,11 +329,13 @@ async function main() {
         "挂单价打到才买。单笔不保证，30 笔一批算期望；连亏是这套打法的常态。",
         ...(lok.length === 0 && lwarn.length > 0 ? ["今天没有到买点的票——🟡 就是不买，等明天。"] : []),
       ].join("\n"), "txt");
+      longPushSent = sent;
+      if (sent) await markLegPushed(executionDay, "long");
       console.log(sent ? "中长线腿推送已发送" : "中长线腿没推出去（看上一行的原因），审核结果已落盘不影响页面");
     }
 
     // 短线腿：题材补涨「短线买入单」。行格式同中长线三要素，多带一句题材理由。
-    {
+    if (!shortPushSent) {
       const fmt = (r: (typeof reviewed)[number], mark: string) =>
         `${mark} ${r.name} ${r.code}｜${r.reason.slice(0, 24)}｜${orderFieldsOf({ ...r, auctionPrice: r.auctionPrice, atrPct: atrMap.get(r.id) ?? null })} | 竞价${r.auctionPrice} ${gapText(r)}`;
       const heldS = shortRows.filter((r) => held.has(r.code));
@@ -300,13 +347,7 @@ async function main() {
         ...sok.slice(0, 8).map((r) => fmt(r, "🟢")),
         ...swarn.slice(0, 5).map((r) => fmt(r, "🟡")),
       ];
-      const title = sok.length + swarn.length === 0
-        ? sskip.length > 0
-          ? `${tag}短线买入单 · ⚪${sskip.length} 竞价缺失没审成`
-          : `${tag}短线买入单 · 今日无候选`
-        : sok.length > 0
-          ? `${tag}短线买入单 · 🟢${sok.length} 可跟`
-          : `${tag}短线买入单 · 🟡${swarn.length} 只需观望`;
+      const title = auctionPushTitle(tag, executionDay, "short", sok.length, swarn.length, sskip.length);
       const sent = await sendPushPlus(title, [
         dayLine,
         "──────────────────",
@@ -318,10 +359,15 @@ async function main() {
         "怎么走：行末「走 第N日」那天收盘卖；止损/目标先到先走 · 买入当天不卖 · 勿碰已涨停/连板（板越高次日越亏）。",
         "挂单价打到才买。回测口径：补涨 +0.06% 无优势，小仓试错，30 笔一批算期望。",
       ].join("\n"), "txt");
+      shortPushSent = sent;
+      if (sent) await markLegPushed(executionDay, "short");
       console.log(sent ? "短线腿推送已发送" : "短线腿没推出去（看上一行的原因），审核结果已落盘不影响页面");
     }
   } catch (e) {
     console.log(`PushPlus 推送失败: ${e instanceof Error ? e.message : String(e)}`);
+    // 保留已成功腿的 stamp；下一轮只补失败的腿。
+  } else {
+    console.log("当前不在竞价审核窗口：仅保存独立预演归档，不推送订单、不覆盖正式审核结果");
   }
   for (const r of ok.slice(0, 5)) console.log(`  🟢 ${r.code} ${r.name} | ${r.strategy} | ${r.verdictReason}`);
   for (const r of warn.slice(0, 5)) console.log(`  🟡 ${r.code} ${r.name} | ${r.strategy} | ${r.verdictReason}`);
@@ -329,19 +375,23 @@ async function main() {
 
   // 落盘
   await mkdir(`${DATA}/signals`, { recursive: true });
-  await writeFile(`${DATA}/signals/reviewed.json`, JSON.stringify({
-    date: new Date().toISOString().slice(0, 10),
-    candidates: candidates.signals.length,
-    reviewed: reviewed.length,
-    ok: ok.length,
-    warn: warn.length,
-    skip: skip.length,
-    signals: reviewed,
-  }, null, 2));
+  if (persistReviewed) {
+    await writeFile(`${DATA}/signals/reviewed.json`, JSON.stringify({
+      date: executionDay,
+      selectionDate: candidates.date,
+      candidates: candidates.signals.length,
+      reviewed: reviewed.length,
+      ok: ok.length,
+      warn: warn.length,
+      skip: skip.length,
+      pushesSent: longPushSent && shortPushSent,
+      signals: reviewed,
+    }, null, 2));
+  }
   // PE 最低快照（2026-11-28）：验证固定池"PE最低那只"的稳定性——
   // 每天追加一行，攒历史后才能回答"明天PE最低的会不会换票"。
   // append-only jsonl，一行一日本来就幂等（同日重跑会有两行，分析时按日期取最后）。
-  {
+  if (persistReviewed) {
     const peOf = (s: Reviewed) => {
       const m = /市盈率 ([\d.]+)/.exec(s.reason ?? "");
       return m ? parseFloat(m[1]) : null;
@@ -354,7 +404,7 @@ async function main() {
     if (withPe.length) {
       await writeFile(
         `${DATA}/signals/pe-low-history.jsonl`,
-        `${JSON.stringify({ date: new Date().toISOString().slice(0, 10), top: withPe.slice(0, 3) })}\n`,
+        `${JSON.stringify({ date: executionDay, top: withPe.slice(0, 3) })}\n`,
         { flag: "a" },
       );
     }
@@ -362,15 +412,21 @@ async function main() {
   // 竞价价落盘攒历史（2026-11-10）：以前 9:26 拉到的开盘价只用来判一次 verdict 就丢，
   // 攒不出「竞价强弱」的时间序列。现在每天存一份；拉不到的留痕写缺失，不补 0。
   // 非竞价窗口跑属预演，开盘价只是代用，必须在文件里说清，不许冒充当日真实竞价。
-  await mkdir(`${DATA}/signals/auction`, { recursive: true });
-  const auctionDay = new Date().toLocaleDateString("sv-SE");
-  const auctionFile = `${DATA}/signals/auction/${auctionDay}.json`;
+  const archiveDay = executionDay;
+  const generatedAt = new Date();
+  const archiveBucket = inWindow ? "auction" : "auction-preview";
+  const archiveName = inWindow
+    ? `${archiveDay}.json`
+    : `${archiveDay}-${generatedAt.toISOString().replace(/[:.]/g, "-")}.json`;
+  await mkdir(`${DATA}/signals/${archiveBucket}`, { recursive: true });
+  const auctionFile = `${DATA}/signals/${archiveBucket}/${archiveName}`;
   await writeFile(
     auctionFile,
     JSON.stringify(
       {
-        date: auctionDay,
-        generatedAt: new Date().toISOString(),
+        date: archiveDay,
+        selectionDate: candidates.date,
+        generatedAt: generatedAt.toISOString(),
         source: "腾讯快照开盘价（9:25 集合竞价出清价代用）",
         inWindow,
         note: inWindow
@@ -396,8 +452,9 @@ async function main() {
       2,
     ),
   );
+  if (sendPushes && (!longPushSent || !shortPushSent)) process.exitCode = 1;
   console.log(`竞价价已存档 → ${auctionFile}`);
-  console.log(`\n审核结果已保存到 ${DATA}/signals/reviewed.json`);
+  if (persistReviewed) console.log(`\n审核结果已保存到 ${DATA}/signals/reviewed.json`);
 }
 
 main().catch(e => { console.error(e); process.exit(1); });
