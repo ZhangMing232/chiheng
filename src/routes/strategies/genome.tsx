@@ -60,7 +60,7 @@ const STATUS_META: Record<string, { label: string; tone: "brand" | "up" | "down"
 const PAPER_STATUS_META: Record<string, { label: string; tone: "brand" | "up" | "down" | "warn" | "muted" }> = {
   queued: { label: "等待名额", tone: "brand" },
   running: { label: "纸面验证中", tone: "warn" },
-  qualified: { label: "纸面验证通过", tone: "up" },
+  qualified: { label: "相对超额通过·非盈利证明", tone: "up" },
   rejected: { label: "纸面验证未过", tone: "down" },
 };
 
@@ -369,6 +369,13 @@ function CandidateCard({ c }: { c: GenomeCandidate }) {
           </div>
           {c.paperVerdict ? (
             <>
+              {/* 2026-12-18（WorkBuddy 语义审查）：qualified 只代表「相对基准超额」过闸，
+                  不代表扣费后绝对盈利。正超额 + 负绝对收益时就明说，别让人误读成赚钱已验证。 */}
+              {c.paperStatus === "qualified" && c.paperVerdict.avgRetPct != null && c.paperVerdict.avgRetPct <= 0 && (
+                <p className="mt-1.5 text-[11px] leading-relaxed text-warn">
+                  ⚠ 相对超额为正，但扣费后绝对收益为负——这是「亏得比基准少」，不是赚钱已验证；仅研究观察，不构成跟单许可。
+                </p>
+              )}
               <div className="mt-1.5 grid grid-cols-2 gap-x-4 gap-y-1 text-[12px] sm:grid-cols-4">
                 <div>
                   <span className="text-muted">扣费后平均收益 </span>

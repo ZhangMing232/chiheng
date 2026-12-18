@@ -129,7 +129,7 @@ export function buildLifecycle(
       basis = "独立纸面验证未过预登记判决门槛";
     } else if (genome?.paperStatus === "qualified") {
       state = "已停";
-      basis = "独立纸面验证通过；尚未授权进入实盘或跟单";
+      basis = "纸面相对超额通过（研究证据）；不代表扣费后绝对盈利，尚未授权进入实盘或跟单";
     } else if (genome && (genome.paperStatus === "running" || genome.paperStatus === "queued" || genome.status === "promoted")) {
       state = genome.paperStatus === "running" && activeLately ? "运行中" : "空转";
       basis = genome.paperStatus === "queued"
