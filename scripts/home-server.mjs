@@ -1328,6 +1328,19 @@ function runDailyCandidates() {
     dailyCandidatesRunning = false;
     if (code === 0) {
       writeFileSync(stampPath, String(Date.now()));
+      // 深谷观察名单（2026-12-19）：跟每日研究名单同批生成，供 resume-progress 推送。
+      // 有买点才推，没买点不打扰。
+      const dv = spawnT(
+        process.execPath,
+        ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/deep-valley-signal.ts"],
+        { stdio: "inherit" },
+      );
+      dv.on("error", (err) => {
+        console.error(`深谷观察名单拉起失败:`, err.message);
+      });
+      dv.on("close", (dvCode) => {
+        if (dvCode !== 0) console.error(`深谷观察名单失败（exit ${dvCode}）`);
+      });
     } else {
       console.error(`每日研究名单失败（exit ${code}），下个 tick 重试`);
     }

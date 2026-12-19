@@ -169,6 +169,25 @@ async function main() {
   } catch {
     // 没扫就没这段
   }
+  // 深谷买点观察（2026-12-19）：价格深跌65%+周线J拐头+日线回踩，回测clusterT+8.30全场第一。
+  // 只观察、非建议；有买点才推。
+  try {
+    const dv = JSON.parse(await readFile(join(process.cwd(), "data", "deep-valley-signals.json"), "utf8")) as {
+      tradingDay?: string;
+      count?: number;
+      signals?: { id: string; buy: number; dropPct: number; weeklyJ: number }[];
+    };
+    if ((dv.signals?.length ?? 0) > 0) {
+      lines.push("──────────────────");
+      lines.push(`🌋 深谷买点 ${dv.tradingDay ?? ""}（${dv.count ?? dv.signals!.length} 只，回测 clusterT+8.30，观察非建议）：`);
+      for (const s of dv.signals!.slice(0, 8)) {
+        lines.push(`  ${s.id} 买${s.buy.toFixed(2)}｜深跌${s.dropPct}% 周线J${s.weeklyJ}`);
+      }
+      if (dv.signals!.length > 8) lines.push(`  …等 ${dv.signals!.length} 只，详见 data/deep-valley-signals.json`);
+    }
+  } catch {
+    // 深谷名单没生成就没这段
+  }
   lines.push("──────────────────");
   lines.push(`D-RESUME 预登记实验（design/RESUME-DOWN-SHAPES）：攒满 12 笔/变体走 Welch 判决。`);
   lines.push("本推送是实验进度，不是买入建议。");
