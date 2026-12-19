@@ -380,8 +380,9 @@ function buildDeepValleyMap(klines: Map<string, Row[]>): void {
           break;
         }
       } else {
-        // J 局部低点（上周<30 且比上上周低）+ 本周拐头向上
-        if (kp.j < 30 && kp.j <= kpp.j && k.j > kp.j) {
+        // J 局部低点（上周<BT_DEEP_JLOW 且比上上周低）+ 本周拐头向上
+        const jLow = Number(process.env.BT_DEEP_JLOW ?? 40);
+        if (kp.j < jLow && kp.j <= kpp.j && k.j > kp.j) {
           stableWeekDate = weekly[w].date;
           break;
         }
@@ -1469,7 +1470,7 @@ function deepValley(m: ReturnType<typeof metrics>, _stopPct?: number, id?: strin
   // 止损：BT_DEEP_STOP 控制（默认 0.30 = 跌30%止损，调参第6轮验证最优）。
   // 目标：BT_DEEP_TARGET 控制（默认 1.5 = 涨50%，基本不触发，让持有期自然走完）。
   const stopPct = Number(process.env.BT_DEEP_STOP ?? 0.30);
-  const targetPct = Number(process.env.BT_DEEP_TARGET ?? 1.5);
+  const targetPct = Number(process.env.BT_DEEP_TARGET ?? 1.0);
   return { buy, stop: buy * (1 - stopPct), sell: buy * (1 + targetPct), score: 0, fill: "stop" };
 }
 
