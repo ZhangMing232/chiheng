@@ -10,7 +10,9 @@ import type { Bar } from "@/lib/market/kdj-macd";
 
 const KLINE_DIR = "data/backtest/kline";
 const files = readdirSync(KLINE_DIR).filter((f) => /^(sh|sz)\d{6}\.json$/.test(f));
-console.log(`扫描 ${files.length} 只票…`);
+// 价格深跌阈值（用户确认「低位=价格深跌」，扫描验证 60% 最优）
+const DROP_PCT = Number(process.env.DROP_PCT ?? 60);
+console.log(`扫描 ${files.length} 只票…（价格深跌阈值 ${DROP_PCT}%）`);
 
 // 可交易过滤数据：总市值快照（cap.json）+ 历史 ST（pe-history/<code>.json）
 const capFile = JSON.parse(readFileSync("data/backtest/cap.json", "utf8")) as Record<string, number>;
@@ -53,7 +55,7 @@ for (const f of files) {
   if (bars.length < 60) continue; // 历史不足，做不了周线
 
   const weekly = toWeekly(bars);
-  const stable = firstWeeklyStable(weekly);
+  const stable = firstWeeklyStable(weekly, DROP_PCT);
   if (!stable) { noWeekly.count++; continue; }
 
   const sig = findBuyPoint(bars, stable, 0.03);
