@@ -348,7 +348,7 @@ function deepValleyWeekly(bars: Row[]): { date: string; c: number; h: number; l:
 
 /** 预计算深谷买点日。 */
 function buildDeepValleyMap(klines: Map<string, Row[]>): void {
-  const DROP_PCT = Number(process.env.BT_DEEP_DROP ?? 60);
+  const DROP_PCT = Number(process.env.BT_DEEP_DROP ?? 65);
   for (const [id, rows] of klines) {
     if (rows.length < 60) continue;
     const weekly = deepValleyWeekly(rows);
@@ -2136,9 +2136,9 @@ const STRATEGIES: Record<string, { label: string; fn: StrategyFn; hold?: number 
       }
     : {}),
   // 深谷（2026-12-19 定稿，见 deepValley 函数头注释）。默认不注册：
-  // 跑法 BT_DEEP=1 BT_ONLY=deepValley。
+  // 跑法 BT_DEEP=1 BT_ONLY=deepValley。持有期 BT_DEEP_HOLD 可调（默认20）。
   ...(process.env.BT_DEEP === "1"
-    ? { deepValley: { label: "深谷", fn: deepValley, hold: 20 } }
+    ? { deepValley: { label: "深谷", fn: deepValley, hold: Number(process.env.BT_DEEP_HOLD ?? 30) } }
     : {}),
   // N 字回踩后首板（2026-12-09 预登记，见 nBoard 函数头注释）。默认不注册：
   // 跑法 BT_NBOARD=1 BT_ONLY=nBoard。
