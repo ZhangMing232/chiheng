@@ -2158,7 +2158,7 @@ const STRATEGIES: Record<string, { label: string; fn: StrategyFn; hold?: number 
   // 深谷（2026-12-19 定稿，见 deepValley 函数头注释）。默认不注册：
   // 跑法 BT_DEEP=1 BT_ONLY=deepValley。持有期 BT_DEEP_HOLD 可调（默认20）。
   ...(process.env.BT_DEEP === "1"
-    ? { deepValley: { label: "深谷", fn: deepValley, hold: Number(process.env.BT_DEEP_HOLD ?? 30) } }
+    ? { deepValley: { label: "深谷", fn: deepValley, hold: Number(process.env.BT_DEEP_HOLD ?? 45) } }
     : {}),
   // N 字回踩后首板（2026-12-09 预登记，见 nBoard 函数头注释）。默认不注册：
   // 跑法 BT_NBOARD=1 BT_ONLY=nBoard。
