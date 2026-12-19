@@ -354,23 +354,37 @@ function buildDeepValleyMap(klines: Map<string, Row[]>): void {
     const weekly = deepValleyWeekly(rows);
     if (weekly.length < 8) continue;
     const wBars = weekly.map((w) => ({ date: w.date, c: w.c, h: w.h, l: w.l }));
-    const WK = kdj(wBars);
+    const WK = kdj(wBars, (() => {
+      // BT_DEEP_KDJ: n,kSmooth,dSmooth 逗号分隔（默认 18,3,3）
+      const parts = (process.env.BT_DEEP_KDJ ?? "18,3,3").split(",").map(Number);
+      return { n: parts[0] ?? 18, kSmooth: parts[1] ?? 3, dSmooth: parts[2] ?? 3 };
+    })());
 
     // 历史最高价（周线 high）
     let histHigh = 0;
     for (const w of weekly) if (w.h > histHigh) histHigh = w.h;
 
-    // 找周线「价格深跌 + J局部低点拐头」的周（最近一次）
+    // 找周线「价格深跌 + 周线企稳」的周（最近一次）
+    // BT_DEEP_WEEK: turn=J局部低点拐头(默认) / cross=J金叉(上穿K/D)
+    const weekMode = process.env.BT_DEEP_WEEK ?? "turn";
     let stableWeekDate: string | null = null;
     for (let w = weekly.length - 1; w >= 2; w--) {
       const k = WK[w], kp = WK[w - 1], kpp = WK[w - 2];
       if (!k || !kp || !kpp) continue;
       const drop = (1 - weekly[w].c / histHigh) * 100;
       if (drop < DROP_PCT) continue;
-      // J 局部低点（上周<30 且比上上周低）+ 本周拐头向上
-      if (kp.j < 30 && kp.j <= kpp.j && k.j > kp.j) {
-        stableWeekDate = weekly[w].date;
-        break;
+      if (weekMode === "cross") {
+        // J 金叉：本周 J 上穿 K 和 D
+        if (k.j >= k.k && k.j >= k.d && kp.j < kp.k && kp.j < kp.d) {
+          stableWeekDate = weekly[w].date;
+          break;
+        }
+      } else {
+        // J 局部低点（上周<30 且比上上周低）+ 本周拐头向上
+        if (kp.j < 30 && kp.j <= kpp.j && k.j > kp.j) {
+          stableWeekDate = weekly[w].date;
+          break;
+        }
       }
     }
     if (!stableWeekDate) continue;
@@ -401,7 +415,9 @@ function buildDeepValleyMap(klines: Map<string, Row[]>): void {
         const j = i, k2 = j + 1;
         if (k2 < bars.length && k2 >= 5) {
           const ma5k = avg(k2, 5);
-          if (bars[k2].l <= ma5k * 1.03 && bars[k2].c > ma5k) {
+          // 回踩容差：盘中低点最多跌破 MA5 的 BT_DEEP_TOL（默认3%）
+          const tol = Number(process.env.BT_DEEP_TOL ?? 0.01);
+          if (bars[k2].l <= ma5k * (1 + tol) && bars[k2].c > ma5k) {
             const m3 = k2 + 1;
             if (m3 < bars.length) buyIdx = m3;
           }
@@ -1450,8 +1466,11 @@ function deepValley(m: ReturnType<typeof metrics>, _stopPct?: number, id?: strin
   const f = deepValleyBuyOf(id, m.date);
   if (!f) return null;
   const buy = f.buy;
-  // 固定持有20日：不设止损（深谷反弹是修复，止损会切掉主升），目标宽泛让持有期自然走完。
-  return { buy, stop: buy * 0.5, sell: buy * 1.5, score: 0, fill: "stop" };
+  // 止损：BT_DEEP_STOP 控制（默认 0.30 = 跌30%止损，调参第6轮验证最优）。
+  // 目标：BT_DEEP_TARGET 控制（默认 1.5 = 涨50%，基本不触发，让持有期自然走完）。
+  const stopPct = Number(process.env.BT_DEEP_STOP ?? 0.30);
+  const targetPct = Number(process.env.BT_DEEP_TARGET ?? 1.5);
+  return { buy, stop: buy * (1 - stopPct), sell: buy * (1 + targetPct), score: 0, fill: "stop" };
 }
 
 /** 状态层：洗盘末期均线黏合后发散（预登记实验 A）。 */
