@@ -51,22 +51,31 @@ export function toWeekly(bars: Bar[]): Bar[] {
 
 /** 周线是否「低位企稳」：J 跌到局部低点（<30）后，第一次拐头向上。
  *  拐头 = 本周 J > 上周 J，且上周是局部低点（J 比前一周更低）。
- *  这样只抓「从最低点第一次拐起来」那一下，不抓低位区间里的每次微涨。 */
-export function weeklyStable(weekly: Bar[], i: number, kdjPts: (KdjPoint | null)[], _macdPts: (MacdPoint | null)[]): boolean {
+ *  这样只抓「从最低点第一次拐起来」那一下，不抓低位区间里的每次微涨。
+ *  可选 dropPct：价格从历史高点深跌幅度门槛（0=不启用，纯用 J 值判断）。 */
+export function weeklyStable(weekly: Bar[], i: number, kdjPts: (KdjPoint | null)[], _macdPts: (MacdPoint | null)[], dropPct = 0): boolean {
   if (i < 3) return false;
   const k = kdjPts[i], kp = kdjPts[i - 1], kpp = kdjPts[i - 2];
   if (!k || !kp || !kpp) return false;
+  // 价格深跌过滤（可选）
+  if (dropPct > 0) {
+    let histHigh = 0;
+    for (let w = 0; w <= i; w++) if (weekly[w].h > histHigh) histHigh = weekly[w].h;
+    const drop = (1 - weekly[i].c / histHigh) * 100;
+    if (drop < dropPct) return false;
+  }
   const prevIsLocalLow = kp.j <= kpp.j && kp.j < 30; // 上周是局部低点且处于低位
   const jTurnUp = k.j > kp.j; // 本周拐头向上
   return prevIsLocalLow && jTurnUp;
 }
 
-/** 找周线「最近一次」J 超卖(<0)后拐头回正的那周结束日期（作为「资格生效日」）。 */
-export function firstWeeklyStable(weekly: Bar[]): string | null {
+/** 找周线「最近一次」J 超卖(<0)后拐头回正的那周结束日期（作为「资格生效日」）。
+ *  可选 dropPct：价格深跌门槛。 */
+export function firstWeeklyStable(weekly: Bar[], dropPct = 0): string | null {
   const k = kdj(weekly);
   const m = macd(weekly);
   for (let i = weekly.length - 1; i >= 2; i--) {
-    if (weeklyStable(weekly, i, k, m)) return weekly[i].date;
+    if (weeklyStable(weekly, i, k, m, dropPct)) return weekly[i].date;
   }
   return null;
 }
