@@ -390,7 +390,8 @@ function buildDeepValleyMap(klines: Map<string, Row[]>): void {
     }
     if (!stableWeekDate) continue;
 
-    // 日线回踩 MA5 不破买点（复刻 findBuyPoint 逻辑）
+    // 日线盘中触及 MA5 即买（2026-12-19 优化：盘中可判定，不用等收盘站回）
+    // 靠「周线趋势向上」这个硬背景替代「收盘站回」的确认。
     const bars = rows;
     const avg = (end: number, n: number) => {
       let s = 0;
@@ -399,37 +400,21 @@ function buildDeepValleyMap(klines: Map<string, Row[]>): void {
     };
     const stableIdx = bars.findIndex((b) => b.date === stableWeekDate);
     if (stableIdx < 0) continue;
-    let firstAboveIdx = -1;
-    for (let i = stableIdx; i < bars.length; i++) {
-      if (i < 10) continue;
-      if (bars[i].c > avg(i, 5)) { firstAboveIdx = i; break; }
-    }
-    if (firstAboveIdx < 0) continue;
-    let pullbackLowIdx = -1;
+    // 周线拐头后，找第一次「盘中低点触及 MA5」的日，当天按 MA5 价买
     let buyIdx = -1;
-    for (let i = firstAboveIdx + 1; i < bars.length; i++) {
-      if (i < 10) continue;
-      const ma10 = avg(i, 10), ma5 = avg(i, 5);
-      if (bars[i].c < ma5 && bars[i].c >= ma10 * 0.98) {
-        pullbackLowIdx = i;
-      } else if (pullbackLowIdx >= 0 && bars[i].c > ma5) {
-        const j = i, k2 = j + 1;
-        if (k2 < bars.length && k2 >= 5) {
-          const ma5k = avg(k2, 5);
-          // 回踩容差：盘中低点最多跌破 MA5 的 BT_DEEP_TOL（默认3%）
-          const tol = Number(process.env.BT_DEEP_TOL ?? 0.01);
-          if (bars[k2].l <= ma5k * (1 + tol) && bars[k2].c > ma5k) {
-            const m3 = k2 + 1;
-            if (m3 < bars.length) buyIdx = m3;
-          }
-        }
-        if (buyIdx < 0) buyIdx = j;
+    for (let i = stableIdx; i < bars.length; i++) {
+      if (i < 5) continue;
+      const ma5 = avg(i, 5);
+      // 盘中低点触及 MA5（容差 1%），当天买
+      if (bars[i].l <= ma5 * 1.01) {
+        buyIdx = i;
         break;
       }
     }
     if (buyIdx < 0) continue;
 
-    const buy = bars[buyIdx].o ?? bars[buyIdx].c;
+    // 买入价 = MA5 价（触及 MA5 时的低吸价，比最低价更真实可执行）
+    const buy = avg(buyIdx, 5);
     let inner = deepValleyMap.get(id);
     if (!inner) { inner = new Map(); deepValleyMap.set(id, inner); }
     inner.set(bars[buyIdx].date, { buy });
