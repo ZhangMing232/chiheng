@@ -41,6 +41,7 @@ function runBacktest(dumpPath: string): Promise<number> {
           BT_GENOME: "1",
           BT_DESPAIR: "1",
           BT_VALUE_STOP: "1",
+          BT_DEEP: "1",
         },
         stdio: "inherit",
       },
