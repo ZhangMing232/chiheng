@@ -320,6 +320,110 @@ function waveFacOf(id: string | undefined, date: string): { score: number } | un
   return waveFacMap.get(id ?? "")?.get(date);
 }
 
+// ── 深谷（Deep Valley）策略：价格深跌 + 周线J拐头 + 日线回踩买点 ──────────
+// 2026-12-19 定稿。低位=价格深跌（用户明确），不是 J 值低位。
+// 稀疏存：只记「深谷买点日」（价格深跌60%+周线J局部低点拐头+日线回踩MA5不破）。
+// 卖点：固定持有 20 日（卖点对比扫描结论：死拿20天优于拐头卖）。
+const deepValleyMap = new Map<string, Map<string, { buy: number }>>();
+
+/** 周线聚合：按自然周取每周最后交易日。 */
+function deepValleyWeekly(bars: Row[]): { date: string; c: number; h: number; l: number }[] {
+  const weeks = new Map<string, Row[]>();
+  for (const b of bars) {
+    const d = new Date(b.date + "T00:00:00");
+    const day = d.getDay();
+    const diff = day === 0 ? 6 : day - 1;
+    d.setDate(d.getDate() - diff);
+    const key = d.toISOString().slice(0, 10);
+    if (!weeks.has(key)) weeks.set(key, []);
+    weeks.get(key)!.push(b);
+  }
+  return [...weeks.entries()].sort().map(([_, list]) => ({
+    date: list[list.length - 1].date,
+    c: list[list.length - 1].c,
+    h: Math.max(...list.map((x) => x.h)),
+    l: Math.min(...list.map((x) => x.l)),
+  }));
+}
+
+/** 预计算深谷买点日。 */
+function buildDeepValleyMap(klines: Map<string, Row[]>): void {
+  const DROP_PCT = Number(process.env.BT_DEEP_DROP ?? 60);
+  for (const [id, rows] of klines) {
+    if (rows.length < 60) continue;
+    const weekly = deepValleyWeekly(rows);
+    if (weekly.length < 8) continue;
+    const wBars = weekly.map((w) => ({ date: w.date, c: w.c, h: w.h, l: w.l }));
+    const WK = kdj(wBars);
+
+    // 历史最高价（周线 high）
+    let histHigh = 0;
+    for (const w of weekly) if (w.h > histHigh) histHigh = w.h;
+
+    // 找周线「价格深跌 + J局部低点拐头」的周（最近一次）
+    let stableWeekDate: string | null = null;
+    for (let w = weekly.length - 1; w >= 2; w--) {
+      const k = WK[w], kp = WK[w - 1], kpp = WK[w - 2];
+      if (!k || !kp || !kpp) continue;
+      const drop = (1 - weekly[w].c / histHigh) * 100;
+      if (drop < DROP_PCT) continue;
+      // J 局部低点（上周<30 且比上上周低）+ 本周拐头向上
+      if (kp.j < 30 && kp.j <= kpp.j && k.j > kp.j) {
+        stableWeekDate = weekly[w].date;
+        break;
+      }
+    }
+    if (!stableWeekDate) continue;
+
+    // 日线回踩 MA5 不破买点（复刻 findBuyPoint 逻辑）
+    const bars = rows;
+    const avg = (end: number, n: number) => {
+      let s = 0;
+      for (let j = end - n + 1; j <= end; j++) s += bars[j].c;
+      return s / n;
+    };
+    const stableIdx = bars.findIndex((b) => b.date === stableWeekDate);
+    if (stableIdx < 0) continue;
+    let firstAboveIdx = -1;
+    for (let i = stableIdx; i < bars.length; i++) {
+      if (i < 10) continue;
+      if (bars[i].c > avg(i, 5)) { firstAboveIdx = i; break; }
+    }
+    if (firstAboveIdx < 0) continue;
+    let pullbackLowIdx = -1;
+    let buyIdx = -1;
+    for (let i = firstAboveIdx + 1; i < bars.length; i++) {
+      if (i < 10) continue;
+      const ma10 = avg(i, 10), ma5 = avg(i, 5);
+      if (bars[i].c < ma5 && bars[i].c >= ma10 * 0.98) {
+        pullbackLowIdx = i;
+      } else if (pullbackLowIdx >= 0 && bars[i].c > ma5) {
+        const j = i, k2 = j + 1;
+        if (k2 < bars.length && k2 >= 5) {
+          const ma5k = avg(k2, 5);
+          if (bars[k2].l <= ma5k * 1.03 && bars[k2].c > ma5k) {
+            const m3 = k2 + 1;
+            if (m3 < bars.length) buyIdx = m3;
+          }
+        }
+        if (buyIdx < 0) buyIdx = j;
+        break;
+      }
+    }
+    if (buyIdx < 0) continue;
+
+    const buy = bars[buyIdx].o ?? bars[buyIdx].c;
+    let inner = deepValleyMap.get(id);
+    if (!inner) { inner = new Map(); deepValleyMap.set(id, inner); }
+    inner.set(bars[buyIdx].date, { buy });
+  }
+  console.log(`深谷买点预计算完成（${deepValleyMap.size} 只票有深谷买点日）`);
+}
+
+function deepValleyBuyOf(id: string | undefined, date: string): { buy: number } | undefined {
+  return deepValleyMap.get(id ?? "")?.get(date);
+}
+
 // ── 野哥补遗两族（2026-12-09 预登记，DECISIONS 当日条目）────────────────────
 // 状态层 maGlue：洗盘末期均线黏合后向上发散（「5/10/20/30 黏成一坨」）。
 // 出场层 dumpTop：出货两条件负对照（「位置到顶放巨量＋前期加速＋走不动」），
@@ -1337,6 +1441,19 @@ function waveBase(m: ReturnType<typeof metrics>, _stopPct?: number, id?: string)
   return { buy, stop: buy * 0.9, sell: buy * 1.25, score: f.score };
 }
 
+// ── 深谷（Deep Valley）：价格深跌+周线J拐头+日线回踩买点 ────────────────────
+// 2026-12-19 定稿。买点预计算在 buildDeepValleyMap，这里只查「今天是不是深谷买点日」。
+// 出场用固定持有 20 日（卖点对比扫描结论：死拿20天 12.6%/80.2% 优于拐头卖）。
+// 跑法：BT_DEEP=1 BT_ONLY=deepValley BT_WINDOW=750 BT_NO_LOG=1。
+function deepValley(m: ReturnType<typeof metrics>, _stopPct?: number, id?: string): Signal | null {
+  if (m.c < 4 || m.amountWan == null || m.amountWan < 3000 || m.isST === true) return null;
+  const f = deepValleyBuyOf(id, m.date);
+  if (!f) return null;
+  const buy = f.buy;
+  // 固定持有20日：不设止损（深谷反弹是修复，止损会切掉主升），目标宽泛让持有期自然走完。
+  return { buy, stop: buy * 0.5, sell: buy * 1.5, score: 0, fill: "stop" };
+}
+
 /** 状态层：洗盘末期均线黏合后发散（预登记实验 A）。 */
 function maGlue(m: ReturnType<typeof metrics>, _stopPct?: number, id?: string): Signal | null {
   if (m.c < 4 || m.amountWan == null || m.amountWan < 3000 || m.isST === true) return null;
@@ -2018,6 +2135,11 @@ const STRATEGIES: Record<string, { label: string; fn: StrategyFn; hold?: number 
         dumpTop: { label: "野哥·出货两条件(负)", fn: dumpTop, hold: 40 },
       }
     : {}),
+  // 深谷（2026-12-19 定稿，见 deepValley 函数头注释）。默认不注册：
+  // 跑法 BT_DEEP=1 BT_ONLY=deepValley。
+  ...(process.env.BT_DEEP === "1"
+    ? { deepValley: { label: "深谷", fn: deepValley, hold: 20 } }
+    : {}),
   // N 字回踩后首板（2026-12-09 预登记，见 nBoard 函数头注释）。默认不注册：
   // 跑法 BT_NBOARD=1 BT_ONLY=nBoard。
   ...(process.env.BT_NBOARD === "1"
@@ -2500,6 +2622,7 @@ async function main() {
   buildWaveMap(klines); // 野哥波段形态（低位/启动/回踩观察点，BT_WAVE 家族用）
   buildExtraMaps(klines); // 野哥补遗（均线黏合状态层 / 出货两条件负对照）
   buildNBoardMap(klines); // N字回踩后首板（板上确认买点，BT_NBOARD 家族用）
+  if (process.env.BT_DEEP === "1") buildDeepValleyMap(klines); // 深谷买点（价格深跌+周线拐头+日线回踩）
   const useTurnoverGate = Object.keys(floatCapMap).length > 0 && process.env.BT_TURNOVER !== "0";
   if (useTurnoverGate) {
     console.log(`流通市值缓存 ${Object.keys(floatCapMap).length} 条，放量突破的换手率闸已启用（≥2%）\n`);
