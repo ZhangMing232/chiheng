@@ -1,90 +1,99 @@
-# 给 WorkBuddy AI 的任务指令（2026-12-20 晚）
+# 给 WorkBuddy AI 的任务指令（2026-12-20 晚，现状校正版）
 
-> 用户说跟 WorkBuddy AI 聊不明白，由本会话代写这份指令。你（WorkBuddy AI）读完直接开工，不用再向用户确认细节。
+> 用户说跟 WorkBuddy AI 聊不明白，由本会话（the coding assistant）代写。读完直接照做，不用再向用户确认细节。
 
 ## 一句话任务
 
-**赤轨（chiheng，路径 `/Volumes/colorful/chiheng`）唯一赚钱的策略 `rebound-hold12` 正在等判决（样本 9/12）。你的活：盯住它、别让它出岔子、凑满 12 笔自动判决后把结果如实报给用户（写到协作回执 + 更新面板任务）。**
+**只做一件事：盯住 `rebound-hold12` 的预登记判决（现在 9/12 笔已平仓），等它凑满 12 笔自动判决后，把判决结果如实报给用户。判决之前：不改它的参数、不改判决规则、不从结果倒推。其他方向（深谷、KDJ、题材、relay）都已失败或封禁归档，不要再捡。**
 
-## 背景（30 秒版）
+## 当前真实状态（2026-12-20 晚）
 
-- 赤轨是一个 A 股策略研究系统。用户实盘最赚钱的策略是 `rebound-hold12`（中期反转·持12天）——解冻后已平 9 笔，均值 +14.02%，对照 value 冠军同期 −0.56%，预览 Welch t=3.64。
-- 它的**预登记判决门槛是 12 笔已平仓**（`data/challenger-rule.json` 的 `minTrades: 12`），样本从解冻日 **2026-11-17** 起算，解冻前 6 笔旧样本**不计入判决**。
-- **现在 9/12，还差 3 笔**。系统会自动判：`scripts/record-journal.ts` 每天收盘后调 `bucketReturns(days, since)` + `judgeChallenger()`，凑满 12 笔就自动出 `promote` / `reject` / `inconclusive`，写进 `data/challengers.json` 和 `data/challenger-verdicts.jsonl`。
-- 自动判决链路已验证是通的，**不需要你改代码让它判**。你的任务是「盯」和「报」，不是「调参」。
+- 仓库 `/Volumes/colorful/chiheng`，基线以 `git rev-parse --short HEAD` 为准，已同步 GitHub，工作区干净。
+- 测试：`npm test` 全绿（scripts 322 全过；TS 1850 = 1847 pass / 3 skip / 0 fail）；`npx tsc --noEmit -p tsconfig.json` 通过。
+- `rebound-hold12`（中期反转·持12天）：
+  - 预登记在 `design/RESUME-DOWN-SHAPES-2026-11-17.md`，样本从解冻日 **2026-11-17** 起算，解冻前 6 笔旧样本**不计入判决**。
+  - 已平 **9 笔**（门槛 `minTrades: 12`，差 3 笔），均值 **+14.02%**（扣费），对照 value:champion 同期 61 笔 −0.56%，预览 Welch t=3.64（未正式判决）。
+  - 未平 11 笔；`data/challengers.json` 里 status = `running`。
+  - 自动判决：`scripts/record-journal.ts` 每日用 `bucketReturns(days, since)` + `judgeChallenger()`；凑满 12 笔自动出 promote / reject / inconclusive，写 `data/challengers.json` + `challenger-verdicts` 留档。**链路已验证通，不用改代码让它判。**
 
-## 你的具体职责
+## 已经做完的（你之前已经做过，别重复）
 
-### 1. 每天先看进度（一行命令）
+- `scripts/monitor-verdict-progress.ts` + `npm run monitor:verdict` 只读监控已存在（输出：9/12、status=running、均值 +14.02% vs −0.56%、预览 t=3.64）。
+- 赤轨日报（`scripts/resume-progress.ts`）已带「rebound-hold12 判决进度 x/12」进度行。
+- WorkBuddy 自动化（工作日 16:00 只读提醒）已配置。
+- `data/capital-budget.json` 的 `maxTotalRisk` 总风险闸已落地（未配则行为不变，不是本轮任务）。
+- 深谷 v3（只验 H4）、低估值 Regime H1 已预登记但**未运行**，确认窗口是 2026-12-18 之后，**还没到点，不要提前跑**。
+
+## 你接下来要做的
+
+### 1. 每天（或工作日 16:00 自动化触发时）看一次进度
 
 ```sh
 cd /Volumes/colorful/chiheng
-git pull --ff-only   # 若远端落后；先确认工作区干净 git status
-node --experimental-strip-types --import ./scripts/alias.mjs -e '...'   # 或直接读下面文件
+npm run monitor:verdict
 ```
 
-直接读文件更省事：
+只看、只报，不改任何东西。输出里 status 还是 `running`、进度 < 10/12 → 一句话说明即可，不用写长回执。
 
-- `data/challengers.json` → 找 `rebound-hold12` 的 `status`（`running` = 还没判）
-- `data/challenger-verdicts.jsonl` → 有没有新增 `rebound-hold12` 的判决记录
-- 进度 = `bucketReturns(days, "2026-11-17").get("rebound:rebound-hold12").length`（= 已平笔数，当前应为 9，凑到 12 触发判决）
+### 2. 判决发生后（status 从 `running` 变成 `promoted` / `rejected` / `inconclusive`）
 
-### 2. 判决发生后（status 从 `running` 变成 `promoted` 或 `rejected`）
+**立刻写一份回执**到 `/Volumes/colorful/AI工作室面板/协作回执/WorkBuddyAI-rebound-hold12判决结果-<日期>.md`，必须包含：
 
-- **立刻把结果告诉用户**：写到 `/Volumes/colorful/AI工作室面板/协作回执/WorkBuddyAI-rebound-hold12判决结果-<日期>.md`
-  - 必须包含：判决动作（promote/reject/inconclusive）、reason 原文、样本笔数、均值对比、Welch t、判决日期
-- 在面板 `chiheng` 项目更新对应任务（见下）
-- **不要**主动去改 `rebound-hold12` 的参数、`status`、`challengers.json` 任何东西——判决是自动的，你只管读和报
+- 判决动作（promote / reject / inconclusive）和 `reason` 原文
+- 样本笔数、均值对比（vs value:champion）、Welch t、判决日期
+- 一句给用户的直白话解读（通过 = 研究证据，不等于实盘授权/保证收益；不通过 = 按预登记归档）
 
-### 3. 判决前不许做的事（预登记纪律，用户非常在意）
-
-- ❌ 不许改 `rebound-hold12` 的任何参数（holdDays / stopPct / targetPct / 名单口径）
-- ❌ 不许改判决规则文件 `data/challenger-rule.json`（minTrades/promoteT/rejectT）
-- ❌ 不许因为某天浮盈难看就干预建仓（每天限 1 只、上限都是预登记写死的）
-- ✅ 允许：修不碰判决口径的 bug；每天读文件看进度；写回执/更新面板任务
-
-### 4. 如果发现异常（比如 status 变了但没判决记录、判决记录格式不对、样本数倒退）
-
-- 写进回执，说明发现时间、现象、证据（文件 + 行号）
-- **不要擅自修**，先报给用户
-
-## 面板任务操作
-
-面板 API 在 `http://127.0.0.1:8765`。现有任务 `strategy-paper-loop`（status=review）和当前活无关；你要用的任务：**先看面板里是否已有指派给你的 `rebound-hold12` 相关任务**；没有就只做回执，不要乱改别的任务。
-
-若需要更新任务状态（只有在用户确认或判决已发生时才改）：
+同时更新面板任务（若已有对应任务；面板 API 只能改已有任务，不能新建，没有就不新建）：
 
 ```sh
 curl -s -X POST http://127.0.0.1:8765/api/tasks -H 'Content-Type: application/json' \
-  -d '{"projectId":"chiheng","taskId":"<任务id>","status":"review","assignedTo":"workbuddy-ai","note":"<结果摘要>"}'
+  -d '{"projectId":"chiheng","taskId":"<已有任务id>","status":"review","assignedTo":"workbuddy-ai","note":"<结果摘要>"}'
 ```
 
-（注意：面板 API 只能改已有任务，不能新建任务。没有合适任务就不改，只写回执。）
+### 3. 判决前不许做（预登记纪律，用户非常在意）
 
-## 参考（别重做这些，已经做完并有结论）
+- ❌ 不改 `rebound-hold12` 任何参数（holdDays / stopPct / targetPct / 名单口径）
+- ❌ 不改 `data/challenger-rule.json`（minTrades / promoteT / rejectT）
+- ❌ 不因为某天浮盈难看就干预建仓（每天限 1 只等上限都是预登记写死的）
+- ❌ 不在判决前提前宣布「通过 / 失败」
+- ✅ 允许：修不碰判决口径的 bug；读文件看进度；写回执；更新面板任务
 
-- 交接文档：`design/交接-2026-12-20.md`（完整状体、今天所有改动、雷区）
-- 判决预登记：`design/RESUME-DOWN-SHAPES-2026-11-17.md`（末尾「判决进度核对（2026-12-20）」）
-- 判决函数：`src/lib/market/challenger.ts` 的 `judgeChallenger` / `welchT` / `bucketReturns`
-- 记账+自动判决：`scripts/record-journal.ts`（搜 `judgeChallenger`）
-- 深谷、KDJ/MACD 信号、题材探索都已失败归档，**不要复活、不要重做**
-- relay（题材补涨）已被封禁，**不要复活**
+### 4. 发现异常（status 变了但无判决记录、样本数倒退、文件格式不对）
+
+写进回执，说明时间、现象、证据（文件 + 行号），**先报用户，不擅自修**。
+
+## 不要做的事（已归档，别复活）
+
+| 方向 | 结论 | 依据 |
+|---|---|---|
+| 深谷 v1 | 修前视后负超额（−0.65pp / t=−0.36），失败归档 | `design/深谷策略-交接文档.md` |
+| 深谷 v2 | H1 方向错、H2 样本外 t=1.65 未达标，不成立 | `design/深谷MA5-v2-预登记.md` |
+| 深谷 v3 | 已预登记只验 H4，确认窗口 2026-12-18 后 120 个完整交易日，**未到点不跑** | `design/深谷MA5-v3-预登记-2026-12-20.md` |
+| KDJ/MACD 信号 + 特征搜索 + 题材探索 | 训练期无效/样本外不达标，全部归档 | `design/KDJ-MACD-信号搜索-预登记.md` |
+| relay（题材补涨/短线腿） | 被白皮书 §3.4 封禁，用户拍板不要了，已全链路关 | `design/每日推送整理方案.md` |
 
 ## 用户偏好（必须遵守）
 
 - 中文、直接、少废话
-- **变体是独立策略**，不因母体被淘汰被连坐
+- **变体是独立策略**，不因母体淘汰被连坐；显示具体策略 ID，不只显示母策略中文名
 - **赚钱就是赚钱**——用户实盘赚的是真的；但判决必须按预登记口径算（旧样本不算）
-- 不许因为想"让数字好看"而调参或改口径
+- 不许为了让数字好看而调参或改口径
+- 加任何推送前先盘已有机制，别和现有重复
 
-## 交付物（你干活的产出）
+## 参考文件
 
-1. 每天/每次检查后，如有进展：更新一份进度回执到 `/Volumes/colorful/AI工作室面板/协作回执/WorkBuddyAI-rebound-hold12进度-<日期>.md`
-2. 判决发生后：一份最终判决回执（同上命名规则）
-3. 面板任务 note 更新（若存在对应任务）
+| 文件 | 作用 |
+|---|---|
+| `design/交接-2026-12-20.md` | 完整交接（含 WorkBuddy 后续追加的 E~K 节：日报进度行、幸存者偏差、Regime H1、只读监控、深谷 v3、总风险闸、工程质量） |
+| `design/RESUME-DOWN-SHAPES-2026-11-17.md` | rebound-hold12 预登记 + 判决进度核对（2026-12-20） |
+| `src/lib/market/challenger.ts` | `judgeChallenger` / `welchT` / `bucketReturns` / `verdictProgressOf` |
+| `scripts/record-journal.ts` | 记账 + 每日自动判决（搜 `judgeChallenger`） |
+| `scripts/monitor-verdict-progress.ts` | 只读监控入口（`npm run monitor:verdict`） |
+| `data/challengers.json` | 策略状态（rebound-hold12 status） |
+| `data/challenger-verdicts.jsonl` | 判决留档 |
+| `data/challenger-rule.json` | 判决规则（minTrades=12, promoteT=1.5, rejectT=-1.5） |
 
-## 当前数字（2026-12-20 快照，以你读到的文件为准）
+## 当前数字快照（以你读到的文件为准）
 
-- HEAD `1c04a92`，已同步 GitHub
-- `rebound-hold12`：解冻后已平 9 笔（+14.02%），未平 11 笔，门槛 12 笔
-- 判决进度：9/12
+- HEAD：`4372e1e`（会随提交变化，以 git 为准）
+- rebound-hold12：status=running，解冻后已平 9/12，均值 +14.02%，对照 −0.56%，预览 t=3.64
