@@ -36,31 +36,39 @@ async function main() {
   const today = shanghaiDate();
   const lines: string[] = [];
 
-  // ── 第1段：持仓（用户最关心，放最前）────────────────────────────
-  const openTrades: { name: string; entry: number; price: number | null; variant?: string }[] = [];
-  for (const v of VARIANTS) {
-    const trades = book.days
-      .filter((d) => d.date >= since)
-      .flatMap((d) => d.trades.filter((t) => t.variant === v && t.exit == null).map((t) => ({ ...t })));
-    for (const t of trades) openTrades.push({ name: t.name, entry: t.entry, price: priceById.get(t.id)?.price ?? null, variant: v });
+  // ── 第1段：持仓（按策略分组，每笔含买入日/买入价/目标价/现价/浮盈亏）────
+  type OpenT = { name: string; buyDay: string; entry: number; stop: number | null; target: number | null; price: number | null; hold: number | null };
+  const byStrategy = new Map<string, OpenT[]>();
+  for (const d of book.days) {
+    for (const t of d.trades) {
+      if (t.exit != null) continue;
+      // 只推在跑的变体策略（有 variant 且属于 VARIANTS）；不碰纸面/前瞻腿
+      const v = t.variant;
+      if (!v || !(VARIANTS as readonly string[]).includes(v)) continue;
+      if (!byStrategy.has(v)) byStrategy.set(v, []);
+      byStrategy.get(v)!.push({
+        name: t.name,
+        buyDay: d.date,
+        entry: t.entry,
+        stop: (t as any).stop ?? null,
+        target: (t as any).target ?? null,
+        price: priceById.get(t.id)?.price ?? null,
+        hold: (t as any).hold ?? null,
+      });
+    }
   }
   lines.push(`📅 ${today}`);
-  if (openTrades.length) {
-    lines.push(`【持仓 ${openTrades.length}】`);
-    let totalPnl = 0;
-    for (const t of openTrades) {
-      if (t.price) {
-        const pnl = (t.price - t.entry) / t.entry * 100;
-        totalPnl += pnl;
-        lines.push(`  ${t.name} ${t.entry}→${t.price} ${pnl >= 0 ? "+" : ""}${pnl.toFixed(1)}%`);
-      } else {
-        lines.push(`  ${t.name} ${t.entry}（现价取不到）`);
-      }
+  let totalOpen = 0;
+  for (const [v, list] of byStrategy) {
+    totalOpen += list.length;
+    lines.push(`【${v}】${list.length}笔`);
+    for (const t of list) {
+      const pnl = t.price ? (t.price - t.entry) / t.entry * 100 : null;
+      const pnlStr = pnl == null ? "现价?" : `${pnl >= 0 ? "+" : ""}${pnl.toFixed(1)}%`;
+      lines.push(`  ${t.name} ${t.buyDay}买${t.entry}→目标${t.target ?? "?"}/止${t.stop ?? "?"} 现${t.price ?? "?"} ${pnlStr}`);
     }
-    if (openTrades.some((t) => t.price)) lines.push(`  合计浮盈亏 ${totalPnl >= 0 ? "+" : ""}${totalPnl.toFixed(1)}%`);
-  } else {
-    lines.push("【持仓】空仓");
   }
+  if (totalOpen === 0) lines.push("【持仓】空仓");
 
   // ── 第2段：今日候选（题材升温 + 低位企稳优先，其余折叠）──────────
   const candidates: string[] = [];
@@ -128,7 +136,7 @@ async function main() {
     if (problems.length) lines.push(`⚠ ${problems.join("、")} 今日无建仓/跳过日志，查名单`);
   } catch { /* 健康段失败不阻断 */ }
 
-  const title = `赤轨日报 ${today}${openTrades.length ? ` · 持仓${openTrades.length}` : " · 空仓"}`;
+  const title = `赤轨日报 ${today}${totalOpen ? ` · 持仓${totalOpen}` : " · 空仓"}`;
   if (process.env.DRY_RUN === "1") {
     console.log(`【预览】${title}\n${lines.join("\n")}`);
     return;
