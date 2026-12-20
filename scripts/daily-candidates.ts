@@ -21,6 +21,7 @@ import { strategyIdOf, strategyNameOf, type VariantDef } from "../src/lib/market
 import { netReturn } from "../src/lib/market/journal-book.ts";
 import { runningStrategyIds } from "../src/lib/market/running-strategy-ids.ts";
 import { dailyCandidateStyleIds } from "../src/lib/market/daily-candidate-selection.ts";
+import { takeChallengerBuy } from "../src/lib/market/strategies.ts";
 
 const OWNER_ID = "dev-user";
 
@@ -29,6 +30,8 @@ type Perf = { n: number; win: number; avg: number };
 async function main() {
   const book = JSON.parse(await readFile(join(process.cwd(), "data", "books", `${OWNER_ID}.json`), "utf8"));
   const runningIds = runningStrategyIds(book.days);
+  // 未平仓持仓（变体候选要和建仓口径一致：排除已持有的票）
+  const held = book.days.flatMap((d: any) => d.trades).filter((t: any) => t.exit == null).map((t: any) => ({ id: t.id, exit: t.exit }));
 
   // 变体定义：给每个策略 id 一个可读名字 + 参数。
   let variants: VariantDef[] = [];
@@ -88,6 +91,25 @@ async function main() {
       策略: names[style] ?? strategyNameOf({ style, variant: null }, variants),
       历史战绩: perf[style] ?? null,
       候选: list.slice(0, 3).map((r) => ({ name: r.quote.name, code: r.quote.id, 挂单: r.buy, 止损: r.stop, 目标: r.sell })),
+    };
+  }
+  // 2026-12-20：在跑的**变体**（如 rebound-hold12）也要出现在候选推送里。
+  // 变体选股逻辑和母策略相同（watchList(母style)），只是持有/止损参数不同——
+  // 之前 dailyCandidateStyleIds 故意排除变体，导致 rebound-hold12 每天偷偷建仓赚钱、
+  // 候选推送里却从来看不到它（用户「没跟上」的根因）。这里按变体 id 单列，标注清楚。
+  for (const v of variants) {
+    if (v.status !== "running" && v.status !== "promoted") continue;
+    if (!runningIds.has(v.id)) continue;              // 只列真正在跑的变体
+    if (picks[v.id]) continue;                         // 避免重复
+    if (v.style === "value") continue;                 // value 系走 reviewed feed，避免重复挂单
+    const list = watchList(uni.quotes, v.style as (typeof STYLES)[number]["id"], DEFAULT_RULES, () => true);
+    // 和建仓口径一致：takeChallengerBuy 取「实际会买的那只」放第一位，其余命中票作备选。
+    const actual = takeChallengerBuy(list, held, 0);
+    const ordered = actual ? [actual, ...list.filter((r) => r.quote.id !== actual.quote.id && r.hit).slice(0, 2)] : list.filter((r) => r.hit).slice(0, 3);
+    picks[v.id] = {
+      策略: names[v.id] ?? strategyNameOf({ style: v.style, variant: v.id }, variants),
+      历史战绩: perf[v.id] ?? null,
+      候选: ordered.map((r) => ({ name: r.quote.name, code: r.quote.id, 挂单: r.buy, 止损: r.stop, 目标: r.sell })),
     };
   }
   try {
