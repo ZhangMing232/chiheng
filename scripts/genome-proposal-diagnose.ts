@@ -5,6 +5,9 @@
  * 用法：node --experimental-strip-types --import ./scripts/alias.mjs scripts/genome-proposal-diagnose.ts
  */
 // 支持 OLD_AI_MODULE=/tmp/wae/strategy-ai.old.ts 跑 before 同口径诊断。
+// 显式 ESM：本文件只有 import type，Node 的 --check 会把纯类型 import 擦掉后误判成 CJS，
+// 从而拒绝顶层 await；加一句 export {} 让静态检查和真实运行一致。
+export {};
 const modulePath = process.env.OLD_AI_MODULE ?? "../src/lib/market/strategy-ai.ts";
 const { parseAIChallengerProposals, KNOBS, paramsKey } = await import(modulePath);
 import type { Challenger } from "../src/lib/market/challenger.ts";
