@@ -263,14 +263,16 @@ export function deepValleyPlanForNextSession(
  * 1. 周线 setup 确认日 s 之后第一个交易日 t 满足 close(t) > mean(close(t-5)..close(t-1))；
  * 2. 只在 t 收盘生成一条计划，执行日 t+1；
  * 3. 限价沿用 deepValleyLimitForNextSession 口径：round(mean(close(t-4)..close(t)) * 1.01, 2)；
- * 4. 同一周线 setup 只产生一次 H4 确认机会，t+1 没成交即作废，不因后续再次站上 MA5 重复挂单。
+ * 4. 同一周线 setup 只产生一次 H4 确认机会，t+1 没成交即作废，不因后续再次站上 MA5 重复挂单；
+ *    新的周线 setup 另算。
  *
- * 返回 Map<asOfDate=t, DeepValleySignal>；全部只用 t 收盘及之前的数据，不看 t+1 的 OHLC。
+ * 返回数组（**每个周线 setup 最多一条**）：不同 setup 可以落在同一个确认日 t，
+ * 不能按日期做 Map 键（那会让后一个 setup 静默覆盖前一个）。全部只用 t 收盘及之前的数据。
  */
 export function buildDeepValleyV3ReclaimSignals(
   input: readonly Bar[],
   options: DeepValleyOptions = {},
-): Map<string, DeepValleySignal> {
+): DeepValleySignal[] {
   const bars = validBars(input);
   const setups = findDeepValleySetups(bars, options);
   return deepValleyReclaimConfirmations(bars, setups, options.touchTolerancePct ?? 1);
@@ -284,8 +286,8 @@ export function deepValleyReclaimConfirmations(
   bars: readonly Bar[],
   setups: readonly DeepValleySetup[],
   touchTolerancePct = 1,
-): Map<string, DeepValleySignal> {
-  const signals = new Map<string, DeepValleySignal>();
+): DeepValleySignal[] {
+  const signals: DeepValleySignal[] = [];
   for (const setup of setups) {
     const stableIndex = bars.findIndex((bar) => bar.date === setup.stableDate);
     if (stableIndex < 0) continue;
@@ -303,14 +305,14 @@ export function deepValleyReclaimConfirmations(
       if (lastFive.length !== 5) break;
       const movingAverage = lastFive.reduce((sum, bar) => sum + bar.c, 0) / 5;
       const triggerPrice = Math.round(movingAverage * (1 + touchTolerancePct / 100) * 100) / 100;
-      signals.set(asOfDate, { ...setup, asOfDate, validFor, triggerPrice });
+      signals.push({ ...setup, asOfDate, validFor, triggerPrice });
       break; // 同一 setup 只确认一次；t+1 没成交即作废，不因后续再次站上 MA5 重复挂单
     }
   }
   return signals;
 }
 
-/** H4 盘后计划：若最新一个信号在 validFor 有效，返回它；否则 null。 */
+/** H4 盘后计划：若最新收盘日有确认（可能多个 setup 同日确认，取 stableDate 最新的一条），且 validFor 匹配则返回；否则 null。 */
 export function deepValleyV3PlanForNextSession(
   input: readonly Bar[],
   validFor: string,
@@ -321,7 +323,8 @@ export function deepValleyV3PlanForNextSession(
   const asOfDate = bars[bars.length - 1]!.date;
   if (nextTradingDate(asOfDate) !== validFor) return null;
   const signals = buildDeepValleyV3ReclaimSignals(bars, options);
-  const sig = signals.get(asOfDate);
-  return sig && sig.validFor === validFor ? sig : null;
+  const sameDay = signals.filter((sig) => sig.asOfDate === asOfDate && sig.validFor === validFor);
+  if (sameDay.length === 0) return null;
+  return sameDay.reduce((a, b) => (a.stableDate >= b.stableDate ? a : b));
 }
 
