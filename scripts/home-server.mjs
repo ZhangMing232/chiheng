@@ -460,30 +460,8 @@ function runPushBuys() {
 }
 every(runPushBuys, 60_000);
 
-// ── 策略选股实时提醒（2026-12-20）：策略选出/更新候选时推完整信息（策略/股/买价/目标/止损/理由）。
-// 脚本内部按名单快照去重，名单不变自动跳过，不打扰。
-let strategySignalPushRunning = false;
-function runStrategySignalPush() {
-  if (strategySignalPushRunning) return;
-  const day = shDay();
-  if (!isMarketOpen(day)) return;
-  const _m = shMinutes();
-  const hour = Math.floor(_m / 60);
-  const min = _m % 60;
-  if (hour < 9 || (hour === 9 && min < 26) || hour >= 15) return; // 9:26~14:55
-  strategySignalPushRunning = true;
-  const child = spawnT(
-    process.execPath,
-    ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/strategy-signal-push.ts"],
-    { stdio: "inherit" },
-  );
-  child.on("error", (err) => { console.error(`策略选股推送拉起失败:`, err.message); strategySignalPushRunning = false; });
-  child.on("close", (code) => {
-    strategySignalPushRunning = false;
-    if (code) console.error(`策略选股推送失败（exit ${code}），下个 tick 重试`);
-  });
-}
-every(runStrategySignalPush, 60_000);
+// 注：策略选股提醒（strategy-signal-push.ts）与竞价审核读同一个 reviewed.json，
+// 内容重复，2026-12-20 整理时停掉调度——选股信息统一走 review-auction 的竞价审核推送。
 
 // ── 盘中无新仓说明推送（2026-12-15 任务书 003）：10:30 仍无新仓时说清挂单状态。
 // 脚本内部卡 10:30~11:30 窗口 + stamp 每日一条，这里只管每分钟拉起（失败下轮重试）。

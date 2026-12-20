@@ -25,6 +25,31 @@ import { auctionReviewPolicy, validateAuctionCandidates } from "./lib/auction-re
 const DATA = process.env.CHIHENG_DATA_DIR ?? "data";
 const pushStampPath = (day: string, leg: "long" | "short") => `${DATA}/signals/.auction-${leg}-${day}.stamp`;
 
+/**
+ * 在跑的具体策略 ID（变体独立，2026-12-20）：从账本最近5日读，按母策略分组。
+ * 竞价审核的票由母策略选出，但真正建仓的是这些具体 id（value-stop10/value-stop8/value…）。
+ */
+async function runningStrategyIdsByStyle(): Promise<Record<string, string[]>> {
+  try {
+    const book = JSON.parse(await readFile(`${DATA}/books/dev-user.json`, "utf8")) as {
+      days: { date: string; trades: { strategyId?: string; variant?: string; style?: string }[] }[];
+    };
+    const sorted = [...book.days].sort((a, b) => a.date.localeCompare(b.date));
+    const recent = new Set(sorted.slice(-5).map((d) => d.date));
+    const ids = new Set<string>();
+    for (const d of sorted) {
+      if (!recent.has(d.date)) continue;
+      for (const t of d.trades) { const id = t.strategyId || t.variant || t.style; if (id) ids.add(id); }
+    }
+    const byStyle: Record<string, string[]> = {};
+    for (const id of ids) {
+      const style = id.split("-")[0]!;
+      (byStyle[style] ??= []).push(id);
+    }
+    return byStyle;
+  } catch { return {}; }
+}
+
 async function wasLegPushed(day: string, leg: "long" | "short"): Promise<boolean> {
   try {
     await readFile(pushStampPath(day, leg), "utf8");
@@ -317,9 +342,12 @@ async function main() {
         ...lwarn.slice(0, 10).map((r) => fmt(r, "🟡")),
       ];
       const title = auctionPushTitle(tag, executionDay, "long", lok.length, lwarn.length, lskip.length);
+      const byStyle = await runningStrategyIdsByStyle();
+      const valueIds = [...(byStyle.value ?? []), ...(byStyle.despair ?? [])];
       const sent = await sendPushPlus(title, [
         dayLine,
         ...marketLines,
+        ...(valueIds.length ? [`🎯 具体策略（变体独立）：${valueIds.join(" / ")}`] : []),
         "──────────────────",
         ...(lines.length ? lines : ["今天没有可新挂的中长线票——不买就是今天的操作。"]),
         ...(heldRows.length ? [`🔒 已持有 ${heldRows.length} 只（不重复挂）：${heldRows.map((r) => r.name).join("、")}`] : []),
@@ -348,8 +376,11 @@ async function main() {
         ...swarn.slice(0, 5).map((r) => fmt(r, "🟡")),
       ];
       const title = auctionPushTitle(tag, executionDay, "short", sok.length, swarn.length, sskip.length);
+      const byStyleShort = await runningStrategyIdsByStyle();
+      const relayIds = byStyleShort.relay ?? [];
       const sent = await sendPushPlus(title, [
         dayLine,
+        ...(relayIds.length ? [`🎯 具体策略（变体独立）：${relayIds.join(" / ")}`] : []),
         "──────────────────",
         ...(lines.length ? lines : ["今日无短线候选：题材没烧（≥3 只涨停的概念板为 0）或热题材都已启动。"]),
         ...(heldS.length ? [`🔒 已持有 ${heldS.length} 只（不重复挂）：${heldS.map((r) => r.name).join("、")}`] : []),
