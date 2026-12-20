@@ -138,7 +138,14 @@ class ParseSocialFinancingTest(unittest.TestCase):
         self.assertEqual(out[1]["governmentBonds"], 15362.0)
 
     def test_数值全空的行被剔掉(self):
-        pass
+        """未来月份已经有行但数值全空：剔掉，不许把 null 当成社融为 0。"""
+        rows = [
+            full_row("2026.01", "72185", "49016", "9764"),
+            ["2026.02"] + [""] * 11,
+        ]
+        out = parse_social_financing(self._sample(rows))
+        self.assertEqual([r["month"] for r in out], ["2026-01"])
+        self.assertNotIn("2026-02", [r["month"] for r in out])
 
 
 if __name__ == "__main__":

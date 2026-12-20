@@ -184,7 +184,7 @@ fundamentals（业绩报表比率），那个数据已经落盘，不影响。
 |---|---|---|
 | AI 引擎 | **多 agent 桥**：Claude Code / Codex / WorkBuddy 订阅 + 任意 OpenAI 兼容 API | 单 OpenAI 兼容 API 闭环（多档案可切） |
 | 桌面化 | Electron 安装包（Win/Mac/Linux）+ 自动更新 + **远程访问**（带口令链接） | Web SSR，浏览器直接用 |
-| 知识库 | 文档摄入（ingest PDF/Word）→ 检索 → 引用回查原文 | 无 |
+| 知识库 | 文档摄入（ingest PDF/Word）→ 检索 → 引用回查原文 | ✅ `/reports` 已落地（ingest-doc.py）；A5 公司知识档案 `knowledge.ts` 也已落地 |
 | 回测引擎 | 上游回测引擎 fork（backtest/ 带 LICENSE.upstream）+ 情景回放/事件研究/敏感性 | 自研统计闸门（Welch 判决、防过拟合纪律） |
 | 通知 | webhook 任务中心多通道 | PushPlus 微信单通道 |
 | 赤轨有它没有 | — | 模拟盘自动记账 + 策略闸门/假释、AI 因子挖掘闭环 + 双层进化（因子层+策略层）、PushPlus |
