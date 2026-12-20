@@ -378,9 +378,11 @@ async function main() {
       const title = auctionPushTitle(tag, executionDay, "short", sok.length, swarn.length, sskip.length);
       const byStyleShort = await runningStrategyIdsByStyle();
       const relayIds = byStyleShort.relay ?? [];
+      // 题材补涨目前只有观察推送、未在账本建仓：没有在跑的具体 id 时显示策略本身，不空着
+      const shortStrategyLabel = relayIds.length ? relayIds.join(" / ") : "题材补涨(未建仓·观察)";
       const sent = await sendPushPlus(title, [
         dayLine,
-        ...(relayIds.length ? [`🎯 具体策略（变体独立）：${relayIds.join(" / ")}`] : []),
+        [`🎯 具体策略：${shortStrategyLabel}`],
         "──────────────────",
         ...(lines.length ? lines : ["今日无短线候选：题材没烧（≥3 只涨停的概念板为 0）或热题材都已启动。"]),
         ...(heldS.length ? [`🔒 已持有 ${heldS.length} 只（不重复挂）：${heldS.map((r) => r.name).join("、")}`] : []),
