@@ -34,7 +34,7 @@ test("invalid candidate rows are rejected before the review loop dereferences th
 test("review-auction only publishes reviewed and sends pushes inside the auction window", () => {
   const source = readFileSync("scripts/review-auction.ts", "utf8");
   assert.match(source, /const \{ inWindow, sendPushes, persistReviewed \} = auctionReviewPolicy\(hm\)/);
-  assert.match(source, /if \(sendPushes\) try/);
+  assert.match(source, /if \(sendPushes && !pushSent\) try/);
   assert.match(source, /if \(persistReviewed\) \{[\s\S]*?reviewed\.json/);
   assert.match(source, /date: executionDay,[\s\S]*?selectionDate: candidates\.date/);
   assert.match(source, /auction-preview/);

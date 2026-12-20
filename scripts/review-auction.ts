@@ -17,7 +17,7 @@ import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { legOf, orderFieldsOf, type Leg } from "./lib/signal-legs.ts";
 import { boardLimitPct } from "@/lib/market/short-forms";
 import { heldCodes } from "./lib/held.ts";
-import { auctionPushDayLine, auctionPushTitle } from "../src/lib/market/push-day-label.ts";
+import { auctionPushDayLine } from "../src/lib/market/push-day-label.ts";
 import { isTradingDay, previousTradingDay, shanghaiDate, shanghaiMinutes } from "../src/lib/market/session.ts";
 import { missingCandidateNoticeDue, nextMissingCandidateNoticeState } from "./lib/missing-candidates-notice.mjs";
 import { auctionReviewPolicy, validateAuctionCandidates } from "./lib/auction-review-policy.mjs";
@@ -25,8 +25,7 @@ import { auctionReviewPolicy, validateAuctionCandidates } from "./lib/auction-re
 const DATA = process.env.CHIHENG_DATA_DIR ?? "data";
 const pushStampPath = (day: string, leg: "long" | "short") => `${DATA}/signals/.auction-${leg}-${day}.stamp`;
 // 2026-12-20：relay（题材补涨）家族白皮书 §3.4 封禁，变体全 rejected。
-// 默认不推短线腿；RELAY_ENABLED=1 显式开启（仅限未来新建独立策略版本）。
-const RELAY_ENABLED = process.env.RELAY_ENABLED === "1";
+// 推送已合并为按策略分组的一条，不再有短线/长线两条腿。
 
 /**
  * 在跑的具体策略 ID（变体独立，2026-12-20）：从账本最近5日读，按母策略分组。
@@ -238,8 +237,7 @@ async function main() {
   console.log(`审核完成：🟢 ${ok.length} 可执行 | 🟡 ${warn.length} 需观望 | ⚪ ${skip.length} 跳过\n`);
 
   // 腿归属：新候选文件带 leg 字段；旧文件按策略名回退（规则在 scripts/lib/signal-legs.ts）
-  const shortRows = reviewed.filter((r) => legOf(r) === "short");
-  const longRows = reviewed.filter((r) => legOf(r) !== "short");
+  const longRows = reviewed.filter((r) => legOf(r) !== "short"); // relay 封禁后无 short，双保险
 
   // 窗口标记：只有 9:26~12:00 的腾讯「开盘价」才是今晨竞价；别的时间跑（手动预演/
   // 补跑）拿到的是当日开盘价代用——标【预演】，不让代用数字冒充竞价。
@@ -316,93 +314,63 @@ async function main() {
     return out;
   })();
 
-  let longPushSent = await wasLegPushed(executionDay, "long");
-  let shortPushSent = await wasLegPushed(executionDay, "short");
+  let pushSent = await wasLegPushed(executionDay, "long"); // 沿用 long stamp 去重（同一天一条）
 
-  // ── PushPlus 推送：两腿各推一条（2026-11-09 晚补「早上看不到短线」的洞：
-  //    短线原来只有 15:10 收盘热榜，早盘管道里根本没有它）。每天必响——
-  //    无候选也推「今日无候选」，静默只留给「服务没开」。─────────────────
-  if (sendPushes) try {
+  // ── PushPlus：一条推送，按具体策略分组（2026-12-20 去掉「腿」概念）。
+  //    短线腿（relay/题材补涨）已被白皮书封禁，不再有第二条推送。
+  //    每天必响——无候选也推「今日无候选」，静默只留给「服务没开」。────────
+  if (sendPushes && !pushSent) try {
     const { sendPushPlus } = await import("../src/lib/market/push.ts");
     const held = await heldCodes();
     const gapText = (r: (typeof reviewed)[number]) =>
       r.auctionGap != null ? `${r.auctionGap > 0 ? "+" : ""}${r.auctionGap}%` : "--";
+    const fmt = (r: (typeof reviewed)[number], mark: string) =>
+      `${mark} ${r.name} ${r.code} | ${orderFieldsOf({ ...r, auctionPrice: r.auctionPrice, atrPct: atrMap.get(r.id) ?? null })} | 竞价${r.auctionPrice} ${gapText(r)}`;
 
-    // 中长线腿：原「明日买入单」格式不动（2026-11-09 用户要求「选出→告诉我让我买入」）：
-    // 执行行压成「买 价格 | 止损 | 目标」三要素，一眼可下单；纪律一行钉死。
-    if (!longPushSent) {
-      const fmt = (r: (typeof reviewed)[number], mark: string) =>
-        `${mark} ${r.name} ${r.code} | ${orderFieldsOf({ ...r, auctionPrice: r.auctionPrice, atrPct: atrMap.get(r.id) ?? null })} | 竞价${r.auctionPrice} ${gapText(r)}`;
-      // 已持仓挡（2026-12-10 用户点破「买过就不重复挂」）：账本未结的票不重复挂——
-      // 挑战者线早有这道挡，推送层今天才接上。已持有的只报名单，不报挂单行。
-      const heldRows = longRows.filter((r) => held.has(r.code));
-      const freshRows = longRows.filter((r) => !held.has(r.code));
-      const lok = freshRows.filter((r) => r.verdict === "ok");
-      const lwarn = freshRows.filter((r) => r.verdict === "warn");
-      const lskip = freshRows.filter((r) => r.verdict === "skip");
-      const lines = [
-        ...lok.slice(0, 10).map((r) => fmt(r, "🟢")),
-        ...lwarn.slice(0, 10).map((r) => fmt(r, "🟡")),
-      ];
-      const title = auctionPushTitle(tag, executionDay, "long", lok.length, lwarn.length, lskip.length);
-      const byStyle = await runningStrategyIdsByStyle();
-      const valueIds = [...(byStyle.value ?? []), ...(byStyle.despair ?? [])];
-      const sent = await sendPushPlus(title, [
-        dayLine,
-        ...marketLines,
-        ...(valueIds.length ? [`🎯 具体策略（变体独立）：${valueIds.join(" / ")}`] : []),
-        "──────────────────",
-        ...(lines.length ? lines : ["今天没有可新挂的中长线票——不买就是今天的操作。"]),
-        ...(heldRows.length ? [`🔒 已持有 ${heldRows.length} 只（不重复挂）：${heldRows.map((r) => r.name).join("、")}`] : []),
-        ...(lskip.length ? [`⚪ ${lskip.length} 只竞价数据缺失没审成（不是没信号）`] : []),
-        "──────────────────",
-        "怎么走：买入日算第 1 日，行末「走 第N日」那天收盘卖；止损/目标先到先走 · 买入当天不卖",
-        "挂单价打到才买。单笔不保证，30 笔一批算期望；连亏是这套打法的常态。",
-        ...(lok.length === 0 && lwarn.length > 0 ? ["今天没有到买点的票——🟡 就是不买，等明天。"] : []),
-      ].join("\n"), "txt");
-      longPushSent = sent;
-      if (sent) await markLegPushed(executionDay, "long");
-      console.log(sent ? "中长线腿推送已发送" : "中长线腿没推出去（看上一行的原因），审核结果已落盘不影响页面");
+    // 已持仓挡 + 只保留在跑策略的候选（relay 封禁后 reviewed 里理论无 short，双保险）
+    const fresh = longRows.filter((r) => !held.has(r.code));
+    const lok = fresh.filter((r) => r.verdict === "ok");
+    const lwarn = fresh.filter((r) => r.verdict === "warn");
+    const lskip = fresh.filter((r) => r.verdict === "skip");
+    const heldRows = longRows.filter((r) => held.has(r.code));
+
+    // 按具体策略分组：reviewed 的 strategy 是中文名 → 映射回在跑的具体 id（变体独立）
+    const byStyle = await runningStrategyIdsByStyle();
+    const strategyLabel = (cn: string): string => {
+      const base = cn === "低估值" ? "value" : cn === "绝望底仓" ? "despair" : cn;
+      const ids = byStyle[base] ?? [];
+      return ids.length ? ids.join(" / ") : base;
+    };
+    const groups = new Map<string, (typeof reviewed)[number][]>();
+    for (const r of [...lok, ...lwarn]) {
+      const g = groups.get(r.strategy) ?? [];
+      g.push(r);
+      groups.set(r.strategy, g);
     }
 
-    // 短线腿：题材补涨「短线买入单」。relay 已封禁 —— 默认不推，标记已处理避免 exitCode 反复重试。
-    if (!RELAY_ENABLED && !shortPushSent) {
-      shortPushSent = true; // 封禁期不算"漏推"，避免 scheduler 反复重试
-      console.log("短线腿（题材补涨）：relay 已封禁，跳过推送（RELAY_ENABLED=1 可显式开启）");
+    const lines: string[] = [];
+    for (const [strategy, list] of groups) {
+      lines.push(`【${strategyLabel(strategy)}】`);
+      for (const r of list.slice(0, 10)) lines.push(fmt(r, r.verdict === "ok" ? "🟢" : "🟡"));
     }
-    if (RELAY_ENABLED && !shortPushSent) {
-      const fmt = (r: (typeof reviewed)[number], mark: string) =>
-        `${mark} ${r.name} ${r.code}｜${r.reason.slice(0, 24)}｜${orderFieldsOf({ ...r, auctionPrice: r.auctionPrice, atrPct: atrMap.get(r.id) ?? null })} | 竞价${r.auctionPrice} ${gapText(r)}`;
-      const heldS = shortRows.filter((r) => held.has(r.code));
-      const freshS = shortRows.filter((r) => !held.has(r.code));
-      const sok = freshS.filter((r) => r.verdict === "ok");
-      const swarn = freshS.filter((r) => r.verdict === "warn");
-      const sskip = freshS.filter((r) => r.verdict === "skip");
-      const lines = [
-        ...sok.slice(0, 8).map((r) => fmt(r, "🟢")),
-        ...swarn.slice(0, 5).map((r) => fmt(r, "🟡")),
-      ];
-      const title = auctionPushTitle(tag, executionDay, "short", sok.length, swarn.length, sskip.length);
-      const byStyleShort = await runningStrategyIdsByStyle();
-      const relayIds = byStyleShort.relay ?? [];
-      // 题材补涨目前只有观察推送、未在账本建仓：没有在跑的具体 id 时显示策略本身，不空着
-      const shortStrategyLabel = relayIds.length ? relayIds.join(" / ") : "题材补涨(未建仓·观察)";
-      const sent = await sendPushPlus(title, [
-        dayLine,
-        [`🎯 具体策略：${shortStrategyLabel}`],
-        "──────────────────",
-        ...(lines.length ? lines : ["今日无短线候选：题材没烧（≥3 只涨停的概念板为 0）或热题材都已启动。"]),
-        ...(heldS.length ? [`🔒 已持有 ${heldS.length} 只（不重复挂）：${heldS.map((r) => r.name).join("、")}`] : []),
-        ...(sskip.length ? [`⚪ ${sskip.length} 只竞价数据缺失没审成（不是没信号）`] : []),
-        "──────────────────",
-        "题材补涨＝昨日热题材里还没动的票，赌浪拍到头上。",
-        "怎么走：行末「走 第N日」那天收盘卖；止损/目标先到先走 · 买入当天不卖 · 勿碰已涨停/连板（板越高次日越亏）。",
-        "挂单价打到才买。回测口径：补涨 +0.06% 无优势，小仓试错，30 笔一批算期望。",
-      ].join("\n"), "txt");
-      shortPushSent = sent;
-      if (sent) await markLegPushed(executionDay, "short");
-      console.log(sent ? "短线腿推送已发送" : "短线腿没推出去（看上一行的原因），审核结果已落盘不影响页面");
-    }
+    const total = lok.length + lwarn.length;
+    const title = `买入单 ${executionDay}${total ? ` · ${total}只` : " · 无候选"}`;
+    const sent = await sendPushPlus(title, [
+      dayLine,
+      ...marketLines,
+      "──────────────────",
+      ...(lines.length ? lines : ["今天没有可新挂的票——不买就是今天的操作。"]),
+      ...(heldRows.length ? [`🔒 已持有 ${heldRows.length} 只（不重复挂）：${heldRows.map((r) => r.name).join("、")}`] : []),
+      ...(lskip.length ? [`⚪ ${lskip.length} 只竞价数据缺失没审成（不是没信号）`] : []),
+      "──────────────────",
+      "怎么走：买入日算第 1 日，行末「走 第N日」那天收盘卖；止损/目标先到先走 · 买入当天不卖",
+      "挂单价打到才买。单笔不保证，30 笔一批算期望；连亏是这套打法的常态。",
+      ...(lok.length === 0 && lwarn.length > 0 ? ["今天没有到买点的票——🟡 就是不买，等明天。"] : []),
+    ].join("\n"), "txt");
+    pushSent = sent;
+    if (sent) await markLegPushed(executionDay, "long");
+    console.log(sent ? "买入单推送已发送（按策略分组）" : "买入单没推出去（看上一行的原因），审核结果已落盘不影响页面");
+  }
   } catch (e) {
     console.log(`PushPlus 推送失败: ${e instanceof Error ? e.message : String(e)}`);
     // 保留已成功腿的 stamp；下一轮只补失败的腿。
@@ -424,7 +392,7 @@ async function main() {
       ok: ok.length,
       warn: warn.length,
       skip: skip.length,
-      pushesSent: longPushSent && shortPushSent,
+      pushesSent: pushSent,
       signals: reviewed,
     }, null, 2));
   }
@@ -492,7 +460,7 @@ async function main() {
       2,
     ),
   );
-  if (sendPushes && (!longPushSent || !shortPushSent)) process.exitCode = 1;
+  if (sendPushes && !pushSent) process.exitCode = 1;
   console.log(`竞价价已存档 → ${auctionFile}`);
   if (persistReviewed) console.log(`\n审核结果已保存到 ${DATA}/signals/reviewed.json`);
 }
