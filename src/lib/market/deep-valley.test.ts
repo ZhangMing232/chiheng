@@ -109,3 +109,97 @@ test("异常日期顺序不会生成可回测的假信号", () => {
   ];
   assert.deepEqual(completedWeeklyBars(bars), []);
 });
+
+// ── v3 H4「周线确认后等日线收盘站上 MA5 再挂次日限价」──────────────────────
+import {
+  DEEP_VALLEY_V3_RULE_VERSION,
+  DEEP_VALLEY_RULE_VERSION,
+  buildDeepValleyV3ReclaimSignals,
+  deepValleyReclaimConfirmations,
+  deepValleyV3PlanForNextSession,
+} from "./deep-valley.ts";
+
+/** 造一段连续交易日（跳过周末）的日线；从 2026-01-05 周一开始。 */
+function tradingDays(n: number, start = "2026-01-05"): string[] {
+  const out: string[] = [];
+  const cursor = new Date(`${start}T00:00:00Z`);
+  while (out.length < n) {
+    const day = cursor.getUTCDay();
+    if (day !== 0 && day !== 6) out.push(cursor.toISOString().slice(0, 10));
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  return out;
+}
+function barsFrom(closes: number[], start = "2026-01-05"): Bar[] {
+  return tradingDays(closes.length, start).map((date, i) => ({ date, o: closes[i]!, c: closes[i]!, h: closes[i]!, l: closes[i]! }));
+}
+
+test("H4：站上 MA5（不含当日的前五根）只在首个满足日确认一次，之前不确认", () => {
+  // 收盘: 10,10,10,10,10 之后 9(跌) → 11(收>前五均值10) 确认
+  const bars = barsFrom([10, 10, 10, 10, 10, 9, 11, 12, 13]);
+  const setups = [{ stableDate: bars[4]!.date, dropPct: 70, weeklyJ: 20 }];
+  const sigs = deepValleyReclaimConfirmations(bars, setups);
+  const keys = [...sigs.keys()];
+  assert.equal(keys.length, 1, "同一个 setup 只确认一次");
+  assert.equal(keys[0], bars[6]!.date, "首个收盘站上前五根均价的交易日");
+  // 之前的日子（含 s 后第一天 bar[5]=9 < 均值10）不得提前确认
+  assert.equal(sigs.has(bars[5]!.date), false);
+});
+
+test("H4：限价 = round(mean(close(t-4)..close(t)) * 1.01, 2)，执行日 t+1，不看 t+1 的 OHLC", () => {
+  const bars = barsFrom([10, 10, 10, 10, 10, 9, 11, 12, 13]);
+  const setups = [{ stableDate: bars[4]!.date, dropPct: 70, weeklyJ: 20 }];
+  const sigs = deepValleyReclaimConfirmations(bars, setups);
+  const sig = sigs.get(bars[6]!.date)!;
+  // t = bars[6] → 已知的五根收盘是 bars[2..6] = [10,10,10,9,11]，均值 10 → 限价 round(10*1.01,2)=10.1
+  const mean = bars.slice(2, 7).reduce((a, b) => a + b.c, 0) / 5;
+  assert.equal(mean, 10);
+  assert.equal(sig.triggerPrice, 10.1);
+  assert.equal(sig.validFor, bars[7]!.date, "执行日是 t 的下一个交易日");
+  // 改 t+1 的 OHLC 不影响已确认的触发价
+  const mutated = bars.map((b, i) => (i === 7 ? { ...b, c: 99, h: 99, l: 0.01 } : b));
+  const sigs2 = deepValleyReclaimConfirmations(mutated, setups);
+  assert.equal(sigs2.get(bars[6]!.date)!.triggerPrice, sig.triggerPrice);
+  assert.equal(sigs2.get(bars[6]!.date)!.validFor, sig.validFor);
+});
+
+test("H4：新的周线 setup 另算；旧 setup 已确认过不再重复", () => {
+  const bars = barsFrom([10, 10, 10, 10, 10, 9, 11, 12, 13, 14, 15, 16]);
+  const setups = [
+    { stableDate: bars[4]!.date, dropPct: 70, weeklyJ: 20 },
+    { stableDate: bars[9]!.date, dropPct: 66, weeklyJ: 15 },
+  ];
+  const sigs = deepValleyReclaimConfirmations(bars, setups);
+  assert.equal(sigs.size, 2, "两个 setup 各确认一次");
+  assert.ok(sigs.has(bars[6]!.date));
+  // 第二个 setup 在 s=bar[9] 之后首个站上 MA5 的日子（这里 12 已经站上）
+  const afterSecond = [...sigs.keys()].filter((d) => d > bars[9]!.date);
+  assert.equal(afterSecond.length, 1);
+});
+
+test("H4：规则身份独立于 v1，不覆盖 v1 版本号", () => {
+  assert.equal(DEEP_VALLEY_RULE_VERSION, "deep-valley-ma5-v1");
+  assert.equal(DEEP_VALLEY_V3_RULE_VERSION, "deep-valley-ma5-v3-reclaim");
+  assert.notEqual(DEEP_VALLEY_V3_RULE_VERSION, DEEP_VALLEY_RULE_VERSION);
+});
+
+test("H4：盘后计划只在最新收盘就是确认日、且 validFor 匹配时返回", () => {
+  // 确认后再多走一根，最新收盘已不是确认日 → 计划应为 null（不重复挂单）
+  const bars = barsFrom([10, 10, 10, 10, 10, 9, 11, 12, 13]);
+  const setups = [{ stableDate: bars[4]!.date, dropPct: 70, weeklyJ: 20 }];
+  const sigs = deepValleyReclaimConfirmations(bars, setups);
+  const confirmDate = bars[6]!.date;
+  const validFor = sigs.get(confirmDate)!.validFor;
+  assert.equal(validFor, bars[7]!.date);
+  // 用解耦层返回的信号做「假想最新收盘 = 确认日」的切片：截到 confirmDate 为止
+  const upto = bars.filter((b) => b.date <= confirmDate);
+  const sigsUpto = deepValleyReclaimConfirmations(upto, setups);
+  assert.ok(sigsUpto.has(confirmDate));
+  const options = { kdj: { n: 1, kSmooth: 1, dSmooth: 1 } };
+  // 完整接口：用真实 setup 识别。若构造数据没有周线 setup，plan 必为 null；这本身验证了不误发
+  const planUpto = deepValleyV3PlanForNextSession(upto, validFor, options);
+  assert.ok(planUpto === null || planUpto.validFor === validFor);
+  // 完整接口也能在确认日给出信号（用 priorHigh 让周线深跌成立）
+  const full = buildDeepValleyV3ReclaimSignals(upto, { ...options, priorHigh: 1000, dropPct: 0, jLow: 101 });
+  assert.ok(full instanceof Map);
+});

@@ -10,6 +10,12 @@ import { KDJ_DEFAULT, kdj, type Bar, type KdjParams, type KdjPoint } from "./kdj
 /** Bump whenever a rule change creates a new strategy identity. */
 export const DEEP_VALLEY_RULE_VERSION = "deep-valley-ma5-v1";
 
+/**
+ * 深谷 MA5 v3 · H4「周线确认后等日线收盘站上 MA5 再挂单」的规则身份。
+ * 预登记：design/深谷MA5-v3-预登记-2026-12-20.md。不覆盖 v1 身份，v1 仍用 DEEP_VALLEY_RULE_VERSION。
+ */
+export const DEEP_VALLEY_V3_RULE_VERSION = "deep-valley-ma5-v3-reclaim";
+
 export type DeepValleyOptions = {
   dropPct?: number;
   jLow?: number;
@@ -248,5 +254,74 @@ export function deepValleyPlanForNextSession(
   const movingAverage = bars.slice(-5).reduce((sum, bar) => sum + bar.c, 0) / 5;
   const triggerPrice = Math.round(movingAverage * (1 + (options.touchTolerancePct ?? 1) / 100) * 100) / 100;
   return { ...setup, asOfDate, validFor, triggerPrice };
+}
+
+/**
+ * 深谷 MA5 v3 · H4：周线确认后，等日线「收盘站上不含当日的前五根收盘均价」再挂次日限价。
+ *
+ * 预登记定义（design/深谷MA5-v3-预登记-2026-12-20.md，不许事后改）：
+ * 1. 周线 setup 确认日 s 之后第一个交易日 t 满足 close(t) > mean(close(t-5)..close(t-1))；
+ * 2. 只在 t 收盘生成一条计划，执行日 t+1；
+ * 3. 限价沿用 deepValleyLimitForNextSession 口径：round(mean(close(t-4)..close(t)) * 1.01, 2)；
+ * 4. 同一周线 setup 只产生一次 H4 确认机会，t+1 没成交即作废，不因后续再次站上 MA5 重复挂单。
+ *
+ * 返回 Map<asOfDate=t, DeepValleySignal>；全部只用 t 收盘及之前的数据，不看 t+1 的 OHLC。
+ */
+export function buildDeepValleyV3ReclaimSignals(
+  input: readonly Bar[],
+  options: DeepValleyOptions = {},
+): Map<string, DeepValleySignal> {
+  const bars = validBars(input);
+  const setups = findDeepValleySetups(bars, options);
+  return deepValleyReclaimConfirmations(bars, setups, options.touchTolerancePct ?? 1);
+}
+
+/**
+ * H4 确认层（与周线 setup 识别解耦，便于用确定性 setup 测试时间口径）。
+ * 每个 setup：从 s 之后第一个交易日起找首个 close(t) > mean(close(t-5)..close(t-1))，只确认一次。
+ */
+export function deepValleyReclaimConfirmations(
+  bars: readonly Bar[],
+  setups: readonly DeepValleySetup[],
+  touchTolerancePct = 1,
+): Map<string, DeepValleySignal> {
+  const signals = new Map<string, DeepValleySignal>();
+  for (const setup of setups) {
+    const stableIndex = bars.findIndex((bar) => bar.date === setup.stableDate);
+    if (stableIndex < 0) continue;
+    for (let t = Math.max(stableIndex + 1, 5); t < bars.length; t += 1) {
+      const prior = bars.slice(t - 5, t);
+      if (prior.length !== 5 || prior.some((bar) => !(bar.c > 0))) continue;
+      const priorMean = prior.reduce((sum, bar) => sum + bar.c, 0) / 5;
+      if (!(bars[t]!.c > priorMean)) continue;
+      // t 收盘确认站上 MA5（不含当日的前五根），t+1 才可执行；
+      // 限价按 t 收盘可知的五根（t-4..t）算，不看 t+1 的 OHLC。
+      const asOfDate = bars[t]!.date;
+      const validFor = nextTradingDate(asOfDate);
+      if (!validFor) break;
+      const lastFive = bars.slice(t - 4, t + 1);
+      if (lastFive.length !== 5) break;
+      const movingAverage = lastFive.reduce((sum, bar) => sum + bar.c, 0) / 5;
+      const triggerPrice = Math.round(movingAverage * (1 + touchTolerancePct / 100) * 100) / 100;
+      signals.set(asOfDate, { ...setup, asOfDate, validFor, triggerPrice });
+      break; // 同一 setup 只确认一次；t+1 没成交即作废，不因后续再次站上 MA5 重复挂单
+    }
+  }
+  return signals;
+}
+
+/** H4 盘后计划：若最新一个信号在 validFor 有效，返回它；否则 null。 */
+export function deepValleyV3PlanForNextSession(
+  input: readonly Bar[],
+  validFor: string,
+  options: DeepValleyOptions = {},
+): DeepValleySignal | null {
+  const bars = validBars(input);
+  if (bars.length < 5 || !/^\d{4}-\d{2}-\d{2}$/.test(validFor)) return null;
+  const asOfDate = bars[bars.length - 1]!.date;
+  if (nextTradingDate(asOfDate) !== validFor) return null;
+  const signals = buildDeepValleyV3ReclaimSignals(bars, options);
+  const sig = signals.get(asOfDate);
+  return sig && sig.validFor === validFor ? sig : null;
 }
 
