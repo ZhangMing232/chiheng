@@ -13,6 +13,7 @@
 
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { shanghaiDate } from "@/lib/market/session";
 
 const OWNER_ID = "dev-user";
 const VARIANTS = ["rebound-hold12", "trend-stop8"] as const;
@@ -169,21 +170,25 @@ async function main() {
   } catch {
     // 没扫就没这段
   }
-  // 深谷买点观察（2026-12-19）：价格深跌65%+周线J拐头+日线回踩，回测clusterT+8.30全场第一。
-  // 只观察、非建议；有买点才推。
+  // 深谷纸面观察计划：只展示下一交易日有效的触发阈值；历史回测仍待修正口径后重判。
   try {
-    const dv = JSON.parse(await readFile(join(process.cwd(), "data", "deep-valley-signals.json"), "utf8")) as {
+    const dataDir = process.env.CHIHENG_DATA_DIR ?? join(process.cwd(), "data");
+    const dv = JSON.parse(await readFile(join(dataDir, "deep-valley-signals.json"), "utf8")) as {
       tradingDay?: string;
+      validFor?: string | null;
+      status?: string;
       count?: number;
-      signals?: { id: string; buy: number; dropPct: number; weeklyJ: number }[];
+      signals?: { id: string; buy: number; triggerPrice?: number; dropPct: number; weeklyJ: number; stableDate?: string }[];
     };
-    if ((dv.signals?.length ?? 0) > 0) {
+    if (dv.status === "ready" && dv.tradingDay === shanghaiDate() && dv.validFor && (dv.signals?.length ?? 0) > 0) {
       lines.push("──────────────────");
-      lines.push(`🌋 深谷买点 ${dv.tradingDay ?? ""}（${dv.count ?? dv.signals!.length} 只，回测 clusterT+8.30，观察非建议）：`);
+      lines.push(`🌋 深谷纸面观察计划：仅 ${dv.validFor} 有效（${dv.count ?? dv.signals!.length} 只，待验证）：`);
       for (const s of dv.signals!.slice(0, 8)) {
-        lines.push(`  ${s.id} 买${s.buy.toFixed(2)}｜深跌${s.dropPct}% 周线J${s.weeklyJ}`);
+        const trigger = s.triggerPrice ?? s.buy;
+        lines.push(`  ${s.id} 观察阈值 ≤${trigger.toFixed(2)}｜深跌${s.dropPct}% 周线J${s.weeklyJ}${s.stableDate ? `（周线确认 ${s.stableDate}）` : ""}`);
       }
       if (dv.signals!.length > 8) lines.push(`  …等 ${dv.signals!.length} 只，详见 data/deep-valley-signals.json`);
+      lines.push("仅用于独立纸面验证，不构成买卖建议。");
     }
   } catch {
     // 深谷名单没生成就没这段

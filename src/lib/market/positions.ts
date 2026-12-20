@@ -70,7 +70,7 @@ export type PositionRow = {
   code: string;
   name: string;
   style?: string;
-  /** 基因组独立纸面试验的版本身份。 */
+  /** 独立纸面试验的版本身份。 */
   strategyId?: string;
   strategyName?: string;
   /** 挑战者/前瞻标记（2026-11-17 补）：strategyLabelOf 靠它识别 foresight。

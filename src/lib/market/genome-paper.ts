@@ -78,10 +78,12 @@ export function queueBacktestPassed(candidates: GenomeCandidate[]): GenomeCandid
   );
 }
 
-/** 按进入队列的先后启动试验；每个家族最多一个运行版本，总共最多三个家族。 */
+/** 按进入队列的先后启动试验；每个家族最多一个运行版本，总共最多三个家族。
+ * additionalActiveFamilies 用于给基因组队列之外的独立纸面版本保留家族名额。 */
 export function startQueuedGenomeTrials(
   candidates: GenomeCandidate[],
   at: string,
+  additionalActiveFamilies = 0,
 ): GenomeCandidate[] {
   // 2026-12-18 加：纸面观察期上限。到期仍 running 的版本判 rejected（记清原因），
   // 释放家族名额，让同源排队版本能轮上。只在 at 可解析时生效。
@@ -123,7 +125,8 @@ export function startQueuedGenomeTrials(
     runningFamilies.add(family);
     return candidate;
   });
-  let activeFamilies = runningFamilies.size;
+  // 其他独立纸面策略（如深谷）也占总家族并行名额。
+  let activeFamilies = runningFamilies.size + Math.max(0, Math.floor(additionalActiveFamilies));
   return normalized.map((candidate) => {
     if (candidate.status !== "promoted" || candidate.paperStatus !== "queued") return candidate;
     const family = genomeFamilyId(candidate);

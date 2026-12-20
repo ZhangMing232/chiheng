@@ -1137,6 +1137,12 @@ export const getGenomeView = createServerFn({ method: "GET" }).handler(async () 
   return { candidates: file.list, strategyVerdicts: verdicts, evidence };
 });
 
+/** 深谷 MA5 v1 独立纸面判决状态；没有开始的实验返回 null。 */
+export const getDeepValleyPaperView = createServerFn({ method: "GET" }).handler(async () => {
+  const { readDeepValleyPaperState } = await import("@/lib/market/deep-valley-paper");
+  return readDeepValleyPaperState();
+});
+
 /**
  * 失败归因数据（失败归因页用）：逐笔亏损按退出原因分 cause + 挑战者判决归因。
  * 读不到账本/没有亏损 → summary.losses=0、verdicts=[]，不编造。
@@ -1160,7 +1166,7 @@ export const getLossAttribution = createServerFn({ method: "GET" }).handler(asyn
     exitKind?: "intraday" | "daily";
   };
   const book = await readUserBook<{ trades?: BookTrade[] }>(OWNER_ID).catch(() => null);
-  // 2026-12-18 修（要求2）：排除基因组纸面单（strategyId）与前瞻腿，真实亏损归因不混研究样本。
+  // 排除所有独立纸面策略（strategyId）与前瞻腿，真实亏损归因不混研究样本。
   const trades = (book?.days ?? []).flatMap((day) => day.trades ?? []).filter((t) => {
     const x = t as BookTrade & { strategyId?: string | null };
     return !x.strategyId && x.variant !== "foresight";
@@ -1664,7 +1670,7 @@ export const getStrategyPerf = createServerFn({ method: "GET" }).handler(async (
     } catch { /* 没有闸门文件 = 没有策略被停用 */ }
 
     // 2026-12-18 修（要求2/3）：首页「在跑策略 · 收益」只反映真实跟单账户。
-    // 基因组纸面单（strategyId）写在同一个账本文件里，但属独立研究账，混进来会让
+    // 独立纸面策略（strategyId）写在同一个账本文件里，但属研究账，混进来会让
     // 纸面实验以「在跑策略」的身份出现在现役策略榜上（数据泄露）。
     const followDays = (book.days ?? []).map((d) => ({
       ...d,

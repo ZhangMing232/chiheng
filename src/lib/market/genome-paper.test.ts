@@ -86,6 +86,20 @@ test("模拟盘最多三家族并行，同家族的父子版本不同时占样�
   assert.equal(result[1]!.paperStatus, "queued", "同家族变体等当前版本完成");
 });
 
+test("深谷等独立纸面版本占用家族名额，基因组队列只补足到三家", () => {
+  const input = [
+    candidate({ id: "a", familyId: "a" }),
+    candidate({ id: "b", familyId: "b" }),
+    candidate({ id: "c", familyId: "c" }),
+  ];
+  const result = startQueuedGenomeTrials(input, "2026-12-17T09:30:00+08:00", 1);
+  assert.deepEqual(
+    result.filter((row) => row.paperStatus === "running").map((row) => row.id),
+    ["a", "b"],
+  );
+  assert.equal(result[2]!.paperStatus, "queued");
+});
+
 test("纸面版本重新获得名额时保留首次启动日，并记录恢复日", () => {
   const row = candidate({ paperStatus: "queued", paperStartedAt: "2026-12-10T09:30:00+08:00" });
   const result = startQueuedGenomeTrials([row], "2026-12-17T09:30:00+08:00");

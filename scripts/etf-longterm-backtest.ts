@@ -11,9 +11,8 @@
  * 口径严谨性：
  *   - 定投用「投入资金的时间加权」算年化（IRR近似），不能只看总份额收益（会高估）
  *   - 前复权 fqt=1（分红再投），符合真实持有
- *   ⚠️ 口径过时·待复核（2026-12-15 任务书 005）：本脚本全历史收益用前复权 etf-full，
- *      与 ADJUSTMENT_RULE.backtestUse="fqt=0" 冲突；前复权等差口径会扭曲早期价格与收益率，
- *      历史结论不得冒充有效，须用 etf-raw（fqt=0）复核后再引用。
+ *   ⚠️ 口径待复核：本脚本全历史使用 `etf-full` 前复权缓存，缺少逐条来源与企业行动元数据；
+ *      旧结论不能冒充已按统一企业行动口径复核的结果。
  *   - 全周期，无选择性区间
  *
  * 用法：node ... scripts/etf-longterm-backtest.ts
@@ -101,7 +100,7 @@ for (const code of ["510300", "510050"]) {
 }
 const out = {
   at: new Date().toISOString(),
-  note: "口径过时·待复核：前复权数据，与 ADJUSTMENT_RULE(fqt=0) 冲突；扣万3单边、IRR、无选择性区间部分保留",
+  note: "口径待复核：使用来源元数据不完整的前复权缓存；扣万3单边、IRR、无选择性区间部分保留",
   results,
 };
 writeFileSync("data/etf-longterm-backtest.json", JSON.stringify(out, null, 2));

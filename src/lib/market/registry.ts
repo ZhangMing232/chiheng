@@ -153,8 +153,8 @@ export const ENDPOINTS: Endpoint[] = [
     unit: "元 / 手",
     traps: [
       "**没有备份源**：providers/index.ts:63 的降级只覆盖快照（腾讯→新浪），K 线挂了就是挂了——这是所有端点里唯一无兜底的一项",
-      "结算与收益回测一律用**不复权**（ADJUSTMENT_RULE.backtestUse=fqt=0）；前复权只用于技术指标，不可用于份额/收益计算；前复权把21年前价格压到0.084元导致份额虚高，见 docs/FAST-MONEY-RESEARCH.md §6补2",
-      "缓存落盘 `data/backtest/kline/${id}.json` **无 hash、无拉取时间、无源标记**——这是 P0-3 证据层要补的",
+      "成交价用不复权原始价；跨除权日的指标与收益使用有来源标签的企业行动调整序列；旧 `data/backtest/kline/${id}.json` 的成交量单位可能与标注的 shares 不同，不能用于来源敏感的复核",
+      "缓存落盘 `data/backtest/kline/${id}.json` 与带 manifest 的严格缓存元数据不同：无 hash、无拉取时间、无源标记；严格复核须使用带 manifest 的独立缓存",
     ],
     fetcher: "quotes.functions.ts:loadKline（web.ifzq.gtimg.cn）",
   },

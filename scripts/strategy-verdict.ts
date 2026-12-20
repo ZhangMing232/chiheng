@@ -19,7 +19,19 @@ const DATA = process.env.CHIHENG_DATA_DIR ?? "data";
 const VERDICT_PATH = join(DATA, "strategy-verdicts.json");
 
 type Trade = { exitDate?: string; ret?: number; bench?: number };
-type Dump = { trades: Record<string, Trade[]>; env?: Record<string, unknown> };
+type Dump = {
+  trades: Record<string, Trade[]>;
+  env?: Record<string, unknown> & {
+    window?: number;
+    stockPoolSize?: number;
+    requestedSample?: number;
+    sampleSize?: number;
+    klineCoverage?: number;
+    startDate?: string;
+    endDate?: string;
+    survivorshipAware?: boolean;
+  };
+};
 
 /** 跑一轮全池回测（BT_DUMP 落临时文件），返回退出码。 */
 function runBacktest(dumpPath: string): Promise<number> {
@@ -29,8 +41,8 @@ function runBacktest(dumpPath: string): Promise<number> {
       ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/backtest.ts"],
       {
         // BT_GENOME=1：把基因组里待判的候选也注册进这轮回测，一次回测判一批。
-        // BT_SAMPLE=2646：和 11-05 判决报告的口径一致（全池 2646 只 / 命中 2599），
-        // 原来写 2400 —— 2400/2646 是 91% 的池子，判决和报告的数字对不上就不好比了。
+        // BT_SAMPLE=2646：维持目标全池样本上限；真实证券池逐轮变化，最终数量从 dump 读取，
+        // BT_SAMPLE 是目标上限；股票池与行情覆盖量均由本轮 dump 实测后保存。
         // 2026-12-16：线上在跑的两条腿以前都不在这份 dump 里——despair 要 BT_DESPAIR，
         // value-stop10 要 BT_VALUE_STOP。判决文件里没有现役策略是最贵的盲点，这里一并打开。
         env: {
@@ -56,9 +68,16 @@ function runBacktest(dumpPath: string): Promise<number> {
  * 这里只做转发——两处各写一份算法迟早会漂，判决和报告对不上时最费时间。
  * clusterT 可能是 null（退化样本：簇只有 1 个、或所有笔的超额完全相同 → 方差算不出来）。
  */
-async function clusterT(ts: Trade[]): Promise<{ clusterT: number | null; excess: number; n: number; days: number } | null> {
-  const { clusterTOf } = await import("@/lib/market/genome-verdict");
-  return clusterTOf(ts);
+async function clusterT(ts: Trade[]): Promise<{
+  clusterT: number | null;
+  excess: number;
+  n: number;
+  days: number;
+  halvesSameSign: boolean | null;
+} | null> {
+  const { clusterTOf, halvesSameSignOf } = await import("@/lib/market/genome-verdict");
+  const stat = clusterTOf(ts);
+  return stat ? { ...stat, halvesSameSign: halvesSameSignOf(ts) } : null;
 }
 
 async function main() {
@@ -100,7 +119,26 @@ async function main() {
   }
   await unlink(dumpPath).catch(() => {});
 
-  const strategies: Record<string, { clusterT: number; excess: number; n: number; days: number }> = {};
+  const runMeta = dump.env;
+  if (
+    !runMeta ||
+    !Number.isInteger(runMeta.window) || runMeta.window! <= 0 ||
+    !Number.isInteger(runMeta.stockPoolSize) || runMeta.stockPoolSize! <= 0 ||
+    !Number.isInteger(runMeta.sampleSize) || runMeta.sampleSize! <= 0 ||
+    !Number.isInteger(runMeta.klineCoverage) || runMeta.klineCoverage! <= 0 ||
+    typeof runMeta.startDate !== "string" || typeof runMeta.endDate !== "string"
+  ) {
+    console.error("回测 dump 缺少实际样本范围元数据，拒绝写入可能误导的策略判决");
+    process.exit(1);
+  }
+
+  const strategies: Record<string, {
+    clusterT: number;
+    excess: number;
+    n: number;
+    days: number;
+    halvesSameSign: boolean | null;
+  }> = {};
   for (const [key, ts] of Object.entries(dump.trades)) {
     const s = await clusterT(ts);
     // clusterT 为 null = 退化样本（簇只有 1 天 / 所有笔超额完全相同），方差算不出来。
@@ -113,12 +151,70 @@ async function main() {
       console.error(`  ⚠️ ${key}：信噪比算不出来（${s.days} 个平仓日 / 超额无方差），本轮不记判决`);
       continue;
     }
-    strategies[key] = { clusterT: s.clusterT, excess: s.excess, n: s.n, days: s.days };
+    strategies[key] = {
+      clusterT: s.clusterT,
+      excess: s.excess,
+      n: s.n,
+      days: s.days,
+      halvesSameSign: s.halvesSameSign,
+    };
   }
 
-  const out = { at: new Date().toISOString(), lookback: 250, universe: 2646, strategies };
+  const { DEEP_VALLEY_RULE_VERSION } = await import("@/lib/market/deep-valley");
+  const out = {
+    at: new Date().toISOString(),
+    lookback: runMeta.window,
+    universe: runMeta.stockPoolSize,
+    requestedSample: runMeta.requestedSample ?? null,
+    sampleSize: runMeta.sampleSize,
+    klineCoverage: runMeta.klineCoverage,
+    startDate: runMeta.startDate,
+    endDate: runMeta.endDate,
+    survivorshipAware: dump.env?.survivorshipAware === true,
+    deepValleyRuleVersion: DEEP_VALLEY_RULE_VERSION,
+    strategies,
+  };
   await mkdir(DATA, { recursive: true });
   await writeFile(VERDICT_PATH, JSON.stringify(out, null, 2));
+
+  // 深谷只有在当前规则版本的全池证据过了完整回测门槛后，才进入纸面验证。
+  // 老的 strategy-verdicts 文件没有 deepValleyRuleVersion / halvesSameSign，不能录取。
+  try {
+    const row = strategies.deepValley;
+    if (row && row.halvesSameSign != null) {
+      const {
+        readDeepValleyPaperState,
+        startDeepValleyPaper,
+        writeDeepValleyPaperState,
+      } = await import("@/lib/market/deep-valley-paper");
+      const { genomeFamilyIdOf, readGenome } = await import("@/lib/market/strategy-genome");
+      const existing = await readDeepValleyPaperState();
+      const genome = await readGenome();
+      const activePaperFamilies = new Set(
+        genome.list
+          .filter((candidate) => candidate.status === "promoted" && candidate.paperStatus === "running")
+          .map((candidate) => genomeFamilyIdOf(candidate)),
+      ).size;
+      const admitted = startDeepValleyPaper(existing, out.at, {
+        ruleVersion: DEEP_VALLEY_RULE_VERSION,
+        runAt: out.at,
+        trades: row.n,
+        exitDays: row.days,
+        excessPp: row.excess * 100,
+        clusteredT: row.clusterT,
+        halvesSameSign: row.halvesSameSign,
+        activePaperFamilies,
+      });
+      if (!existing && admitted) {
+        await writeDeepValleyPaperState(admitted);
+        console.log(`深谷 MA5 v1：本次全池回测通过，已录取独立纸面验证（${row.n} 笔 / ${row.days} 个平仓日；录取前已有 ${activePaperFamilies} 个纸面家族）`);
+      } else if (!existing) {
+        console.log(`深谷 MA5 v1：本次全池回测未录取纸面验证（${row.n} 笔 / ${row.days} 个平仓日 / clusterT ${row.clusterT.toFixed(2)} / 前后同向 ${row.halvesSameSign} / 超额 ${(row.excess * 100).toFixed(2)}pp / 已运行家族 ${activePaperFamilies}）`);
+      }
+    }
+  } catch (e) {
+    console.error("深谷纸面录取状态更新失败（不影响正式策略判决）:", e instanceof Error ? e.message : String(e));
+  }
 
   // 2026-12-16：同一份 dump 再多算一层「能不能往实盘走」的证据。
   // 判决文件保持原形状（策略闸只读 clusterT/n/days），新报告单独落盘供页面展示。

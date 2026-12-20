@@ -219,7 +219,9 @@ test("盘后固定价格交易时段：15:05-15:30，按收盘价成交", () => 
 
 // ── 复权口径规则 ──────────────────────────────────────────────
 
-test("复权口径：回测必须用不复权，禁止前复权算份额/收益", () => {
-  assert.equal(ADJUSTMENT_RULE.backtestUse, "fqt=0");
-  assert.match(ADJUSTMENT_RULE.reason, /前复权.*不可/);
+test("复权口径：成交、指标和收益分别声明，不能把无标签缓存当作统一数据", () => {
+  assert.equal(ADJUSTMENT_RULE.executionUse, "unadjusted");
+  assert.equal(ADJUSTMENT_RULE.indicatorUse, "corporate-action-adjusted");
+  assert.equal(ADJUSTMENT_RULE.returnUse, "corporate-action-aware");
+  assert.match(ADJUSTMENT_RULE.reason, /来源标签/);
 });

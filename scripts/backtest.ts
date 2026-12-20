@@ -42,6 +42,15 @@
 import { mkdir, readFile, writeFile, appendFile, readdir } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import {
+  collectCompleteBacktestUniverse,
+  excludeActiveBacktestSecurities,
+  parseBacktestUniverse,
+  selectBacktestPicks,
+  selectBacktestStrategies,
+  selectBacktestUniverseSample,
+} from "./backtest-selection.mjs";
+import { canAssumeZeroPriorHigh, canonicalRowsFromPayload, loadCanonicalKlineFile } from "./canonical-kline.mjs";
+import {
   COMMISSION_RATE,
   COMMISSION_MIN,
   TRANSFER_FEE,
@@ -320,109 +329,38 @@ function waveFacOf(id: string | undefined, date: string): { score: number } | un
   return waveFacMap.get(id ?? "")?.get(date);
 }
 
-// ── 深谷（Deep Valley）策略：价格深跌 + 周线J拐头 + 日线回踩买点 ──────────
-// 2026-12-19 定稿。低位=价格深跌（用户明确），不是 J 值低位。
-// 稀疏存：只记「深谷买点日」（价格深跌60%+周线J局部低点拐头+日线回踩MA5不破）。
-// 卖点：固定持有 20 日（卖点对比扫描结论：死拿20天优于拐头卖）。
-const deepValleyMap = new Map<string, Map<string, { buy: number }>>();
+// ── 深谷（Deep Valley）：盘后确认周线，次日按盘中限价触发 ────────────────
+const deepValleyMap = new Map<string, Map<string, { buy: number; stableDate: string; dropPct: number }>>();
+const deepValleyPriorHighMap = new Map<string, number>();
+const USE_LEGACY_PRIOR_HIGH = process.env.BT_DEEP_PRIOR_HIGH === "legacy";
 
-/** 周线聚合：按自然周取每周最后交易日。 */
-function deepValleyWeekly(bars: Row[]): { date: string; c: number; h: number; l: number }[] {
-  const weeks = new Map<string, Row[]>();
-  for (const b of bars) {
-    const d = new Date(b.date + "T00:00:00");
-    const day = d.getDay();
-    const diff = day === 0 ? 6 : day - 1;
-    d.setDate(d.getDate() - diff);
-    const key = d.toISOString().slice(0, 10);
-    if (!weeks.has(key)) weeks.set(key, []);
-    weeks.get(key)!.push(b);
-  }
-  return [...weeks.entries()].sort().map(([_, list]) => ({
-    date: list[list.length - 1].date,
-    c: list[list.length - 1].c,
-    h: Math.max(...list.map((x) => x.h)),
-    l: Math.min(...list.map((x) => x.l)),
-  }));
-}
-
-/** 预计算深谷买点日。 */
+/** 回测与盘后扫描共用深谷信号规则，时间轴和撮合价由 deep-valley.ts 统一定义。 */
 function buildDeepValleyMap(klines: Map<string, Row[]>): void {
-  const DROP_PCT = Number(process.env.BT_DEEP_DROP ?? 65);
+  const parts = (process.env.BT_DEEP_KDJ ?? "18,3,3").split(",").map(Number);
+  const options = {
+    dropPct: Number(process.env.BT_DEEP_DROP ?? 65),
+    jLow: Number(process.env.BT_DEEP_JLOW ?? 40),
+    weeklyMode: process.env.BT_DEEP_WEEK === "cross" ? "cross" as const : "turn" as const,
+    kdj: { n: parts[0] ?? 18, kSmooth: parts[1] ?? 3, dSmooth: parts[2] ?? 3 },
+    touchTolerancePct: 1,
+  };
+  deepValleyMap.clear();
   for (const [id, rows] of klines) {
     if (rows.length < 60) continue;
-    const weekly = deepValleyWeekly(rows);
-    if (weekly.length < 8) continue;
-    const wBars = weekly.map((w) => ({ date: w.date, c: w.c, h: w.h, l: w.l }));
-    const WK = kdj(wBars, (() => {
-      // BT_DEEP_KDJ: n,kSmooth,dSmooth 逗号分隔（默认 18,3,3）
-      const parts = (process.env.BT_DEEP_KDJ ?? "18,3,3").split(",").map(Number);
-      return { n: parts[0] ?? 18, kSmooth: parts[1] ?? 3, dSmooth: parts[2] ?? 3 };
-    })());
-
-    // 历史最高价（周线 high）
-    let histHigh = 0;
-    for (const w of weekly) if (w.h > histHigh) histHigh = w.h;
-
-    // 找周线「价格深跌 + 周线企稳」的周（最近一次）
-    // BT_DEEP_WEEK: turn=J局部低点拐头(默认) / cross=J金叉(上穿K/D)
-    const weekMode = process.env.BT_DEEP_WEEK ?? "turn";
-    let stableWeekDate: string | null = null;
-    for (let w = weekly.length - 1; w >= 2; w--) {
-      const k = WK[w], kp = WK[w - 1], kpp = WK[w - 2];
-      if (!k || !kp || !kpp) continue;
-      const drop = (1 - weekly[w].c / histHigh) * 100;
-      if (drop < DROP_PCT) continue;
-      if (weekMode === "cross") {
-        // J 金叉：本周 J 上穿 K 和 D
-        if (k.j >= k.k && k.j >= k.d && kp.j < kp.k && kp.j < kp.d) {
-          stableWeekDate = weekly[w].date;
-          break;
-        }
-      } else {
-        // J 局部低点（上周<BT_DEEP_JLOW 且比上上周低）+ 本周拐头向上
-        const jLow = Number(process.env.BT_DEEP_JLOW ?? 40);
-        if (kp.j < jLow && kp.j <= kpp.j && k.j > kp.j) {
-          stableWeekDate = weekly[w].date;
-          break;
-        }
-      }
+    const priorHigh = deepValleyPriorHighMap.get(id);
+    const signals = buildDeepValleyBacktestSignals(rows, priorHigh ? { ...options, priorHigh } : options);
+    if (signals.size > 0) {
+      deepValleyMap.set(id, new Map([...signals].map(([date, signal]) => [date, {
+        buy: signal.triggerPrice,
+        stableDate: signal.stableDate,
+        dropPct: signal.dropPct,
+      }])));
     }
-    if (!stableWeekDate) continue;
-
-    // 日线盘中触及 MA5 即买（2026-12-19 优化：盘中可判定，不用等收盘站回）
-    // 靠「周线趋势向上」这个硬背景替代「收盘站回」的确认。
-    const bars = rows;
-    const avg = (end: number, n: number) => {
-      let s = 0;
-      for (let j = end - n + 1; j <= end; j++) s += bars[j].c;
-      return s / n;
-    };
-    const stableIdx = bars.findIndex((b) => b.date === stableWeekDate);
-    if (stableIdx < 0) continue;
-    // 周线拐头后，找第一次「盘中低点触及 MA5」的日，当天按 MA5 价买
-    let buyIdx = -1;
-    for (let i = stableIdx; i < bars.length; i++) {
-      if (i < 5) continue;
-      const ma5 = avg(i, 5);
-      // 盘中低点触及 MA5（容差 1%），当天买
-      if (bars[i].l <= ma5 * 1.01) {
-        buyIdx = i;
-        break;
-      }
-    }
-    if (buyIdx < 0) continue;
-
-    // 买入价 = MA5 价（触及 MA5 时的低吸价，比最低价更真实可执行）
-    const buy = avg(buyIdx, 5);
-    let inner = deepValleyMap.get(id);
-    if (!inner) { inner = new Map(); deepValleyMap.set(id, inner); }
-    inner.set(bars[buyIdx].date, { buy });
   }
   console.log(`深谷买点预计算完成（${deepValleyMap.size} 只票有深谷买点日）`);
 }
 
-function deepValleyBuyOf(id: string | undefined, date: string): { buy: number } | undefined {
+function deepValleyBuyOf(id: string | undefined, date: string): { buy: number; stableDate: string; dropPct: number } | undefined {
   return deepValleyMap.get(id ?? "")?.get(date);
 }
 
@@ -648,6 +586,7 @@ import {
 import type { DailyRow } from "@/lib/market/factors";
 import { detectWyckoffSpring } from "@/lib/market/wyckoff-spring";
 import { kdj, macd, kdjState, macdState, kdjColumns, macdColumns, type KdjColumns, type MacdColumns } from "@/lib/market/kdj-macd";
+import { buildDeepValleyBacktestSignals } from "@/lib/market/deep-valley";
 
 /**
  * KDJ/MACD 列式序列缓存（key 是 rows 引用）。metrics() 每只票每个时间点都会被调用，
@@ -700,6 +639,8 @@ const WINDOW = Number(process.env.BT_WINDOW ?? LOOKBACK);
 const SAMPLE = Number(process.env.BT_SAMPLE ?? 300);
 /** 每套策略每天最多买几只，和线上一致。 */
 const MAX_POSITIONS = 10;
+const DEEP_VALLEY_MAX_POSITIONS = Number(process.env.BT_DEEP_MAX_PER_DAY ?? 3);
+const DEEP_VALLEY_MAX_OPEN = Number(process.env.BT_DEEP_MAX_OPEN ?? 30);
 /** 成交与费用口径搬到 scripts/lib/fill-model.ts（2026-11-10，borrow-list P1-3 单一出处）：
  *  实盘侧（track-signals / record-journal / review-auction）与回测从同一套数字取，
  *  判决扣的费和实盘对账扣的费不再各算各的。数值一字未改，re-export 保持旧 API。
@@ -716,7 +657,14 @@ export {
 };
 /** 纯手续费（不含滑点）的一来一回合计——披露段和成本对照用，单一出处 fill-model。 */
 const FEE = FEE_ONLY;
-const CACHE = "data/backtest/kline";
+// BT_KLINE_DIR is a strict, source-labelled cache override used for reproducible
+// re-runs. The normal cache remains the default for existing workflows.
+const CACHE = process.env.BT_KLINE_DIR ?? "data/backtest/kline";
+const STRICT_KLINE_CACHE = process.env.BT_KLINE_DIR != null;
+const STRICT_KLINE_SOURCE = process.env.BT_KLINE_SOURCE ?? "tdx.com.cn";
+const STRICT_BENCHMARK_DIR = process.env.BT_BENCHMARK_DIR ?? CACHE;
+const STRICT_BENCHMARK_SOURCE = process.env.BT_BENCHMARK_SOURCE ?? "baostock";
+let benchmarkDataMeta: Record<string, unknown> | null = null;
 
 /**
  * 这套策略拿几个交易日。
@@ -758,7 +706,21 @@ async function appendDiag(record: Record<string, unknown>): Promise<void> {
   console.log(`诊断已追加 → ${DIAG_LOG}（kind=${String(record.kind)}）`);
 }
 
-type Row = { date: string; o: number; c: number; h: number; l: number; v: number };
+type Row = {
+  date: string;
+  o: number;
+  c: number;
+  h: number;
+  l: number;
+  v: number;
+  amountYuan?: number;
+  rawO?: number;
+  rawC?: number;
+  rawH?: number;
+  rawL?: number;
+  rawPrevClose?: number;
+  adjustmentFactor?: number;
+};
 
 async function fetchKline(id: string, noFq = false): Promise<Row[]> {
   // 指数没有复权数据，带 qfq 会返回 501，只能取原始 day
@@ -768,7 +730,11 @@ async function fetchKline(id: string, noFq = false): Promise<Row[]> {
   const res = await fetch(url, { headers: KLINE_HEADERS, signal: AbortSignal.timeout(15000) });
   if (!res.ok) throw new Error(`status ${res.status}`);
   const body = (await res.json()) as { data?: Record<string, { qfqday?: string[][]; day?: string[][] }> };
-  const rows = body.data?.[id]?.qfqday ?? body.data?.[id]?.day ?? [];
+  const node = body.data?.[id];
+  const rows = noFq ? node?.day : node?.qfqday;
+  if (!Array.isArray(rows) || rows.length === 0) {
+    throw new Error(`missing ${noFq ? "day" : "qfqday"}; refusing silent adjustment fallback`);
+  }
   const out: Row[] = [];
   for (const r of rows) {
     if (!Array.isArray(r) || r.length < 6) continue;
@@ -781,6 +747,44 @@ async function fetchKline(id: string, noFq = false): Promise<Row[]> {
     out.push({ date: r[0], o, c, h, l, v: Number.isFinite(v) ? v : 0 });
   }
   return out;
+}
+
+/** Strict re-runs require a separately labelled benchmark cache; never query live quotes. */
+async function fetchBenchmarkKline(): Promise<Row[]> {
+  if (!STRICT_KLINE_CACHE) {
+    benchmarkDataMeta = { source: "tencent-live-day", adjustment: "unadjusted index day endpoint" };
+    return fetchKline("sh000300", true);
+  }
+  const path = `${STRICT_BENCHMARK_DIR}/sh000300.json`;
+  const { metadata, rows } = await loadCanonicalKlineFile(path, "sh000300", STRICT_BENCHMARK_SOURCE);
+  if (rows.length <= WINDOW) {
+    throw new Error(`严格沪深300基准缓存只有 ${rows.length} 根，窗口要求至少 ${WINDOW + 1} 根：${path}`);
+  }
+  benchmarkDataMeta = {
+    directory: STRICT_BENCHMARK_DIR,
+    file: path,
+    source: metadata.source,
+    priceBasis: metadata.priceBasis,
+    adjustmentMethod: metadata.adjustmentMethod,
+    startDate: metadata.startDate,
+    endDate: metadata.endDate,
+    rowCount: metadata.rowCount,
+  };
+  return rows.map((row) => ({
+    date: row.date,
+    o: row.o,
+    c: row.c,
+    h: row.h,
+    l: row.l,
+    v: row.v,
+    amountYuan: row.amountYuan,
+    rawO: row.rawO,
+    rawC: row.rawC,
+    rawH: row.rawH,
+    rawL: row.rawL,
+    rawPrevClose: row.rawPrevClose ?? undefined,
+    adjustmentFactor: row.adjustmentFactor,
+  }));
 }
 
 /**
@@ -797,10 +801,13 @@ async function fetchKline(id: string, noFq = false): Promise<Row[]> {
 async function loadKlines(ids: string[], freshThrough = ""): Promise<Map<string, Row[]>> {
   await mkdir(CACHE, { recursive: true });
   const out = new Map<string, Row[]>();
+  deepValleyPriorHighMap.clear();
   let done = 0;
   let notedError = false;
   let refreshed = 0;
   let keptStale = 0;
+  let strictMissing = 0;
+  let missingLegacyPriorHigh = 0;
   const queue = [...ids];
   async function worker() {
     for (;;) {
@@ -808,19 +815,59 @@ async function loadKlines(ids: string[], freshThrough = ""): Promise<Map<string,
       if (!id) return;
       let rows: Row[] | null = null;
       try {
-        const cached = await readFile(`${CACHE}/${id}.json`, "utf8");
-        const parsed = JSON.parse(cached) as Row[];
-        if (Array.isArray(parsed) && parsed.length > 0) rows = parsed;
+        let cached: string;
+        try {
+          cached = await readFile(`${CACHE}/${id}.json`, "utf8");
+        } catch (error) {
+          if (STRICT_KLINE_CACHE && (error as NodeJS.ErrnoException).code === "ENOENT") {
+            strictMissing += 1;
+            cached = "";
+          } else {
+            throw error;
+          }
+        }
+        if (cached) {
+          const parsed = JSON.parse(cached) as Row[] | { metadata?: Record<string, unknown>; rows?: Row[] };
+          if (STRICT_KLINE_CACHE) {
+            const canonicalRows = canonicalRowsFromPayload(id, parsed, STRICT_KLINE_SOURCE);
+            if (canonicalRows.length > 0) {
+              rows = canonicalRows;
+              if (USE_LEGACY_PRIOR_HIGH) {
+                const metadata = (parsed as { metadata?: {
+                  historicalHigh?: { value?: number | null; source?: string; barCount?: number };
+                  historyStartDate?: string;
+                  listingDate?: string;
+                  coverageComplete?: boolean;
+                } }).metadata;
+                const high = metadata?.historicalHigh;
+                if (
+                  (high?.source === "legacy-unlabelled-cache" || high?.source === "legacy-unlabelled-cache + tdx.com.cn compacted rows") &&
+                  typeof high.value === "number" && Number.isFinite(high.value) && high.value > 0
+                ) {
+                  deepValleyPriorHighMap.set(id, high.value);
+                } else if (canAssumeZeroPriorHigh(metadata)) {
+                  // The cache explicitly asserts complete coverage from a valid listing date.
+                } else {
+                  rows = null;
+                  missingLegacyPriorHigh += 1;
+                }
+              }
+            }
+          } else if (Array.isArray(parsed) && parsed.length > 0) {
+            rows = parsed;
+          }
+        }
       } catch {
+        if (STRICT_KLINE_CACHE) throw new Error(`${id}: strict K-line cache is missing, malformed, or unlabelled`);
         rows = null;
       }
       const lastBar = rows && rows.length > 0 ? rows[rows.length - 1].date : "";
       const stale = rows != null && freshThrough !== "" && lastBar < freshThrough;
       // 缓存条数不够（之前只抓了 LOOKBACK+80 根）也要补长，否则拉到 800 根的票混着
       // 331 根的票，跨股窗口/排名不可比（延用 10-24「同窗口」前提）。
-      const tooShort = rows != null && rows.length < KLINE_FETCH_DAYS;
+      const tooShort = rows != null && (STRICT_KLINE_CACHE ? rows.length <= WINDOW : rows.length < KLINE_FETCH_DAYS);
       const reason = !rows ? "缺失" : stale ? "超龄" : tooShort ? "太短" : "";
-      if (!rows || stale || tooShort) {
+      if (!STRICT_KLINE_CACHE && (!rows || stale || tooShort)) {
         let fresh: Row[] | null = null;
         for (let attempt = 0; attempt < 3 && !fresh; attempt += 1) {
           try {
@@ -843,7 +890,10 @@ async function loadKlines(ids: string[], freshThrough = ""): Promise<Map<string,
           keptStale += 1;
         }
       }
-      if (done < 3) process.stderr.write(`  [诊断] ${id} -> ${rows ? rows.length + " 根" : "空"}${reason ? `（${reason}重抓）` : ""}\n`);
+      if (done < 3) {
+        const action = STRICT_KLINE_CACHE ? "，严格缓存不在线回退" : "，尝试重抓";
+        process.stderr.write(`  [诊断] ${id} -> ${rows ? rows.length + " 根" : "空"}${reason ? `（${reason}${action}）` : ""}\n`);
+      }
       if (rows && rows.length > WINDOW) out.set(id, rows);
       done += 1;
       if (done % 50 === 0) process.stderr.write(`  已取 ${done}/${ids.length} 只\n`);
@@ -856,6 +906,10 @@ async function loadKlines(ids: string[], freshThrough = ""): Promise<Map<string,
         `${keptStale > 0 ? `，${keptStale} 只重抓失败留用旧缓存` : ""}\n`,
     );
   }
+  if (USE_LEGACY_PRIOR_HIGH) {
+    console.log(`深谷窗口外历史高点：使用已标注的 legacy/TDX 历史峰值 ${deepValleyPriorHighMap.size} 只；缺失后封闭跳过 ${missingLegacyPriorHigh} 只`);
+  }
+  if (STRICT_KLINE_CACHE && strictMissing > 0) console.log(`严格行情缓存缺证券 ${strictMissing} 只；无网络补抓，按缺数据跳过`);
   return out;
 }
 
@@ -868,7 +922,7 @@ async function factorPrep(sampleIds: string[], capFloor: number) {
   // 窗口脊和 main 一个口径：锚指数交易日日历（见 main 里 dates 那段注释）。
   // 以前这里取 klines Map 第一只股票，worker 完成顺序非确定性，G4 换样本的
   // 窗口和主样本可能不是同一段日子，两段对照就失去了「同窗口」这个前提。
-  const bench = await fetchKline("sh000300", true);
+  const bench = await fetchBenchmarkKline();
   const dates = bench.map((r) => r.date);
   const freshThrough = dates[Math.max(0, dates.length - 3)] ?? "";
   const klines = await loadKlines(sampleIds, freshThrough);
@@ -967,8 +1021,10 @@ function metrics(
   const vol = rows[i].v;
   const avg5 = avg(rows.slice(Math.max(0, i - 4), i + 1).map((r) => r.v));
   const avg20 = avg(rows.slice(Math.max(0, i - 19), i + 1).map((r) => r.v));
-  // 成交量单位是手，×100 股 × 价格 = 元，再换成万元
-  const amountWan = (vol * 100 * c) / 1e4;
+  // 严格缓存直接使用交易所成交额；旧缓存的 fallback 只保留兼容性，单位未必一致。
+  const amountWan = rows[i].amountYuan != null
+    ? rows[i].amountYuan / 1e4
+    : (vol * 100 * c) / 1e4;
 
   // —— 新增因子指标（都只用 <= i 的数据，无前视）——
   const d5 = pct(at(5));
@@ -1027,6 +1083,7 @@ function metrics(
 
   return {
     c,
+    rawC: rows[i].rawC ?? c,
     /** 信号日日期（YYYY-MM-DD）。策略函数要用它去查 pePctMap（个股自身 PE 历史分位），避免把绝对阈值当相对分位。无前视：策略只拿得到 t 日这天的分位。 */
     date: rows[i].date,
     /**
@@ -1219,7 +1276,7 @@ function corrOf(x: number[], y: number[]): number | null {
   return dx > 0 && dy > 0 ? num / Math.sqrt(dx * dy) : null;
 }
 
-type Signal = { buy: number; stop: number; sell: number; score: number; atClose?: boolean; /** 成交方向：stop=追涨（现价>=buy），limit=等回踩（现价<=buy）。缺省 limit。 */ fill?: "stop" | "limit" };
+type Signal = { buy: number; stop: number; sell: number; score: number; atClose?: boolean; setupDate?: string; /** 成交方向：stop=追涨（现价>=buy），limit=等回踩（现价<=buy）。缺省 limit。 */ fill?: "stop" | "limit" };
 
 /**
  * 事件数据的时间口径开关（#148）。
@@ -1443,12 +1500,12 @@ function waveBase(m: ReturnType<typeof metrics>, _stopPct?: number, id?: string)
   return { buy, stop: buy * 0.9, sell: buy * 1.25, score: f.score };
 }
 
-// ── 深谷（Deep Valley）：价格深跌+周线J拐头+日线回踩买点 ────────────────────
-// 2026-12-19 定稿。买点预计算在 buildDeepValleyMap，这里只查「今天是不是深谷买点日」。
-// 出场用固定持有 20 日（卖点对比扫描结论：死拿20天 12.6%/80.2% 优于拐头卖）。
+// ── 深谷（Deep Valley）：深跌 + 已完成周线 J 拐头 + 次日盘中 MA5 限价 ───────
+// 回测与盘后观察共用 deep-valley.ts；这里按信号日取次日有效的限价计划。
 // 跑法：BT_DEEP=1 BT_ONLY=deepValley BT_WINDOW=750 BT_NO_LOG=1。
 function deepValley(m: ReturnType<typeof metrics>, _stopPct?: number, id?: string): Signal | null {
-  if (m.c < 4 || m.amountWan == null || m.amountWan < 3000 || m.isST === true) return null;
+  if (m.rawC < 4 || m.amountWan == null || m.amountWan < 3000 || m.isST === true) return null;
+  if (!id || capMap[id] == null || capMap[id]! < 40) return null;
   const f = deepValleyBuyOf(id, m.date);
   if (!f) return null;
   const buy = f.buy;
@@ -1456,7 +1513,8 @@ function deepValley(m: ReturnType<typeof metrics>, _stopPct?: number, id?: strin
   // 目标：BT_DEEP_TARGET 控制（默认 1.5 = 涨50%，基本不触发，让持有期自然走完）。
   const stopPct = Number(process.env.BT_DEEP_STOP ?? 0.30);
   const targetPct = Number(process.env.BT_DEEP_TARGET ?? 1.0);
-  return { buy, stop: buy * (1 - stopPct), sell: buy * (1 + targetPct), score: 0, fill: "stop" };
+  // 买点是等待回落的限价单；不要标为 stop（突破追涨），否则撮合器会看 high 而非 low。
+  return { buy, stop: buy * (1 - stopPct), sell: buy * (1 + targetPct), score: f.dropPct, setupDate: f.stableDate, fill: "limit" };
 }
 
 /** 状态层：洗盘末期均线黏合后发散（预登记实验 A）。 */
@@ -2140,8 +2198,8 @@ const STRATEGIES: Record<string, { label: string; fn: StrategyFn; hold?: number 
         dumpTop: { label: "野哥·出货两条件(负)", fn: dumpTop, hold: 40 },
       }
     : {}),
-  // 深谷（2026-12-19 定稿，见 deepValley 函数头注释）。默认不注册：
-  // 跑法 BT_DEEP=1 BT_ONLY=deepValley。持有期 BT_DEEP_HOLD 可调（默认20）。
+  // 深谷（盘中 MA5 口径见 deepValley 函数头注释）。默认不注册：
+  // 跑法 BT_DEEP=1 BT_ONLY=deepValley。持有期 BT_DEEP_HOLD 可调（默认45）。
   ...(process.env.BT_DEEP === "1"
     ? { deepValley: { label: "深谷", fn: deepValley, hold: Number(process.env.BT_DEEP_HOLD ?? 45) } }
     : {}),
@@ -2216,6 +2274,9 @@ const STRATEGIES: Record<string, { label: string; fn: StrategyFn; hold?: number 
   ...(process.env.BT_EVENT === "1" ? EVENT_STRATEGIES : {}),
   ...(process.env.BT_EVENT === "1" ? THEME_STRATEGIES : {}),
 };
+// BT_ONLY is used by registered experiments; silently ignoring it makes a
+// narrowly requested run compute and report every unrelated strategy.
+const RUN_STRATEGIES = selectBacktestStrategies(STRATEGIES, process.env.BT_ONLY);
 
 type Trade = {
   id: string;
@@ -2261,7 +2322,11 @@ async function main() {
   );
   console.log(`  合计一来一回成本 ${(roundTrip * 100).toFixed(3)}%（BT_CAPITAL 改本金）`);
   console.log(`  样本：全市场列表等距抽样 ${SAMPLE} 只（BT_SAMPLE 可改），BT_OFFSET 换互不重叠的一批`);
-  console.log(`  数据：日线来自腾讯 K 线接口落盘缓存（${CACHE}），qfq 前复权；市值过滤用今天的快照非历史`);
+  console.log(
+    `  数据：${STRICT_KLINE_CACHE
+      ? `${STRICT_KLINE_SOURCE} 严格个股缓存（${CACHE}）+ 严格沪深300基准缓存（${STRICT_BENCHMARK_SOURCE}，${STRICT_BENCHMARK_DIR}），成交量为股、成交额为元；指标价按逐日除权参考价回溯调整${USE_LEGACY_PRIOR_HIGH ? "；深谷窗口外历史高点来自已标注的未核源旧缓存" : ""}`
+      : `未加来源标签的历史缓存（${CACHE}），复权与成交量单位可能混合`}；市值过滤用今天的快照非历史`,
+  );
   if (process.env.BT_EVENT === "1") {
     console.log(
       `  事件数据口径：两融/龙虎榜为盘后公布，t 日 15:00 拿不到、t+1 开盘前拿得到 → ` +
@@ -2270,45 +2335,50 @@ async function main() {
           : "当前查 t 日事件（合法但依赖盘后数据，务必与 BT_EXT_LAG=1 对照跑一遍）"),
     );
   }
-  console.log("  局限：抽样 300 只的结论外推到全市场要谨慎；回测=限价单口径，与线上现价口径有差\n");
+  console.log("  局限：覆盖率由固定股票池与有效 K 线决定，不代表上市 A 股全集；限价撮合与线上现价口径有差\n");
 
-  const uniRes = await fetch("https://qt.gtimg.cn/q=sh000001", { headers: KLINE_HEADERS });
-  if (!uniRes.ok) throw new Error("连不上行情");
-  void uniRes;
-
-  // 股票池：用新浪全市场快照拿代码（东财 clist 在这台机器不通）
-  const ids: string[] = [];
-  // 新浪按代码升序排，bj 段会排在 sh/sz 前面，所以要多翻几页；北交所票日线太短，排除。
-  // 翻页加重试 + 截断即拒跑：今天四次运行里两次死在这一步（连接超时直接抛，
-  // 十分钟取数的功夫全白费）；而 !res.ok 时静默 break 更糟——会拿一个截断的池
-  // 跑完基线（按代码升序，截断丢的是 sz 尾部，样本整个变形），数字看着像结论。
-  // 池拿不全就不跑：诚实的失败好过假的成功。
-  for (let page = 1; page <= 30 && ids.length < 5000; page += 1) {
-    const url = `https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/Market_Center.getHQNodeData?page=${page}&num=100&sort=symbol&asc=1&node=hs_a`;
-    let list: { symbol?: string }[] | null = null;
-    for (let attempt = 0; attempt < 3 && !list; attempt += 1) {
-      try {
-        const res = await fetch(url, { headers: KLINE_HEADERS, signal: AbortSignal.timeout(15000) });
-        if (res.ok) list = (await res.json()) as { symbol?: string }[];
-      } catch {
-        // 超时/被挡：重试。间隔递增，给对面的限流留恢复时间。
-      }
-      if (!list) await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
-    }
-    if (!list) {
-      throw new Error(`股票池第 ${page} 页三次都没拿到，池可能被截断——不跑。基线要可复现，拿不全池子的数字不算数`);
-    }
-    if (list.length === 0) break;
-    for (const row of list) {
-      const s = row.symbol ?? "";
-      if (/^(sh|sz)\d{6}$/.test(s)) ids.push(s);
-    }
+  const frozenUniverseFile = process.env.BT_UNIVERSE_FILE;
+  if (STRICT_KLINE_CACHE && !frozenUniverseFile) {
+    throw new Error("严格离线回测必须设置 BT_UNIVERSE_FILE 固定股票池；拒绝在线读取今日股票名单");
   }
-  // 等距抽样，覆盖各个代码段。BT_OFFSET 换个起点就能拿到另一批互不重叠的票，
-  // 用来检查结论是不是只在这一批样本上成立。
-  const step = Math.max(1, Math.floor(ids.length / SAMPLE));
+  let ids: string[] = [];
+  let universeMeta: { source: string | null; asOfDate: string | null } = { source: null, asOfDate: null };
+  if (frozenUniverseFile) {
+    const parsed = parseBacktestUniverse(JSON.parse(await readFile(frozenUniverseFile, "utf8")));
+    ids = parsed.ids;
+    universeMeta = { source: parsed.source, asOfDate: parsed.asOfDate };
+    console.log(`固定股票池 ${ids.length} 只（${universeMeta.source ?? "未标来源"}，${universeMeta.asOfDate ?? "未标日期"}；${frozenUniverseFile}）`);
+  } else {
+    const uniRes = await fetch("https://qt.gtimg.cn/q=sh000001", { headers: KLINE_HEADERS });
+    if (!uniRes.ok) throw new Error("连不上行情");
+    // 股票池：用新浪全市场快照拿代码（东财 clist 在这台机器不通）。
+    // 按原始页长度判断末页，不能用过滤后的 sh/sz 数量提前停；满页一直翻，
+    // 到安全页数上限还没遇到短页就拒绝回测，避免把不完整名单误报成完整结果。
+    const fetchedUniverse = await collectCompleteBacktestUniverse(async (page) => {
+      const url = `https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/Market_Center.getHQNodeData?page=${page}&num=100&sort=symbol&asc=1&node=hs_a`;
+      let list: { symbol?: string }[] | null = null;
+      for (let attempt = 0; attempt < 3 && !list; attempt += 1) {
+        try {
+          const res = await fetch(url, { headers: KLINE_HEADERS, signal: AbortSignal.timeout(15000) });
+          if (res.ok) list = (await res.json()) as { symbol?: string }[];
+        } catch {
+          // 超时/被挡：重试。间隔递增，给对面的限流留恢复时间。
+        }
+        if (!list) await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
+      }
+      if (!list) {
+        throw new Error(`股票池第 ${page} 页三次都没拿到，池可能被截断——不跑。基线要可复现，拿不全池子的数字不算数`);
+      }
+      return list;
+    });
+    ids = fetchedUniverse.ids;
+    console.log(`新浪股票池分页 ${fetchedUniverse.pageSummary.length} 页，完整获取 ${ids.length} 只沪深 A 股`);
+    universeMeta = { source: "Sina Market_Center.getHQNodeData node=hs_a", asOfDate: null };
+  }
+  // 尽量等距覆盖代码段。BT_OFFSET 只在样本能被分成至少两批时启用，
+  // 避免抽样超过全池一半时误称「换了一批互不重叠的票」。
   const offset = Number(process.env.BT_OFFSET ?? 0);
-  const sample = ids.filter((_, i) => (i + offset) % step === 0).slice(0, SAMPLE);
+  const sample = selectBacktestUniverseSample(ids, SAMPLE, offset);
 
   // 2026-12-18：幸存者偏差校正（BT_SURVIVORSHIP=1 开启）。
   // 上面这个池来自「今天还在交易的股票」，已退市的不在里面——回测于是永远买不到
@@ -2354,7 +2424,7 @@ async function main() {
 
   // 指数先抓：一身三职——① 窗口脊（下面的 dates）② 缓存保鲜的尺子 ③ 基准。
   // 以前 klines 取完才抓指数，② 这把尺子根本用不上。
-  const bench = await fetchKline("sh000300", true);
+  const bench = await fetchBenchmarkKline();
   // 窗口脊锚在指数交易日历上。以前取 klines Map 的第一只股票——4 个 worker 谁先
   // 完成谁排第一，是**非确定性**的：两次都凑巧冻在 09-30 的文件先回来，窗口才没滑；
   // 缓存一清理（另一批文件先完成）窗口就变，同代码两次跑出不同区间（10-24 基线
@@ -2677,8 +2747,9 @@ async function main() {
 
   function runPass(stopPct?: number, fee: number = roundTripFee()): Record<string, Trade[]> {
   const results: Record<string, Trade[]> = {};
-  for (const key of Object.keys(STRATEGIES)) results[key] = [];
+  for (const key of Object.keys(RUN_STRATEGIES)) results[key] = [];
   const stats = { gap: 0, belowStop: 0, atClose: 0, missed: 0, missByStyle: {} as Record<string, number> };
+  const consumedDeepValleySetups = new Set<string>();
 
   // 样本外验证：把区间劈成前后两段分别跑，看参数是不是只在这段数据上好看
   const half = process.env.BT_HALF;
@@ -2689,16 +2760,18 @@ async function main() {
   for (let t = from; t < to; t += 1) {
     if (useFilter && !bullishAt(dates[t])) continue;
     const picks: Record<string, { id: string; sig: Signal }[]> = {};
-    for (const key of Object.keys(STRATEGIES)) picks[key] = [];
+    for (const key of Object.keys(RUN_STRATEGIES)) picks[key] = [];
 
     for (const [id, rows] of klines) {
       // 找到这只票在第 t 天的位置：只能用 <= t 的数据
       const idx = idxOf.get(id)?.get(dates[t]) ?? -1;
       if (idx < 61) continue;
       const m = metrics(rows, idx, useTurnoverGate ? floatCapMap[id] ?? null : null, useTurnoverGate, id, ext);
-      for (const [key, def] of Object.entries(STRATEGIES)) {
+      for (const [key, def] of Object.entries(RUN_STRATEGIES)) {
         const sig = def.fn(m, stopPct, id);
-        if (sig) picks[key].push({ id, sig });
+        if (sig && !(key === "deepValley" && sig.setupDate && consumedDeepValleySetups.has(`${id}:${sig.setupDate}`))) {
+          picks[key].push({ id, sig });
+        }
       }
     }
 
@@ -2710,8 +2783,23 @@ async function main() {
     }
 
     for (const [key, list] of Object.entries(picks)) {
-      list.sort((a, b) => b.sig.score - a.sig.score);
-      for (const pick of list.slice(0, MAX_POSITIONS)) {
+      // Reserve capacity by the as-of ranking before checking next-session fills. A missed
+      // limit order does not promote a lower-ranked candidate using future low prices.
+      const nextSession = dates[t + 1];
+      const activeDeepValleyIds = key === "deepValley"
+        ? new Set(results[key]
+            .filter((trade) => trade.date < nextSession && trade.exitDate >= nextSession)
+            .map((trade) => trade.id))
+        : new Set<string>();
+      const eligible = key === "deepValley" ? excludeActiveBacktestSecurities(list, activeDeepValleyIds) : list;
+      const activeDeepValley = key === "deepValley"
+        ? activeDeepValleyIds.size
+        : 0;
+      const dailyCapacity = key === "deepValley"
+        ? Math.max(0, Math.min(DEEP_VALLEY_MAX_POSITIONS, DEEP_VALLEY_MAX_OPEN - activeDeepValley))
+        : MAX_POSITIONS;
+      const selected = selectBacktestPicks(eligible, dailyCapacity);
+      for (const pick of selected) {
         const rows = klines.get(pick.id);
         if (!rows) continue;
         const tIdx = idxOf.get(pick.id)?.get(dates[t]) ?? -1;
@@ -2736,6 +2824,7 @@ async function main() {
             holdFor(key),
           );
           if (!spotFill) continue;
+          if (key === "deepValley" && pick.sig.setupDate) consumedDeepValleySetups.add(`${pick.id}:${pick.sig.setupDate}`);
           const spotRet = (spotFill.price - pick.sig.buy) / pick.sig.buy - fee;
           const spotExitIdx = idxOf.get(pick.id)?.get(spotFill.date) ?? -1;
           results[key].push({
@@ -2826,6 +2915,7 @@ async function main() {
           holdFor(key),
         );
         if (!fill) continue;
+        if (key === "deepValley" && pick.sig.setupDate) consumedDeepValleySetups.add(`${pick.id}:${pick.sig.setupDate}`);
         const ret = (fill.price - entry) / entry - fee;
         const exitIdx = idxOf.get(pick.id)?.get(fill.date) ?? -1;
         const hold = exitIdx - nextIdx;
@@ -2860,7 +2950,7 @@ async function main() {
   console.log(title);
   console.log("策略            笔数   胜率   平均收益   同期全池    超额    信噪比   跑赢   平均持有  连亏天数  回撤");
   console.log("-".repeat(110));
-  for (const [key, def] of Object.entries(STRATEGIES)) {
+  for (const [key, def] of Object.entries(RUN_STRATEGIES)) {
     const trades = results[key];
     if (trades.length === 0) {
       console.log(`${def.label.padEnd(14)} 0 笔（区间内没出现符合条件的票）`);
@@ -3037,7 +3127,7 @@ async function main() {
     const share = (group.length / trades.length) * 100;
     parts.push(`${label[reason]} ${share.toFixed(0)}%（均 ${(avg * 100).toFixed(2)}%）`);
   }
-  console.log(`  ${STRATEGIES[key].label.padEnd(12)} ${parts.join("  ·  ")}`);
+  console.log(`  ${RUN_STRATEGIES[key].label.padEnd(12)} ${parts.join("  ·  ")}`);
   const streak = streakStats(trades);
   if (streak) console.log(`  ${" ".repeat(12)} ${streak}`);
   const recent = recentMean(trades);
@@ -3648,7 +3738,7 @@ async function main() {
 
         const f = flow.get(dates[t]);
         if (!f) continue;
-        const amount = rows[idx].v * 100 * rows[idx].c;
+        const amount = rows[idx].amountYuan ?? rows[idx].v * 100 * rows[idx].c;
         if (amount <= 0) continue;
         const mainRatio = f.main / amount;
 
@@ -3660,7 +3750,7 @@ async function main() {
           const ak = rows[k].v * 100 * rows[k].c;
           if (fk) {
             main5 += fk.main;
-            amount5 += ak;
+            amount5 += rows[k].amountYuan ?? ak;
           }
         }
         const mainRatio5 = amount5 > 0 ? main5 / amount5 : null;
@@ -3783,6 +3873,31 @@ async function main() {
             // 证据报告靠它决定 survivorshipAware——不许默认 true。
             survivorshipAware: survivorshipAware,
             survivorshipAdded,
+            requestedStrategies: Object.keys(RUN_STRATEGIES),
+            stockPoolSize: ids.length,
+            requestedSample: SAMPLE,
+            sampleSize: sample.length,
+            universe: universeMeta,
+            klineCoverage: klines.size,
+            window: dates.length - startIdx,
+            startDate,
+            endDate,
+            klineData: STRICT_KLINE_CACHE
+              ? {
+                  directory: CACHE,
+                  source: STRICT_KLINE_SOURCE,
+                  priceBasis: "back-adjusted-from-prevClose",
+                  rawPriceBasis: "unadjusted-tradable-OHLC",
+                  volumeUnit: "shares",
+                  amountUnit: "CNY",
+                  deepValleyPriorHighSource: USE_LEGACY_PRIOR_HIGH ? "legacy-unlabelled-cache; scalar-calibrated to latest common TDX date" : null,
+                  fillPriceBasis: "adjusted-price-space (total-return proxy)",
+                }
+              : { directory: CACHE, source: "legacy-unlabelled-cache", priceBasis: "unknown" },
+            benchmarkData: benchmarkDataMeta,
+            deepValleyCapacity: Object.hasOwn(RUN_STRATEGIES, "deepValley")
+              ? { maxNewPerSession: DEEP_VALLEY_MAX_POSITIONS, maxOpenPositions: DEEP_VALLEY_MAX_OPEN }
+              : null,
           },
           trades: results,
         }),
@@ -3790,20 +3905,20 @@ async function main() {
       console.log(`\n逐笔明细已落盘 ${process.env.BT_DUMP}（bootstrap/复核用）`);
     }
     console.log("出场原因拆解：");
-    for (const key of Object.keys(STRATEGIES)) breakdown(results, key);
+    for (const key of Object.keys(RUN_STRATEGIES)) breakdown(results, key);
     console.log("");
     console.log(
       `入场撮合（口径 ${fillMode}）：跳空成交 ${fillStats.gap} 笔，开在止损下方不算 ${fillStats.belowStop} 笔，挂价没碰到 ${fillStats.missed} 笔`,
       ...Object.entries(fillStats.missByStyle ?? {})
         .sort((a, b) => b[1] - a[1])
-        .map(([k, v]) => `  未成交：${STRATEGIES[k]?.label ?? k} ${v} 笔`),
+        .map(([k, v]) => `  未成交：${RUN_STRATEGIES[k]?.label ?? k} ${v} 笔`),
     );
     // 费用 drag 对照（学 Vibe-Research 的 cost_compare）：同一套交易费用清零再跑一遍。
     // drag = 有费均值 − 免费均值；只看有费收益会把策略的实际盈利能力高估 drag 那么多。
     // BT_COSTCOMPARE=0 关掉（扫参等大批量跑时省一半时间）。
     if (process.env.BT_COSTCOMPARE !== "0") {
       const freeResults = runPass(stopOverride, 0);
-      const labels = Object.fromEntries(Object.entries(STRATEGIES).map(([k, d]) => [k, d.label]));
+      const labels = Object.fromEntries(Object.entries(RUN_STRATEGIES).map(([k, d]) => [k, d.label]));
       console.log("\n费用 drag 对照（同一套交易，费用清零重跑）：");
       console.log("策略            笔数   有费平均   免费平均      drag");
       console.log("-".repeat(56));

@@ -14,8 +14,8 @@
  *    Vibe 是纯服务端所以能用 sha256；赤轨要两头跑，就得用零依赖实现。
  *    哈希只用来做「同内容同 id」的去重和引用，**不是安全边界**——别拿它防篡改。
  *
- * 2. **adjustment 必填**。结算与收益回测一律用不复权（ADJUSTMENT_RULE：前复权等差口径扭曲历史价格与收益率）；qfq 只许用于技术指标，不许进收益计算。
- *    混用会让两个看起来一样的数其实不是一回事。所以每条证据都要写明自己是哪种口径。
+ * 2. **adjustment 必填**。原始价用于实际成交；连续企业行动调整价用于技术指标和明确声明的收益口径。
+ *    混用会让两个看起来一样的数其实不是一回事，所以每条证据都要写明来源与复权法。
  *
  * 3. **status 有 `insufficient` 这一档**：样本不够时输出 null + 说明，
  *    不许输出一个看着合理的数（对齐 pe-history.ts 的 MIN_POINTS 判据）。
@@ -24,7 +24,7 @@
  */
 
 /** 复权口径。none = 不复权（结算/收益回测唯一口径），qfq = 前复权（仅技术指标），hfq = 后复权。 */
-export type Adjustment = "none" | "qfq" | "hfq";
+export type Adjustment = "none" | "qfq" | "hfq" | "tdx-reference-adjusted";
 
 /** 一条原始数据。 */
 export type Evidence = {

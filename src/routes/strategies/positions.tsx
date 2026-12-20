@@ -30,7 +30,7 @@ import { MAX_RUNNING_PER_STYLE } from "@/lib/market/challenger";
 import { Term } from "@/components/term";
 import { DEFAULT_RULES, type EarlyRules } from "@/lib/market/rules";
 import { shanghaiDate } from "@/lib/market/session";
-import { getChallengerRobustness, getChallengerSamples, getChallengers, getGenomeView, getNavHistory, getServerJournal, getUniverse, getSignalCandidates, getSignalLogCodes, getSignalReviewed, getSignalTracking, getShortForms, getStrategyGates, type NavPoint, type SignalCandidate, type SignalReviewed, type SignalTrackItem, type SignalTrackSummary, type ShortFormsData } from "@/lib/market/quotes.functions";
+import { getChallengerRobustness, getChallengerSamples, getChallengers, getDeepValleyPaperView, getGenomeView, getNavHistory, getServerJournal, getUniverse, getSignalCandidates, getSignalLogCodes, getSignalReviewed, getSignalTracking, getShortForms, getStrategyGates, type NavPoint, type SignalCandidate, type SignalReviewed, type SignalTrackItem, type SignalTrackSummary, type ShortFormsData } from "@/lib/market/quotes.functions";
 import { reconcileDay, reconcileSummary, sixDigitCode, attributeBookOnlyAll, BOOK_ONLY_LABEL, type ReconcileDay, type ReconcileSignal, type BookOnlyReason } from "@/lib/market/daily-reconcile";
 import { SignalFollowBoard, type SignalBoardData } from "@/components/strategy/signal-board";
 import { LedgerBoard } from "@/components/strategy/ledger-board";
@@ -53,7 +53,7 @@ import { strategyNameOf, type VariantDef } from "@/lib/market/hub";
 
 export const Route = createFileRoute("/strategies/positions")({
   loader: async () => {
-    const [universe, journal, nav, chal, samples, robust, sigC, sigR, sigT, sigF, genome, gates] = await Promise.all([
+    const [universe, journal, nav, chal, samples, robust, sigC, sigR, sigT, sigF, genome, deepValleyPaper, gates] = await Promise.all([
       getUniverse({ data: { refresh: false } }).catch(() => null),
       getServerJournal(),
       // 净值史是收盘后记账进程沉淀的，读不到就当空的——页面显示空态而不是打不开。
@@ -68,6 +68,7 @@ export const Route = createFileRoute("/strategies/positions")({
       // 策略基因组：用来在策略跟踪页挂一个入口 + 候选数徽标，解决「融合策略找不着」。
       // 读不到就空数组——这里只显示计数，没有候选是正常状态，不顶替、不报错。
       getGenomeView().catch(() => ({ candidates: [] as import("@/lib/market/strategy-genome").GenomeCandidate[], strategyVerdicts: {} })),
+      getDeepValleyPaperView().catch(() => null),
       // 策略闸门停用记录——账本总览的状态登记簿要靠它判断母策略是否已淘汰。
       getStrategyGates().catch(() => ({ gates: {} as Record<string, import("@/lib/market/quotes.functions").StrategyGate> })),
     ]);
@@ -126,6 +127,7 @@ export const Route = createFileRoute("/strategies/positions")({
       // 策略基因组候选数：只给页头入口显示徽标用，不进任何买卖逻辑。
       genomeCount: genome.candidates.length,
       genomeCandidates: genome.candidates.map(({ id, name, status, paperStatus }) => ({ id, name, status, paperStatus })),
+      deepValleyPaper,
       // 闸门停用记录：给账本总览判「哪些已淘汰」。
       gates: gates.gates,
       // 「账本买了、/today 没提」的归因依据：当天 signals.jsonl 里出现过的代码。
@@ -682,7 +684,7 @@ function TodayReconcilePanel({
 }
 
 function Positions() {
-  const { universe, journal, nav, rules, date, chal, champions, samples, robust, industry, peRanks, signals, reconcile, genomeCount, genomeCandidates, signalLog, chalRule, gates } = Route.useLoaderData();
+  const { universe, journal, nav, rules, date, chal, champions, samples, robust, industry, peRanks, signals, reconcile, genomeCount, genomeCandidates, deepValleyPaper, signalLog, chalRule, gates } = Route.useLoaderData();
   const [ready, setReady] = useState(false);
   useEffect(() => {
     // rehydrate() 有时返回 void、有时返回 Promise，两种都当成「读完了」
@@ -894,9 +896,21 @@ function Positions() {
           </Panel>
         ) : null}
 
-        {genomeRows.length > 0 ? (
-          <Panel title="策略基因组 · 独立纸面试验" note={`${new Set(genomeRows.map((row) => row.strategyId)).size} 个版本 · 不计入正式模拟盘战绩`}>
+        {genomeRows.length > 0 || deepValleyPaper ? (
+          <Panel title="策略版本 · 独立纸面试验" note={`${new Set(genomeRows.map((row) => row.strategyId)).size} 个版本 · 不计入正式模拟盘战绩`}>
             <div className="space-y-1 px-3 py-2">
+              {deepValleyPaper ? (
+                <div className="mb-2 flex flex-wrap items-center gap-2 border-b border-line pb-2 text-xs">
+                  <Tag tone={deepValleyPaper.status === "qualified" ? "up" : deepValleyPaper.status === "rejected" ? "down" : "warn"}>
+                    深谷 MA5 v1 · {deepValleyPaper.status === "qualified" ? "纸面通过" : deepValleyPaper.status === "rejected" ? "纸面未通过" : "纸面验证中"}
+                  </Tag>
+                  <span className="text-muted">
+                    {deepValleyPaper.paperVerdict
+                      ? `${deepValleyPaper.paperVerdict.trades} 笔 / ${deepValleyPaper.paperVerdict.exitDays} 个平仓日 · ${deepValleyPaper.paperVerdict.reason}`
+                      : `开始于 ${deepValleyPaper.startedAt?.slice(0, 10) ?? "日期未知"}；样本不足，等待平仓数据`}
+                  </span>
+                </div>
+              ) : null}
               {genomeRows.map((row) => (
                 <div key={`${row.day}|${row.strategyId}|${row.id}|${row.exit ?? "open"}`} className="flex flex-wrap items-baseline gap-x-2 border-b border-line py-1.5 last:border-0 text-xs">
                   <span className={row.exit == null ? "text-brand" : "text-muted"}>{row.exit == null ? "纸面持有" : "纸面已平"}</span>

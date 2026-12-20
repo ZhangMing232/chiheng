@@ -25,7 +25,7 @@
 
 ## 动手之前
 
-- **动 `data/` 之前先备份**：`node scripts/snapshot-data.mjs`（约 8 秒，快照到 `~/chiheng-backup`，留 5 份）。
+- **动 `data/` 之前先备份**：`node scripts/snapshot-data.mjs`（约 8 秒，快照到 `~/chiheng-backup`，留 5 份）；外置盘项目可用 `CHIHENG_BACKUP_DIR=/Volumes/colorful/... node scripts/snapshot-data.mjs` 指定外置盘目录。
   每天 23:30 launchd（`com.chiheng.backup`）会自动跑一次，但手动改数据前别等它。
 - `data/ai-config.json` 含 apiKey（权限 600），**永远不进 git、不贴进对话**。
 - 改判决函数 / 改记账口径前，先读 `design/STRATEGY-GEN2.md` 和 `data/strategy-gates.json`，

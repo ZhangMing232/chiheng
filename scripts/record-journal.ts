@@ -76,6 +76,17 @@ import { runStrategyAILoop } from "../src/lib/market/strategy-ai.ts";
 import { readGenome, runGenomeLoop, writeGenome } from "../src/lib/market/strategy-genome.ts";
 import { MAX_OPEN_PER_GENOME, genomePaperCapacity, queueBacktestPassed, selectGenomePaperRows, startQueuedGenomeTrials } from "../src/lib/market/genome-paper.ts";
 import { applyGenomePaperVerdict, verdictFromTrades } from "../src/lib/market/genome-verdict.ts";
+import {
+  canOpenDeepValleyPaper,
+  deepValleyPaperCapacity,
+  DEEP_VALLEY_STRATEGY_ID,
+  DEEP_VALLEY_STRATEGY_NAME,
+  judgeDeepValleyPaper,
+  readDeepValleyPaperState,
+  startDeepValleyPaper,
+  writeDeepValleyPaperState,
+  type DeepValleyPaperState,
+} from "../src/lib/market/deep-valley-paper.ts";
 import { robustnessReport, writeRobustness } from "../src/lib/market/challenger-robust.ts";
 import { FACTORS } from "../src/lib/market/factors.ts";
 
@@ -105,7 +116,7 @@ type Trade = {
   exitKind?: "intraday" | "daily";
   /** 挑战者 id。缺省 = 冠军参数。归因和判决按这个字段把两边分开。 */
   variant?: string;
-  /** 基因组模拟策略的独立 id；不会进入母策略或挑战者的盈亏桶。 */
+  /** 独立纸面策略的版本 id；不会进入现役策略或挑战者的盈亏桶。 */
   strategyId?: string;
   strategyName?: string;
   parentStrategyId?: string;
@@ -841,7 +852,8 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
   const speak = userId === OWNER_ID;
   let days = book.days;
   let changed = false;
-  // 现役/挑战者沿用 style 过滤；基因组纸面仓以 strategyId 独立登记，不能在重读时被丢掉。
+  let deepValleyPaperToWrite: DeepValleyPaperState | null = null;
+  // 现役/挑战者沿用 style 过滤；独立纸面仓以 strategyId 登记，不能在重读时被丢掉。
   const tagged = days.map((day) => ({ ...day, trades: day.trades.filter((trade) => styleOf(trade) != null || Boolean(trade.strategyId)) }));
   if (tagged.some((day, index) => day.trades.length !== days[index].trades.length)) changed = true;
   days = tagged.filter((day) => day.trades.length > 0);
@@ -851,7 +863,7 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
   // 用它倒推「盘中是不是打到过买入价」会记下并不存在的成交（22:48 补记那种）。
   if (canBuy && universe && phase.date && !phase.sealed && universe.quotes.some((quote) => quote.amount > 0 && quote.turnover > 0)) {
     // 2026-12-18 修（要求2）：排重只按真实跟单账户的持仓。
-    // 基因组纸面单（strategyId）和前瞻观察腿写在同一个账本文件里，但属于独立研究账，
+    // 纸面试验单（strategyId）和前瞻观察腿写在同一个账本文件里，但属于独立研究账，
     // 不能因为纸面仓持有一只票就挡住现役策略/变体在同一只票建仓（两本账、独立统计）。
     const held = days.flatMap((day) => day.trades).filter(isFollowAccountTrade);
     const existing = days.find((day) => day.date === phase.date);
@@ -1120,7 +1132,9 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
       try {
         const genomeFile = await readGenome();
         const queued = queueBacktestPassed(genomeFile.list);
-        const trials = startQueuedGenomeTrials(queued, `${phase.date}T${clockNow()}:00+08:00`);
+        const deepValleyState = await readDeepValleyPaperState();
+        const reservedPaperFamilies = deepValleyState?.status === "running" ? 1 : 0;
+        const trials = startQueuedGenomeTrials(queued, `${phase.date}T${clockNow()}:00+08:00`, reservedPaperFamilies);
         for (const candidate of trials.filter((item) => item.status === "promoted" && item.paperStatus === "running")) {
           const candidateTrades = days.flatMap((day) => day.trades).filter((trade) => trade.strategyId === candidate.id);
           const openTrades = candidateTrades.filter((trade) => trade.exit == null);
@@ -1158,6 +1172,71 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
         }
       } catch (error) {
         console.error(`${time} 基因组模拟盘开仓失败（不影响正式模拟盘）:`, error);
+      }
+    }
+
+    // ── 深谷 MA5 v1：完全独立的纸面试验 ─────────────────────────
+    // 使用盘后生成、只对 phase.date 有效的限价计划。它不走 ACTIVE_STYLES、正式预算、
+    // 硬闸、跟单推送或正式净值；但交易结果保留 strategyId 以便单独判决。
+    if (userId === OWNER_ID) {
+      try {
+        const state = await readDeepValleyPaperState();
+        const signalPath = join(process.env.CHIHENG_DATA_DIR ?? "data", "deep-valley-signals.json");
+        const signalFile = JSON.parse(await readFile(signalPath, "utf8")) as {
+          status?: string;
+          validFor?: string | null;
+          signals?: { id: string; triggerPrice?: number; buy?: number; dropPct?: number; weeklyJ?: number; asOfDate?: string; validFor?: string }[];
+        };
+        const activeSignals =
+          canOpenDeepValleyPaper(state) &&
+          signalFile.status === "ready" &&
+          signalFile.validFor === phase.date
+            ? (signalFile.signals ?? []).filter((signal) => signal.validFor === phase.date && (signal.triggerPrice ?? signal.buy ?? 0) > 0)
+            : [];
+        const paperTrades = days.flatMap((day) => day.trades).filter((trade) => trade.strategyId === DEEP_VALLEY_STRATEGY_ID);
+        const openTrades = paperTrades.filter((trade) => trade.exit == null);
+        const openedToday = paperTrades.filter((trade) => days.find((day) => day.trades.includes(trade))?.date === phase.date).length;
+        const capacity = deepValleyPaperCapacity(openTrades.length, openedToday);
+        if (capacity > 0 && activeSignals.length > 0) {
+          const openIds = new Set(openTrades.map((trade) => trade.id));
+          const byId = new Map(universe.quotes.map((quote) => [quote.id, quote]));
+          const picks = activeSignals
+            .map((signal) => ({ signal, quote: byId.get(signal.id), triggerPrice: signal.triggerPrice ?? signal.buy ?? 0 }))
+            .filter(({ signal, quote, triggerPrice }) => {
+              if (!quote || openIds.has(signal.id) || quote.st || quote.price < 4 || quote.cap < 40) return false;
+              if (quote.amount < 3000 || quote.turnover <= 0 || quote.price > triggerPrice) return false;
+              if (limitTag(quote) === "涨停" || limitTag(quote) === "跌停") return false;
+              // 出场规则相对计划限价固定：止损 −30%、目标 +100%、持有 45 个交易日。
+              return quote.price > triggerPrice * 0.7;
+            })
+            .sort((a, b) => (b.signal.dropPct ?? 0) - (a.signal.dropPct ?? 0) || a.signal.id.localeCompare(b.signal.id))
+            .slice(0, capacity);
+          for (const { signal, quote, triggerPrice } of picks) {
+            if (!quote) continue;
+            const entry = Math.round(quote.price * 100) / 100;
+            const trade: Trade = {
+              id: quote.id,
+              code: quote.code,
+              name: quote.name,
+              entry,
+              stop: Math.round(triggerPrice * 0.7 * 100) / 100,
+              target: Math.round(triggerPrice * 2 * 100) / 100,
+              hold: 45,
+              exit: null,
+              exitDate: null,
+              strategyId: DEEP_VALLEY_STRATEGY_ID,
+              strategyName: DEEP_VALLEY_STRATEGY_NAME,
+              note: `盘后观察计划 ${signal.asOfDate ?? signalFile.validFor} → ${phase.date}；限价上限 ${triggerPrice.toFixed(2)}`,
+            };
+            additions.push(trade);
+            openIds.add(quote.id);
+            deepValleyPaperToWrite = startDeepValleyPaper(state, `${phase.date}T${clockNow()}:00+08:00`);
+            console.log(`bought-deep-valley-paper ${phase.date} ${trade.code} ${trade.name} ${entry.toFixed(2)}`);
+          }
+        }
+      } catch (error) {
+        // 纸面试验读写失败不能阻断现役模拟盘。
+        console.error(`${time} 深谷纸面开仓失败（不影响正式模拟盘）:`, error);
       }
     }
 
@@ -1378,6 +1457,37 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
     }
   }
 
+  // 深谷纸面样本按 strategyId 单独判决。达到门槛后停止该版本新开仓，已有仓位仍按
+  // 正常 T+1/止损/目标/45 日规则结算；判决只写独立状态文件，不进入正式策略闸。
+  if (userId === OWNER_ID && phase.sealed && phase.date && isTradingDay(phase.date)) {
+    try {
+      const deepTrades = days.flatMap((day) => day.trades
+        .filter((trade) => trade.strategyId === DEEP_VALLEY_STRATEGY_ID && trade.exit != null && trade.exitDate)
+        .map((trade) => ({ day, trade })));
+      if (deepTrades.length > 0) {
+        const state = deepValleyPaperToWrite ?? await readDeepValleyPaperState();
+        if (state && canOpenDeepValleyPaper(state)) {
+          const indexBars = (await kline("sh000300")).bars;
+          const byDate = new Map(indexBars.map((bar) => [bar.date.replace(/[^0-9]/g, "").slice(0, 8), bar.c]));
+          const samples = deepTrades.flatMap(({ day, trade }) => {
+            const entryIndex = byDate.get(day.date.replace(/-/g, ""));
+            const exitIndex = byDate.get(trade.exitDate!.replace(/-/g, ""));
+            const ret = netReturn(trade.entry, trade.exit!);
+            if (entryIndex == null || exitIndex == null || !(entryIndex > 0) || ret == null) return [];
+            const bench = benchReturn(entryIndex, exitIndex);
+            return bench == null ? [] : [{ ret, bench, exitDate: trade.exitDate! }];
+          });
+          if (samples.length > 0) {
+            const next = judgeDeepValleyPaper(state, samples, phase.date);
+            if (JSON.stringify(next) !== JSON.stringify(state)) deepValleyPaperToWrite = next;
+          }
+        }
+      }
+    } catch (error) {
+      console.error(`${time} 深谷纸面判决失败（不影响正式账本）:`, error);
+    }
+  }
+
   // ── 净值沉淀：每个收盘记一个点 ────────────────────────────
   // 设计稿主控台/策略追踪页的净值曲线从这里来。收盘后（sealed）记一次，
   // 同一天重跑覆盖旧点，不会重复。持仓用本轮拿到的现价；没拿到价的笔不进平均，
@@ -1500,6 +1610,13 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
   }
 
   if (changed) await writeUserBook(userId, { joinedAt: book.joinedAt, days, nextSettleAt }, { expectedVersion });
+  if (userId === OWNER_ID && deepValleyPaperToWrite) {
+    try {
+      await writeDeepValleyPaperState(deepValleyPaperToWrite);
+    } catch (error) {
+      console.error(`${time} 深谷纸面状态写入失败:`, error);
+    }
+  }
 
   // ── 跟单计划冻结/对账（独立观测链，失败不影响正式账本）──────────────
   // 计划以 executionDate 为唯一键，09:26 后第一次运行冻结；收盘再按同一

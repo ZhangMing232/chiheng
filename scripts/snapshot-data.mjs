@@ -19,6 +19,7 @@
  *    要带类型就写成 .ts 并用 --experimental-strip-types）。
  *
  * 用法：node scripts/snapshot-data.mjs
+ * 外置盘工作区可指定 CHIHENG_BACKUP_DIR；不指定时仍写 ~/chiheng-backup。
  */
 
 import { mkdir, readdir, rm, cp, stat } from "node:fs/promises";
@@ -28,7 +29,9 @@ import { homedir } from "node:os";
 const KEEP = 5;
 const ROOT = process.cwd();
 const SRC = join(ROOT, "data");
-const OUT_DIR = join(homedir(), "chiheng-backup");
+// CHIHENG_BACKUP_DIR lets an external-drive workspace keep the full snapshot
+// beside its project data without changing the machine-wide default.
+const OUT_DIR = process.env.CHIHENG_BACKUP_DIR?.trim() || join(homedir(), "chiheng-backup");
 
 function stamp() {
   const d = new Date();
