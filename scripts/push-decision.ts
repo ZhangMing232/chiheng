@@ -65,11 +65,13 @@ async function main() {
     }
   }
   lines.push("");
-  if (shortSignals.length) {
+  // 2026-12-20：relay（题材补涨/短线腿）已被白皮书 §3.4 封禁（追高 t<1、−3.71%），变体全 rejected。
+  // 不再展示短线买入建议；RELAY_ENABLED=1 可显式恢复（仅限未来新建独立策略版本）。
+  if (process.env.RELAY_ENABLED === "1" && shortSignals.length) {
     lines.push("【短线买什么】热门题材的补涨股（不追高连板）");
     for (const s of shortSignals) lines.push(`  · ${s.name}(${s.code}) 挂 ${s.buyPrice}`);
   } else {
-    lines.push("【短线买什么】今天没有短线信号（题材补涨腿没触发）");
+    lines.push("【短线买什么】题材补涨(relay)已封禁，不再提供短线买入建议");
   }
   lines.push("");
   if (longSignals.length) {

@@ -164,9 +164,15 @@ async function main() {
     console.log(`${label}：${rows.length} 条候选`);
   }
 
-  const shortRows = await themeLaggardSignals(quotes);
-  signals.push(...shortRows);
-  console.log(`热点·题材补涨（短线腿）：${shortRows.length} 条候选`);
+  // 2026-12-20：relay（题材补涨）家族已被白皮书 §3.4 封禁（追高 t<1、−3.71%），变体全 rejected。
+  // 默认不再生成它的候选；RELAY_ENABLED=1 可显式开启（仅限未来新建独立策略版本时）。
+  if (process.env.RELAY_ENABLED === "1") {
+    const shortRows = await themeLaggardSignals(quotes);
+    signals.push(...shortRows);
+    console.log(`热点·题材补涨（短线腿）：${shortRows.length} 条候选`);
+  } else {
+    console.log("热点·题材补涨：已封禁，不生成候选（RELAY_ENABLED=1 可显式开启）");
+  }
 
   await mkdir(`${DATA}/signals`, { recursive: true });
   await writeFile(

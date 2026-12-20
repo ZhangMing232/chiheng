@@ -24,6 +24,9 @@ import { auctionReviewPolicy, validateAuctionCandidates } from "./lib/auction-re
 
 const DATA = process.env.CHIHENG_DATA_DIR ?? "data";
 const pushStampPath = (day: string, leg: "long" | "short") => `${DATA}/signals/.auction-${leg}-${day}.stamp`;
+// 2026-12-20：relay（题材补涨）家族白皮书 §3.4 封禁，变体全 rejected。
+// 默认不推短线腿；RELAY_ENABLED=1 显式开启（仅限未来新建独立策略版本）。
+const RELAY_ENABLED = process.env.RELAY_ENABLED === "1";
 
 /**
  * 在跑的具体策略 ID（变体独立，2026-12-20）：从账本最近5日读，按母策略分组。
@@ -362,8 +365,12 @@ async function main() {
       console.log(sent ? "中长线腿推送已发送" : "中长线腿没推出去（看上一行的原因），审核结果已落盘不影响页面");
     }
 
-    // 短线腿：题材补涨「短线买入单」。行格式同中长线三要素，多带一句题材理由。
-    if (!shortPushSent) {
+    // 短线腿：题材补涨「短线买入单」。relay 已封禁 —— 默认不推，标记已处理避免 exitCode 反复重试。
+    if (!RELAY_ENABLED && !shortPushSent) {
+      shortPushSent = true; // 封禁期不算"漏推"，避免 scheduler 反复重试
+      console.log("短线腿（题材补涨）：relay 已封禁，跳过推送（RELAY_ENABLED=1 可显式开启）");
+    }
+    if (RELAY_ENABLED && !shortPushSent) {
       const fmt = (r: (typeof reviewed)[number], mark: string) =>
         `${mark} ${r.name} ${r.code}｜${r.reason.slice(0, 24)}｜${orderFieldsOf({ ...r, auctionPrice: r.auctionPrice, atrPct: atrMap.get(r.id) ?? null })} | 竞价${r.auctionPrice} ${gapText(r)}`;
       const heldS = shortRows.filter((r) => held.has(r.code));
