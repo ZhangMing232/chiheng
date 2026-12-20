@@ -322,6 +322,61 @@ export function bucketReturns(
   return buckets;
 }
 
+/**
+ * 受控解冻实验的“判决进度”展示口径（2026-12-20）。
+ *
+ * 只做展示，不改判决：样本仍按 bucketReturns(days, since) 分桶，对照仍统一用
+ * CHALLENGER_BENCHMARK_KEY 的同期桶。预登记冻结期内允许加监控/改推送文案，
+ * 所以把进度从“人翻账本”搬到日报里，但 promote/reject 仍只由 judgeChallenger 决定。
+ */
+export type VerdictProgressInput = {
+  days: Parameters<typeof bucketReturns>[0];
+  since: string;
+  /** 母策略只用来定位变体桶，不代表归属关系（变体是独立策略）。 */
+  style: string;
+  variant: string;
+  benchmarkKey?: string;
+  minTrades: number;
+};
+
+export type VerdictProgress = {
+  variant: string;
+  benchmarkKey: string;
+  closed: number;
+  minTrades: number;
+  remaining: number;
+  mean: number | null;
+  benchmarkMean: number | null;
+  /** 样本不足时也照算，但只标“预览”，绝不当正式判决。 */
+  previewT: number | null;
+};
+
+export function verdictProgressOf(input: VerdictProgressInput): VerdictProgress {
+  const benchmarkKey = input.benchmarkKey ?? CHALLENGER_BENCHMARK_KEY;
+  const buckets = bucketReturns(input.days, input.since);
+  const rets = buckets.get(`${input.style}:${input.variant}`) ?? [];
+  const benchmark = buckets.get(benchmarkKey) ?? [];
+  const safeMean = (xs: number[]) => (xs.length ? meanOf(xs) : null);
+  return {
+    variant: input.variant,
+    benchmarkKey,
+    closed: rets.length,
+    minTrades: input.minTrades,
+    remaining: Math.max(0, input.minTrades - rets.length),
+    mean: safeMean(rets),
+    benchmarkMean: safeMean(benchmark),
+    previewT: welchT(rets, benchmark),
+  };
+}
+
+/** 日报里的一行进度；措辞保持“数据/观察”，不给买卖动作。 */
+export function formatVerdictProgress(p: VerdictProgress): string {
+  const pct = (x: number | null) => (x == null ? "—" : `${x >= 0 ? "+" : ""}${(x * 100).toFixed(2)}%`);
+  const tail = p.remaining > 0 ? `差 ${p.remaining} 笔` : "已到判决门槛";
+  const t = p.previewT == null ? "—" : p.previewT.toFixed(2);
+  return `⚖ ${p.variant} 判决进度 ${p.closed}/${p.minTrades}（${tail}）｜已平均值 ${pct(p.mean)} vs ${p.benchmarkKey} ${pct(p.benchmarkMean)}｜预览 t=${t}（未正式判决，仅供参考）`;
+}
+
 export type ChallengerDecision =
   | { action: "promote"; reason: string }
   | { action: "reject"; reason: string }

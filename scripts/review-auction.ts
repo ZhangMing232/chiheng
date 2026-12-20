@@ -370,7 +370,6 @@ async function main() {
     pushSent = sent;
     if (sent) await markLegPushed(executionDay, "long");
     console.log(sent ? "买入单推送已发送（按策略分组）" : "买入单没推出去（看上一行的原因），审核结果已落盘不影响页面");
-  }
   } catch (e) {
     console.log(`PushPlus 推送失败: ${e instanceof Error ? e.message : String(e)}`);
     // 保留已成功腿的 stamp；下一轮只补失败的腿。

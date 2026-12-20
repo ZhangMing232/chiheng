@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { auctionReviewPolicy, validateAuctionCandidates } from "./auction-review-policy.mjs";
 
@@ -29,6 +30,16 @@ test("invalid candidate rows are rejected before the review loop dereferences th
   for (const signals of [[null], ["bad"], [{ id: "sh600000" }], [{ ...valid.signals[0], buyPrice: NaN }]]) {
     assert.throws(() => validateAuctionCandidates({ ...valid, signals }));
   }
+});
+
+test("review-auction.ts stays syntactically runnable (the 9:26 push script)", () => {
+  // 2026-12-20 推送合并时多留了一个 `}`，npm test / tsc 都抓不到（脚本不进 tsconfig），
+  // 只有真跑 eslint --check 才发现。竞价脚本挂掉=早上没有买入单，必须用测试钉住。
+  execFileSync(
+    process.execPath,
+    ["--experimental-strip-types", "--check", "scripts/review-auction.ts"],
+    { stdio: "pipe" },
+  );
 });
 
 test("review-auction only publishes reviewed and sends pushes inside the auction window", () => {

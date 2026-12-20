@@ -8,7 +8,7 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bucketReturns, CHALLENGER_RULE, isTradingChallenger, judgeChallenger, welchT, retireDeadFamilyChallengers } from "@/lib/market/challenger";
+import { bucketReturns, CHALLENGER_BENCHMARK_KEY, CHALLENGER_RULE, formatVerdictProgress, isTradingChallenger, judgeChallenger, verdictProgressOf, welchT, retireDeadFamilyChallengers } from "@/lib/market/challenger";
 
 /** 交替骨架：均值≈mean、样本标准差≈sd 的 n 笔收益。 */
 function makeRets(n: number, mean: number, sd: number): number[] {
@@ -197,4 +197,75 @@ test("2026-12-16：statusOfAction 是 action→status 的唯一映射（防两�
   assert.equal(statusOfAction("reject"), "rejected");
   assert.equal(statusOfAction("inconclusive"), "inconclusive");
   assert.equal(statusOfAction("none"), null);
+});
+
+// ── 2026-12-20：判决进度只展示，不改判决 ────────────────────────────
+
+test("verdictProgressOf：只数 since 后的样本，对照统一用 value:champion 同期", () => {
+  const days = [
+    {
+      date: "2026-11-01",
+      trades: [
+        { entry: 10, exit: 11, style: "rebound", variant: "rebound-hold12" }, // 解冻前，不计
+        { entry: 10, exit: 10.2, style: "value" },                          // 解冻前，不计
+      ],
+    },
+    {
+      date: "2026-11-20",
+      trades: [
+        { entry: 10, exit: 11.5, style: "rebound", variant: "rebound-hold12" },
+        { entry: 10, exit: 12, style: "rebound", variant: "rebound-hold12" },
+        { entry: 10, exit: 9.9, style: "value" },
+      ],
+    },
+    { date: "2026-11-21", trades: [{ entry: 10, exit: 10.5, style: "value" }] },
+  ];
+  const p = verdictProgressOf({
+    days: days as never,
+    since: "2026-11-17",
+    style: "rebound",
+    variant: "rebound-hold12",
+    minTrades: 12,
+  });
+  assert.equal(p.closed, 2, "只看解冻后已平仓的 2 笔");
+  assert.equal(p.remaining, 10);
+  assert.equal(p.benchmarkKey, CHALLENGER_BENCHMARK_KEY, "变体不跟母体比");
+  assert.ok(p.mean != null && p.mean > 0.1, `挑战者均值 ${p.mean}`);
+  assert.ok(p.benchmarkMean != null && p.benchmarkMean < p.mean, "同期冠军桶也对过");
+  assert.ok(p.previewT != null && p.previewT > 0, `预览 t=${p.previewT}`);
+});
+
+test("verdictProgressOf：没有样本时显示 0/N，不编均值也不算 t", () => {
+  const p = verdictProgressOf({
+    days: [{ date: "2026-11-20", trades: [] }] as never,
+    since: "2026-11-17",
+    style: "value",
+    variant: "value-stop12-t25",
+    minTrades: 12,
+  });
+  assert.equal(p.closed, 0);
+  assert.equal(p.remaining, 12);
+  assert.equal(p.mean, null);
+  assert.equal(p.benchmarkMean, null);
+  assert.equal(p.previewT, null);
+});
+
+test("formatVerdictProgress：只报进度和观察数字，不越过红线给买卖动作", () => {
+  const text = formatVerdictProgress({
+    variant: "rebound-hold12",
+    benchmarkKey: CHALLENGER_BENCHMARK_KEY,
+    closed: 9,
+    minTrades: 12,
+    remaining: 3,
+    mean: 0.1402,
+    benchmarkMean: -0.0056,
+    previewT: 3.64,
+  });
+  assert.match(text, /rebound-hold12 判决进度 9\/12/);
+  assert.match(text, /差 3 笔/);
+  assert.match(text, /\+14\.02%/);
+  assert.match(text, /value:champion -0\.56%/);
+  assert.match(text, /预览 t=3\.64/);
+  assert.match(text, /未正式判决/);
+  assert.doesNotMatch(text, /买入|卖出|建议/);
 });

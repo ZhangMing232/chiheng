@@ -11,9 +11,10 @@
  * 频率：收盘后（家用服务器 15:40 档拉起，和事件流采集同窗口）。
  */
 
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { shanghaiDate } from "@/lib/market/session";
+import { formatVerdictProgress, loadChallengerRule, verdictProgressOf } from "../src/lib/market/challenger.ts";
 
 const OWNER_ID = "dev-user";
 const VARIANTS = ["rebound-hold12", "trend-stop8"] as const;
@@ -25,6 +26,18 @@ async function resumeSince(): Promise<string> {
 
 async function main() {
   const since = await resumeSince();
+  const rule = await loadChallengerRule();
+  // 变体是独立策略：这里只从 challengers.json 取 style 用来定位判决桶，
+  // 不把 style 当归属，也不因母策略已淘汰就跳过自己的进度。
+  const styleByVariant = new Map<string, string>();
+  try {
+    const cfg = JSON.parse(await readFile(join(process.cwd(), "data", "challengers.json"), "utf8")) as {
+      list?: { id?: string; style?: string }[];
+    };
+    for (const c of cfg.list ?? []) {
+      if (typeof c.id === "string" && typeof c.style === "string") styleByVariant.set(c.id, c.style);
+    }
+  } catch { /* 没有配置就不猜归属，进度段留空 */ }
   const book = JSON.parse(await readFile(join(process.cwd(), "data", "books", `${OWNER_ID}.json`), "utf8")) as {
     days: { date: string; trades: { id: string; name: string; entry: number; exit?: number | null; exitDate?: string | null; variant?: string }[] }[];
   };
@@ -69,6 +82,21 @@ async function main() {
     }
   }
   if (totalOpen === 0) lines.push("【持仓】空仓");
+
+  // ── 第1.5段：判决进度（2026-12-20，预登记允许的“加监控/改文案”）────
+  // 数字口径与 record-journal 的正式判决完全同源：bucketReturns(since) + 统一基准桶。
+  // 这里只展示 x/N 与预览 t，不改判决规则、不触发 promote/reject。
+  for (const v of VARIANTS) {
+    const style = styleByVariant.get(v);
+    if (!style) continue;
+    lines.push(formatVerdictProgress(verdictProgressOf({
+      days: book.days as never,
+      since,
+      style,
+      variant: v,
+      minTrades: rule.minTrades,
+    })));
+  }
 
   // ── 第2段：今日候选（题材升温 + 低位企稳优先，其余折叠）──────────
   const candidates: string[] = [];
