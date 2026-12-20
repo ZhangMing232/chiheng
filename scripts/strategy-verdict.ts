@@ -30,6 +30,12 @@ type Dump = {
     startDate?: string;
     endDate?: string;
     survivorshipAware?: boolean;
+    survivorshipEnabled?: boolean;
+    survivorshipListRead?: boolean;
+    survivorshipListed?: number;
+    survivorshipAdded?: number;
+    survivorshipCovered?: number;
+    survivorshipReason?: string;
   };
 };
 
@@ -230,6 +236,13 @@ async function main() {
       lookback: out.lookback,
       universe: out.universe,
       survivorshipAware,
+      survivorship: {
+        enabled: dump.env?.survivorshipEnabled === true,
+        listRead: dump.env?.survivorshipListRead === true,
+        listed: Number(dump.env?.survivorshipListed ?? 0),
+        added: Number(dump.env?.survivorshipAdded ?? 0),
+        covered: Number(dump.env?.survivorshipCovered ?? 0),
+      },
       sensitivityGroups: { "value-stop10": ["value-stop8", "value-stop12"] },
     });
     await writeJsonAtomic(join(DATA, "evidence-report.json"), report);

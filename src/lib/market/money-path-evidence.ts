@@ -33,6 +33,7 @@ import {
   type WalkForwardResult,
 } from "./robustness.ts";
 import { readJsonFile } from "./json-file.ts";
+import { survivorshipStateOf, type SurvivorshipInput } from "./survivorship.ts";
 
 /** 回测 dump 里一条逐笔记录（只看这几个字段，别依赖别的）。 */
 export type EvidenceTrade = VerdictTrade;
@@ -77,6 +78,8 @@ export type EvidenceReport = {
   /** 已知且本次没有修掉的限制——必须跟数字一起展示，不许藏在脚注里。 */
   limitations: string[];
   survivorshipAware: boolean;
+  /** 校正做到哪一步：名单/追加/K 线覆盖都要和数字一起留痕。 */
+  survivorship: SurvivorshipInput & { reason: string };
   strategies: Record<string, StrategyEvidence>;
   /** 参数邻域敏感度（如 value-stop10 对 8%/12% 止损）。null = 邻点缺失，不编结论。 */
   sensitivity: Record<string, SensitivityResult<string> | null>;
@@ -125,16 +128,24 @@ export function buildEvidenceReport(
     lookback?: number;
     universe?: number;
     survivorshipAware?: boolean;
+    /** 回测本轮的完整校正明细；传了就以它为准，老调用只传 survivorshipAware 仍兼容。 */
+    survivorship?: SurvivorshipInput;
     sensitivityGroups?: Record<string, readonly string[]>;
   } = {},
 ): EvidenceReport {
-  const survivorshipAware = options.survivorshipAware === true;
+  const survivorshipInput: SurvivorshipInput = options.survivorship ?? {
+    enabled: options.survivorshipAware === true,
+    listRead: options.survivorshipAware === true,
+    listed: 0,
+    added: 0,
+    covered: 0,
+  };
+  const surv = survivorshipStateOf(survivorshipInput);
+  const survivorshipAware = surv.aware;
   const limitations = [
-    // 2026-12-18：第一条按「这一轮到底校没校正」说，不校正时才写「已退市的不在里面」。
-    // 之前无论校正与否都写「未校正」，和 survivorshipAware=true 自相矛盾。
-    survivorshipAware
-      ? "股票池已并入窗口内退市/消失的个股（scripts/fetch-delist-list.py 逐日快照差集）：幸存者偏差已校正。仍只覆盖 K 线缓存里有的退市票，名单窗口外的退市票不在内。"
-      : "股票池是「今天还在交易的股票」，已退市的不在里面：幸存者偏差未校正，所有数字偏乐观。",
+    // 2026-12-20：名单读到但退市票没 K 线覆盖时，surv 会把aware 拉回 false，
+    // 不许拿「名单读到了」冒充「偏差真的修了」。
+    surv.limitation,
     "总市值 100 亿门槛用的是今日快照，不是历史市值；PE/PB 用真实逐日序列，但历史流动性是成交量×收盘价折算。",
     "日度序列是「按天等权超额累加」，不是复利净值；夏普/回撤不能和复利口径直接比。",
     "walk-forward/bootstrap 用日度等权，clusterT/超额用逐笔等权；成交笔数在日子之间不均时两者可能不同向，必须并列看，不许拿一个替代另一个。",
@@ -214,7 +225,7 @@ export function buildEvidenceReport(
       robustBlockers.push(`DSR=${dsrResult.dsr.toFixed(2)} 未过 ${DSR_CONFIDENCE} 多重检验线`);
     }
 
-    const survivorshipBlocker = survivorshipAware ? [] : ["幸存者偏差未校正（股票池只含今日仍在交易的股票）"];
+    const survivorshipBlocker = surv.blocker ? [surv.blocker] : [];
     const blockers = [...robustBlockers, ...survivorshipBlocker];
     const paperCandidate = robustBlockers.length === 0;
     const actionable = paperCandidate && survivorshipAware;
@@ -273,6 +284,7 @@ export function buildEvidenceReport(
     universe: options.universe ?? 2646,
     limitations,
     survivorshipAware,
+    survivorship: { ...survivorshipInput, reason: surv.reason },
     strategies,
     sensitivity,
     counts: {

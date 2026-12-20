@@ -115,3 +115,17 @@ test("2026-12-18：survivorshipAware=true 时 limitations 不许再写「已退�
   const unaware = buildEvidenceReport({ good });
   assert.ok(unaware.limitations.some((l) => l.includes("幸存者偏差未校正")), "没校正就如实说没校正");
 });
+
+test("2026-12-20：名单读到但退市票 K 线覆盖为 0，证据报告不认作已校正", () => {
+  const good = series(40, 2, (d) => 0.005 + 0.001 * Math.sin(d));
+  const report = buildEvidenceReport(
+    { good },
+    { survivorship: { enabled: true, listRead: true, listed: 12, added: 12, covered: 0 } },
+  );
+  assert.equal(report.survivorshipAware, false, "读到名单不等于校正生效");
+  assert.equal(report.survivorship.reason.includes("覆盖为 0"), true);
+  assert.ok(report.limitations[0]!.includes("没有可用 K 线"));
+  assert.equal(report.strategies.good!.paperCandidate, true, "统计关本身仍然过了");
+  assert.equal(report.strategies.good!.actionable, false, "但幸存者偏差没生效校正就不能上真钱");
+  assert.ok(report.strategies.good!.blockers.some((b) => b.includes("校正未生效")));
+});

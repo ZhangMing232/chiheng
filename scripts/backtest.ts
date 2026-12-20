@@ -62,6 +62,7 @@ import {
 } from "@/lib/market/fill-model";
 import { exitFill } from "@/lib/market/journal-book";
 import { boardLimit } from "@/lib/market/model";
+import { survivorshipStateOf, type SurvivorshipInput } from "@/lib/market/survivorship";
 
 // 历史 PE/PB 日序列（baostock 抓取，data/backtest/pe-history/pe-<code>.json）。
 // value 变体用来做 PE<=18 / PB<=2 过滤 + 按 PE 锚定买卖价。这是真实逐日序列，
@@ -2386,11 +2387,13 @@ async function main() {
   // 名单由 scripts/fetch-delist-list.py 用 baostock 逐日快照差集算出（窗口起点在市、
   // 终点不在市的 A 股个股）。**默认关**：退市票的 K 线要单独回填，缺数据时开这个开关
   // 只会让 loadKlines 少抓几只（它们没缓存），所以「开没开」必须能在输出里看出来。
-  let survivorshipAdded = 0;
+  const survivorshipEnabled = process.env.BT_SURVIVORSHIP === "1";
+  /** 追加了哪些退市票——K 线加载完才能知道它们有没有真的进样本。 */
+  const survivorshipAddedIds: string[] = [];
+  let survivorshipListRead = false;
+  let survivorshipListed = 0;
   let survivorshipMissing = 0;
-  /** 这一轮是否真的做了幸存者校正（开关开 + 名单读到）。dump 与证据报告都读它。 */
-  let survivorshipAware = false;
-  if (process.env.BT_SURVIVORSHIP === "1") {
+  if (survivorshipEnabled) {
     try {
       const raw = JSON.parse(await readFile(`${CACHE}/../delist-list.json`, "utf8")) as {
         windowFrom?: string; windowTo?: string;
@@ -2398,15 +2401,16 @@ async function main() {
       };
       const delisted = (raw.delisted ?? []).map((r) => r.id).filter((id) => /^(sh|sz)\d{6}$/.test(id));
       const inSample = new Set(sample);
+      survivorshipListRead = true;
+      survivorshipListed = delisted.length;
       for (const id of delisted) {
         if (inSample.has(id)) continue;
         sample.push(id);
-        survivorshipAdded += 1;
+        survivorshipAddedIds.push(id);
       }
-      survivorshipAware = true;
       console.log(
-        `幸存者偏差校正已开启：窗口 ${raw.windowFrom ?? "?"} → ${raw.windowTo ?? "?"} 内消失 ${delisted.length} 只，` +
-          `追加 ${survivorshipAdded} 只到样本（它们需要 data/backtest/kline/<id>.json 有缓存，见 scripts/fetch-delist-list.py）\n`,
+        `幸存者名单已读到：窗口 ${raw.windowFrom ?? "?"} → ${raw.windowTo ?? "?"} 内消失 ${delisted.length} 只，` +
+          `追加 ${survivorshipAddedIds.length} 只；最终是否算校正生效，等 K 线覆盖确认\n`,
       );
     } catch (e) {
       console.error(
@@ -2418,8 +2422,8 @@ async function main() {
   }
   console.log(
     `股票池 ${ids.length} 只，抽样 ${sample.length} 只` +
-      `${survivorshipAdded > 0 ? `（含幸存者校正追加 ${survivorshipAdded} 只）` : ""}` +
-      `${process.env.BT_SURVIVORSHIP === "1" && survivorshipMissing ? "（幸存者校正未生效：缺名单）" : ""}\n`,
+      `${survivorshipAddedIds.length > 0 ? `（含幸存者校正追加 ${survivorshipAddedIds.length} 只）` : ""}` +
+      `${survivorshipEnabled && survivorshipMissing ? "（幸存者校正未生效：缺名单）" : ""}\n`,
   );
 
   // 指数先抓：一身三职——① 窗口脊（下面的 dates）② 缓存保鲜的尺子 ③ 基准。
@@ -2438,6 +2442,20 @@ async function main() {
 
   const klines = await loadKlines(sample, freshThrough);
   console.log(`取到日线 ${klines.size} 只\n`);
+
+  // 2026-12-20：名单读到 ≠ 校正生效。退市票没 K 线就会被 loadKlines 丢掉，
+  // 此时必须把 survivorshipAware 拉回 false，不能让证据报告误判 actionable。
+  const survivorshipCovered = survivorshipAddedIds.filter((id) => klines.has(id)).length;
+  const survivorshipInput: SurvivorshipInput = {
+    enabled: survivorshipEnabled,
+    listRead: survivorshipListRead,
+    listed: survivorshipListed,
+    added: survivorshipAddedIds.length,
+    covered: survivorshipCovered,
+  };
+  const survivorshipState = survivorshipStateOf(survivorshipInput);
+  const survivorshipAware = survivorshipState.aware;
+  if (survivorshipEnabled) console.log(`幸存者偏差校正：${survivorshipState.reason}\n`);
 
   // 线上 tradable 硬性要求总市值 40 亿以上，回测里没有市值字段（K 线不带），
   // 所以要单独抓一份存在本地。BT_CAP=<亿> 可以把样本按市值卡一遍，
@@ -3869,10 +3887,15 @@ async function main() {
             stop: process.env.BT_RSTOP ?? null,
             target: process.env.BT_RTARGET ?? null,
             experiment: process.env.BT_REBOUND_EXP === "1",
-            // 2026-12-18：这一轮样本有没有做幸存者偏差校正（BT_SURVIVORSHIP=1 且名单读到了）。
-            // 证据报告靠它决定 survivorshipAware——不许默认 true。
+            // 2026-12-20：校正生效 = 开关开 + 名单读到 + 退市票真的进了 K 线样本。
+            // 证据报告靠这整组字段决定 survivorshipAware——不许拿「名单读到」冒充「校正生效」。
             survivorshipAware: survivorshipAware,
-            survivorshipAdded,
+            survivorshipReason: survivorshipState.reason,
+            survivorshipEnabled,
+            survivorshipListRead,
+            survivorshipListed,
+            survivorshipAdded: survivorshipAddedIds.length,
+            survivorshipCovered,
             requestedStrategies: Object.keys(RUN_STRATEGIES),
             stockPoolSize: ids.length,
             requestedSample: SAMPLE,
@@ -3960,7 +3983,7 @@ async function main() {
     "\n注：单笔收益率等权累加，不是复利；" +
       (survivorshipAware
         ? "本轮已并入窗口内退市/消失的个股（BT_SURVIVORSHIP=1），幸存者偏差已校正。"
-        : "样本含幸存者偏差（只含今日仍在交易的股票），实际会差一些；开 BT_SURVIVORSHIP=1 可校正。"),
+        : `幸存者偏差未校正：${survivorshipState.reason}。`),
   );
 }
 
