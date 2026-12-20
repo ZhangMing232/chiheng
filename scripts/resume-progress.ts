@@ -33,176 +33,108 @@ async function main() {
   };
   const priceById = new Map(universeCache.payload.quotes.map((q) => [q.id, q]));
 
+  const today = shanghaiDate();
   const lines: string[] = [];
-  let anyPosition = false;
+
+  // ── 第1段：持仓（用户最关心，放最前）────────────────────────────
+  const openTrades: { name: string; entry: number; price: number | null; variant?: string }[] = [];
   for (const v of VARIANTS) {
-    // 解冻后的新样本：买入日 >= since
-    const newTrades = book.days
+    const trades = book.days
       .filter((d) => d.date >= since)
-      .flatMap((d) => d.trades.filter((t) => t.variant === v).map((t) => ({ ...t, buyDay: d.date })));
-    const closed = newTrades.filter((t) => t.exit != null);
-    const open = newTrades.filter((t) => t.exit == null);
-    const wins = closed.filter((t) => (t.exit! - t.entry) / t.entry > 0).length;
-    lines.push(`【${v}】新样本 ${newTrades.length}/12（已平 ${closed.length} · 胜 ${wins}）`);
-    for (const t of open) {
-      const q = priceById.get(t.id);
-      anyPosition = true;
-      if (q?.price) {
-        const pnl = ((q.price - t.entry) / t.entry) * 100;
-        lines.push(`  持仓 ${t.name} ${t.entry}→${q.price} (${pnl >= 0 ? "+" : ""}${pnl.toFixed(2)}%)`);
+      .flatMap((d) => d.trades.filter((t) => t.variant === v && t.exit == null).map((t) => ({ ...t })));
+    for (const t of trades) openTrades.push({ name: t.name, entry: t.entry, price: priceById.get(t.id)?.price ?? null, variant: v });
+  }
+  lines.push(`📅 ${today}`);
+  if (openTrades.length) {
+    lines.push(`【持仓 ${openTrades.length}】`);
+    let totalPnl = 0;
+    for (const t of openTrades) {
+      if (t.price) {
+        const pnl = (t.price - t.entry) / t.entry * 100;
+        totalPnl += pnl;
+        lines.push(`  ${t.name} ${t.entry}→${t.price} ${pnl >= 0 ? "+" : ""}${pnl.toFixed(1)}%`);
       } else {
-        lines.push(`  持仓 ${t.name} ${t.entry}（现价取不到）`);
+        lines.push(`  ${t.name} ${t.entry}（现价取不到）`);
       }
     }
-    for (const t of closed.slice(-3)) {
-      const ret = ((t.exit! - t.entry) / t.entry) * 100;
-      lines.push(`  已平 ${t.name} ${t.entry}→${t.exit} ${ret >= 0 ? "+" : ""}${ret.toFixed(2)}% (${t.exitDate})`);
-    }
+    if (openTrades.some((t) => t.price)) lines.push(`  合计浮盈亏 ${totalPnl >= 0 ? "+" : ""}${totalPnl.toFixed(1)}%`);
+  } else {
+    lines.push("【持仓】空仓");
   }
-  // 链路健康段（2026-11-18 加）：今天两变体各该尝试买 1 笔，没买到要写原因——
-  // 12 天判决期里任何一天静默断链都会少 1 个样本，堆积起来判决就不可信。
+
+  // ── 第2段：今日候选（题材升温 + 低位企稳优先，其余折叠）──────────
+  const candidates: string[] = [];
+  // 2a. 题材热度榜（用户实盘方法的核心维度）
   try {
-    const today = new Date().toLocaleDateString("sv-SE");
-    const log = await readFile(join(process.cwd(), "data", "serve.log"), "utf8").catch(() => "");
-    const todayLines = log.split("\n").filter((l) => l.startsWith(today));
-    const health: string[] = [];
-    for (const v of VARIANTS) {
-      const bought = todayLines.some((l) => l.includes(`bought-challenge ${OWNER_ID} ${today}`) && l.includes(v));
-      const skipped = todayLines.filter((l) => l.includes(`challenger-skip ${OWNER_ID} ${today} ${v}`)).map((l) => l.slice(l.indexOf(v) + v.length + 1, l.indexOf(v) + v.length + 61));
-      if (bought) health.push(`✓ ${v} 今日已建仓`);
-      else if (skipped.length) health.push(`⚠ ${v} 今日未建仓：${skipped[0]}`);
-      else if (new Date().getHours() < 15) health.push(`… ${v} 今日还没到买入窗口`);
-      else health.push(`⚠ ${v} 今日无建仓记录也无跳过日志——查名单是否为空`);
+    const th = JSON.parse(await readFile(join(process.cwd(), "data", "theme-heat.json"), "utf8")) as {
+      date?: string;
+      hot?: { name: string; limitUp: number; avg: number; leader?: { name: string; chg: number } }[];
+    };
+    if (th.hot?.length) {
+      const top = [...th.hot]
+        .filter((h) => !/涨停|跌停|昨日|连板|融资融券|深股通|沪股通|百元|高市净|高市盈|低市盈|大盘|小盘|风格|亏损|ST|次新|高换手|热股|标普|富时|MSCI/i.test(h.name))
+        .sort((a, b) => b.limitUp - a.limitUp || b.avg - a.avg)
+        .slice(0, 3);
+      if (top.length) {
+        lines.push("──────────────────");
+        lines.push(`🔥 题材升温（${th.date ?? today}）：`);
+        for (const h of top) lines.push(`  ${h.name} 涨停${h.limitUp}家 均${h.avg >= 0 ? "+" : ""}${h.avg.toFixed(1)}%${h.leader ? ` 龙头${h.leader.name}` : ""}`);
+      }
     }
-    lines.push("──────────────────");
-    lines.push("链路健康：");
-    for (const h of health) lines.push(`  ${h}`);
-  } catch {
-    // 健康段失败不影响主推送
-  }
-  // 每日赚钱研究名单（2026-11-17 用户要求）：按环境战绩排序的候选，数据研究非建议。
+  } catch { /* 没有题材数据不阻断 */ }
+
+  // 2b. 今日研究名单（按账本战绩排序，取前两个形状各3只）
   try {
     const cand = JSON.parse(await readFile(join(process.cwd(), "data", "daily-candidates.json"), "utf8")) as {
       picks?: Record<string, { 策略?: string; 历史战绩?: { n: number; win: number; avg: number } | null; 候选?: { name: string; 挂单?: number }[] }>;
     };
-    lines.push("──────────────────");
-    lines.push("今日研究名单（按账本战绩排序，非投资建议）：");
-    for (const [shape, info] of Object.entries(cand.picks ?? {})) {
-      const p = info.历史战绩;
-      // 策略名走「策略」字段：变体是独立策略，不能只显示母策略名（2026-12-11）。
-      const label = info.策略 ?? shape;
-      const names = (info.候选 ?? []).map((c) => `${c.name}(${c.挂单 ?? "?"})`).join("、");
-      lines.push(`  ${label}（n=${p?.n ?? "?"} 胜率${p?.win ?? "?"}% 均${p?.avg ?? "?"}%）：${names}`);
+    const shapes = Object.entries(cand.picks ?? {})
+      .filter(([_, info]) => (info.候选 ?? []).length > 0)
+      .sort((a, b) => (b[1].历史战绩?.n ?? 0) - (a[1].历史战绩?.n ?? 0))
+      .slice(0, 2);
+    if (shapes.length) {
+      lines.push("──────────────────");
+      lines.push("📋 今日候选（研究名单，非建议）：");
+      for (const [shape, info] of shapes) {
+        const p = info.历史战绩;
+        const label = info.策略 ?? shape;
+        const names = (info.候选 ?? []).slice(0, 3).map((c) => `${c.name}(${c.挂单 ?? "?"})`).join("、");
+        lines.push(`  ${label}${p ? ` 战绩${p.n}笔/胜${p.win}%` : ""}：${names}`);
+      }
     }
-  } catch {
-    // 名单生成失败不阻断主推送
-  }
-  // 环境→策略（2026-11-28 统一走决策引擎）：不再宣传已被证伪的「温度计+12.26pp」和已废弃的打板。
+  } catch { /* 名单缺失不阻断 */ }
+
+  // ── 第3段：一句话状态（大盘 + 链路异常才说）────────────────────
   try {
     const idxCloses = JSON.parse(await readFile(join(process.cwd(), "data", "index-closes.json"), "utf8")) as { date: string; close: number }[];
     const { todayRegime } = await import("../src/lib/market/regime-thermometer.ts");
-    const { routeStrategy } = await import("../src/lib/market/strategy-router.ts");
-    const { readHorizonPref } = await import("../src/lib/market/horizon-pref.ts");
-    const dsig = JSON.parse(await readFile(join(process.cwd(), "data", "daily-signal.json"), "utf8").catch(() => "{}")) as { passed?: { name: string; t: number; meanPct: number; n: number }[] };
     const t = todayRegime(idxCloses);
     if (t) {
-      const mode = routeStrategy({
-        regime: (t.regime === "进攻" || t.regime === "观察" || t.regime === "空仓" ? t.regime : null) as "进攻" | "观察" | "空仓" | null,
-        signals: dsig.passed ?? [],
-        horizon: readHorizonPref(),
-      });
       lines.push("──────────────────");
-      lines.push(`🌡 大盘 ${t.date}：${t.regime}（沪深300 ${t.close}，MA20 ${t.ma20.toFixed(0)}）`);
-      lines.push(`📌 ${mode.title}：${mode.action}`);
-      // 刷新 index-closes（用最新数据，明天回测也用）
+      lines.push(`🌡 ${t.date} ${t.regime}（沪深300 ${t.close}）`);
       await writeFile(join(process.cwd(), "data", "index-closes.json"), JSON.stringify(idxCloses));
     }
-  } catch {
-    // 温度计失败不阻断主推送
-  }
-  // 主线抄底（2026-11-18）：回测160笔+0.47%/笔胜率55.6%，进攻信号。
+  } catch { /* 温度计失败不阻断 */ }
+  // 链路健康：只有在"该买没买且没日志"时才提醒，正常不占篇幅
   try {
-    const md = JSON.parse(await readFile(join(process.cwd(), "data", "mainline-dip.json"), "utf8")) as {
-      matched?: number; rows?: { name: string; chg: number; volRatio: number | null; themes: string[] }[];
-      backtest?: { avgPct: number; winRate: number };
-    };
-    if (md.rows?.length) {
-      lines.push("──────────────────");
-      lines.push(`主线抄底候选（${md.matched} 只，回测 +${md.backtest?.avgPct}%/笔 胜率 ${md.backtest?.winRate}%，次日开盘买/再次日卖）：`);
-      for (const r of md.rows.slice(0, 5)) {
-        lines.push(`  ${r.name} 今日${r.chg.toFixed(1)}% 量比${r.volRatio ?? "?"}｜${(r.themes ?? []).slice(0,2).join("、")}`);
-      }
-      lines.push("（进攻信号未实盘验证，单笔≤20%仓位，一字跌停不追）");
+    const log = await readFile(join(process.cwd(), "data", "serve.log"), "utf8").catch(() => "");
+    const todayLines = log.split("\n").filter((l) => l.startsWith(today));
+    const problems: string[] = [];
+    for (const v of VARIANTS) {
+      const bought = todayLines.some((l) => l.includes(`bought-challenge ${OWNER_ID} ${today}`) && l.includes(v));
+      const skipped = todayLines.some((l) => l.includes(`challenger-skip ${OWNER_ID} ${today} ${v}`));
+      if (!bought && !skipped && new Date().getHours() >= 15) problems.push(v);
     }
-  } catch {
-    // 没扫就没这段
-  }
-  // 游资追踪名单（2026-11-18）：龙虎榜游资大额净买，回测次日超额 +0.975pp。
-  try {
-    const ss = JSON.parse(await readFile(join(process.cwd(), "data", "seat-signals.json"), "utf8")) as {
-      seatDate?: string;
-      matched?: number;
-      rows?: { name: string; price: number | null; hotNetWan: number; chg: number | null }[];
-      backtest?: { nextDayEdgePp: number; nextDayWinRate: number };
-    };
-    if (ss.rows?.length) {
-      lines.push("──────────────────");
-      lines.push(`游资追踪 ${ss.seatDate}（${ss.matched} 只，回测次日超额 +${ss.backtest?.nextDayEdgePp}pp/胜率 ${ss.backtest?.nextDayWinRate}%，只做次日）：`);
-      for (const r of ss.rows.slice(0, 6)) {
-        lines.push(`  ${r.name} ${r.price ?? "?"}｜游资净买 ${(r.hotNetWan / 10000).toFixed(2)}亿`);
-      }
-      lines.push("（观察名单，未经判决转正，不建仓）");
-    }
-  } catch {
-    // 没扫就没这段
-  }
-  // 启动前兆观察名单（2026-11-18）：资金+量能+位置+题材 四条件，未验证。
-  try {
-    const es = JSON.parse(await readFile(join(process.cwd(), "data", "early-signals.json"), "utf8")) as {
-      matched?: number;
-      rows?: { name: string; code: string; price: number; why: string }[];
-    };
-    if (es.rows?.length) {
-      lines.push("──────────────────");
-      lines.push(`启动前兆观察（${es.matched} 只命中，前 5，⚠未经回测验证非建议）：`);
-      for (const r of es.rows.slice(0, 5)) lines.push(`  ${r.name} ${r.price}｜${r.why}`);
-    }
-  } catch {
-    // 没扫就没这段
-  }
-  // 深谷纸面观察计划：只展示下一交易日有效的触发阈值；历史回测仍待修正口径后重判。
-  try {
-    const dataDir = process.env.CHIHENG_DATA_DIR ?? join(process.cwd(), "data");
-    const dv = JSON.parse(await readFile(join(dataDir, "deep-valley-signals.json"), "utf8")) as {
-      tradingDay?: string;
-      validFor?: string | null;
-      status?: string;
-      count?: number;
-      signals?: { id: string; buy: number; triggerPrice?: number; dropPct: number; weeklyJ: number; stableDate?: string }[];
-    };
-    if (dv.status === "ready" && dv.tradingDay === shanghaiDate() && dv.validFor && (dv.signals?.length ?? 0) > 0) {
-      lines.push("──────────────────");
-      lines.push(`🌋 深谷纸面观察计划：仅 ${dv.validFor} 有效（${dv.count ?? dv.signals!.length} 只，待验证）：`);
-      for (const s of dv.signals!.slice(0, 8)) {
-        const trigger = s.triggerPrice ?? s.buy;
-        lines.push(`  ${s.id} 观察阈值 ≤${trigger.toFixed(2)}｜深跌${s.dropPct}% 周线J${s.weeklyJ}${s.stableDate ? `（周线确认 ${s.stableDate}）` : ""}`);
-      }
-      if (dv.signals!.length > 8) lines.push(`  …等 ${dv.signals!.length} 只，详见 data/deep-valley-signals.json`);
-      lines.push("仅用于独立纸面验证，不构成买卖建议。");
-    }
-  } catch {
-    // 深谷名单没生成就没这段
-  }
-  lines.push("──────────────────");
-  lines.push(`D-RESUME 预登记实验（design/RESUME-DOWN-SHAPES）：攒满 12 笔/变体走 Welch 判决。`);
-  lines.push("本推送是实验进度，不是买入建议。");
+    if (problems.length) lines.push(`⚠ ${problems.join("、")} 今日无建仓/跳过日志，查名单`);
+  } catch { /* 健康段失败不阻断 */ }
 
+  const title = `赤轨日报 ${today}${openTrades.length ? ` · 持仓${openTrades.length}` : " · 空仓"}`;
+  if (process.env.DRY_RUN === "1") {
+    console.log(`【预览】${title}\n${lines.join("\n")}`);
+    return;
+  }
   const { sendPushPlus } = await import("@/lib/market/push");
-  const sent = await sendPushPlus(
-    `解冻实验进度 ${since} 起${anyPosition ? " · 有持仓" : ""}`,
-    lines.join("\n"),
-    "txt",
-  );
+  const sent = await sendPushPlus(title, lines.join("\n"), "txt");
   console.log(sent ? `[resume-progress] 已推送` : "[resume-progress] 推送未发出");
 }
 
