@@ -307,6 +307,8 @@ export function buildFollowPlan(input: {
   const usedCapital = enabled ? openPositions * budget.perTrade : 0;
 
   const orders: FollowPlanOrder[] = [];
+  let riskUsed = 0;
+  const totalRiskCap = budget?.maxTotalRisk ?? null;
   for (const signal of signals) {
     const missing = missingExecutionRequirements(signal);
     const sizing = missing.length > 0
@@ -327,9 +329,25 @@ export function buildFollowPlan(input: {
           remainingCapital,
         });
     // 即使上面的字段检查以后被改动，也不允许“亏损未知”的订单占预算并显示为可跟。
-    const safeSizing = sizing.allowed && sizing.maxLoss == null
+    let safeSizing = sizing.allowed && sizing.maxLoss == null
       ? { ...sizing, shares: 0, amount: 0, targetProfit: null, allowed: false, blockReason: "风险未知：最大亏损无法计算" }
       : sizing;
+    // 总风险闸：按分数顺序累加本方案新增订单的最大亏损；超限就拦掉后续订单，不占名额和资金。
+    if (safeSizing.allowed && totalRiskCap != null) {
+      const risk = safeSizing.maxLoss ?? 0;
+      if (riskUsed + risk > totalRiskCap) {
+        safeSizing = {
+          ...safeSizing,
+          shares: 0,
+          amount: 0,
+          targetProfit: null,
+          allowed: false,
+          blockReason: `总风险上限 ¥${totalRiskCap}：本单最大亏损 ¥${round2(risk)} 会使本方案合计 ¥${round2(riskUsed + risk)} 超限，不占预算`,
+        };
+      } else {
+        riskUsed += risk;
+      }
+    }
     if (safeSizing.allowed && budget) {
       // 滚动扣减：后面的信号看到的是扣掉前面已分配后的剩余名额与资金（额度是池子，不是每笔独立上限）。
       slotsLeft = slotsLeft == null ? null : slotsLeft - 1;
@@ -352,6 +370,9 @@ export function buildFollowPlan(input: {
     rules.push(
       `账户预算：总资金 ¥${budget.totalCapital} · 单笔上限 ¥${budget.perTrade} · 最多同时持有 ${budget.maxOpenPositions} 只`,
     );
+    if (budget.maxTotalRisk != null) {
+      rules.push(`总风险闸：本方案新增订单最大亏损合计不超过 ¥${budget.maxTotalRisk}；超出则后续信号拦截，只出不进`);
+    }
   }
   rules.push("触发条件：09:25 集合竞价出清后审核通过（verdict=ok）→ 09:30 前按竞价价挂限价单；没触发不买、不追高");
   rules.push("止损/目标/持有期必须齐全且有效，否则该单拦截、不占预算；盘中触及止损或目标按计划价卖出，到期按收盘价结算");
@@ -373,7 +394,7 @@ export function buildFollowPlan(input: {
   } else if (budget.startedAt) {
     notes.push(`跟单口径从 ${budget.startedAt} 起算：此前建仓的纸面持仓不计入预算占用。`);
   }
-  if (blockedCount > 0) notes.push(`有 ${blockedCount} 只信号因预算/仓位限制被拦下，未计入合计。`);
+  if (blockedCount > 0) notes.push(`有 ${blockedCount} 只信号因预算/仓位/总风险限制被拦下，未计入合计。`);
   if (signals.length === 0) notes.push("今天没有通过 09:26 竞价审核的可跟单信号（verdict=ok）。");
 
   return {

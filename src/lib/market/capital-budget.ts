@@ -28,6 +28,12 @@ export type CapitalBudget = {
    * 缺省 = 全部未结持仓都计入（向后兼容任务书 009 的行为）。
    */
   startedAt?: string;
+  /**
+   * 可选：当日方案「新增可执行订单」的合计最大亏损上限（元）。
+   * 只管本方案新开的单，不倒推已持仓的浮动风险；超限时后续信号被拦截。
+   * 缺省 = 不启用这道闸，行为与旧版一致。
+   */
+  maxTotalRisk?: number;
 };
 
 /** 预算状态（给推送/无新仓说明展示，也给预算闸判断）。 */
@@ -63,11 +69,14 @@ export async function readCapitalBudget(dataDir?: string): Promise<CapitalBudget
     if (!Number.isFinite(per) || per <= 0) return null;
     if (!Number.isFinite(max) || max < 1) return null;
     const startedAt = isCalendarDate(raw.startedAt) ? raw.startedAt : undefined;
+    const riskRaw = raw.maxTotalRisk === undefined ? undefined : Number(raw.maxTotalRisk);
+    const maxTotalRisk = riskRaw != null && Number.isFinite(riskRaw) && riskRaw > 0 ? riskRaw : undefined;
     return {
       totalCapital: total,
       perTrade: per,
       maxOpenPositions: Math.floor(max),
       ...(startedAt ? { startedAt } : {}),
+      ...(maxTotalRisk != null ? { maxTotalRisk } : {}),
     };
   } catch {
     return null; // ENOENT 或坏文件 = 样本工厂模式

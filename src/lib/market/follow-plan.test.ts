@@ -221,3 +221,31 @@ test("toFollowSignals：只留审核通过的中长线腿，按分数降序，�
   assert.equal(signals[1]!.code, "600001");
   assert.equal(signals[1]!.entry, 10, "无竞价价退回挂单价");
 });
+
+test("buildFollowPlan：maxTotalRisk 硬闸累加新增订单最大亏损，超限拦截且不占预算", () => {
+  const budget: CapitalBudget = { ...B, maxTotalRisk: 2500 };
+  const plan = buildFollowPlan({
+    date: "2026-12-20",
+    budget,
+    openPositions: 0,
+    signals: [
+      sig({ code: "A", entry: 10, stop: 9 }),
+      sig({ code: "B", entry: 10, stop: 9.5 }),
+      sig({ code: "C", entry: 10, stop: 9.9 }),
+    ],
+  });
+  const a = plan.orders[0]!;
+  const b = plan.orders[1]!;
+  const c = plan.orders[2]!;
+  assert.equal(a.allowed, true);
+  assert.equal(a.maxLoss, 2000);
+  assert.equal(b.allowed, false, "2000+1000 超过 2500，第二单被拦");
+  assert.match(b.blockReason!, /总风险上限 ¥2500/);
+  assert.equal(b.shares, 0);
+  assert.equal(c.allowed, true, "被拦的单不占名额与资金，第三单仍可进");
+  assert.equal(c.maxLoss, 200);
+  assert.equal(plan.totalMaxLoss, 2200);
+  assert.equal(plan.executableCount, 2);
+  assert.ok(plan.rules.some((r) => r.includes("总风险闸")));
+  assert.ok(plan.notes.some((n) => n.includes("总风险限制")));
+});

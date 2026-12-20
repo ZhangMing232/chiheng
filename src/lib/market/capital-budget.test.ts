@@ -120,3 +120,30 @@ test("2026-12-16：startedAt 可选——合法日期才生效，缺省不影响
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("maxTotalRisk：可选总风险上限合法才生效，非法忽略且不影响预算本体", async () => {
+  const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "chiheng-budget-risk-"));
+  try {
+    writeFileSync(
+      join(dir, "capital-budget.json"),
+      JSON.stringify({ totalCapital: 100000, perTrade: 20000, maxOpenPositions: 5, maxTotalRisk: 3000 }),
+      "utf8",
+    );
+    const ok = await readCapitalBudget(dir);
+    assert.equal(ok?.maxTotalRisk, 3000);
+
+    writeFileSync(
+      join(dir, "capital-budget.json"),
+      JSON.stringify({ totalCapital: 100000, perTrade: 20000, maxOpenPositions: 5, maxTotalRisk: 0 }),
+      "utf8",
+    );
+    const bad = await readCapitalBudget(dir);
+    assert.equal(bad?.maxTotalRisk, undefined, "非法上限忽略，不把整个预算关掉");
+    assert.equal(bad?.totalCapital, 100000);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
