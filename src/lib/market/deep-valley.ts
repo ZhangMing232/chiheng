@@ -328,3 +328,18 @@ export function deepValleyV3PlanForNextSession(
   return sameDay.reduce((a, b) => (a.stableDate >= b.stableDate ? a : b));
 }
 
+/**
+ * H4 成交判定（执行器用）：信号 validFor 那天该股必须真实有 K 线且最低价 ≤ 限价才算成交。
+ * **停牌（validFor 无 bar）＝没成交＝作废**，不顺延到复牌日（预登记：「t+1 没成交即作废」）。
+ * 只读执行日 OHLC；返回成交价（限价，低开不追价的简单口径由调用方决定——本函数只判"是否触及"）。
+ */
+export function deepValleyReclaimFilled(
+  input: readonly Bar[],
+  signal: DeepValleySignal,
+): { filled: true; triggerPrice: number } | { filled: false; reason: "no-bar-suspended" | "not-touched" } {
+  const bar = input.find((row) => row.date.slice(0, 10) === signal.validFor);
+  if (!bar) return { filled: false, reason: "no-bar-suspended" };
+  if (!(bar.l > 0) || bar.l > signal.triggerPrice) return { filled: false, reason: "not-touched" };
+  return { filled: true, triggerPrice: signal.triggerPrice };
+}
+

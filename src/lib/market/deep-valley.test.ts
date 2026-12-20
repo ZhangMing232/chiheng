@@ -212,3 +212,23 @@ test("H4：盘后计划只在最新收盘就是确认日、且 validFor 匹配�
   // 完整实现返回数组
   assert.ok(Array.isArray(buildDeepValleyV3ReclaimSignals(upto, options)));
 });
+
+test("H4 成交判定：validFor 当天无 bar（停牌）＝没成交作废，不顺延到复牌日", async () => {
+  const { deepValleyReclaimFilled } = await import("./deep-valley.ts");
+  const bars = barsFrom([10, 10, 10, 10, 10, 9, 11, 12, 13]);
+  const setups = [{ stableDate: bars[4]!.date, dropPct: 70, weeklyJ: 20 }];
+  const sig = deepValleyReclaimConfirmations(bars, setups)[0]!;
+  // 正常：validFor 有 bar 且最低价 ≤ 限价 → 成交
+  const ok = bars.map((b) => (b.date === sig.validFor ? { ...b, l: sig.triggerPrice - 0.01 } : b));
+  assert.equal(deepValleyReclaimFilled(ok, sig).filled, true);
+  // 停牌：删掉 validFor 那根 bar → 作废（不是顺延到下一根）
+  const suspended = bars.filter((b) => b.date !== sig.validFor);
+  const r = deepValleyReclaimFilled(suspended, sig);
+  assert.equal(r.filled, false);
+  assert.equal(r.filled === false ? r.reason : "", "no-bar-suspended");
+  // 没触及限价 → 作废
+  const miss = bars.map((b) => (b.date === sig.validFor ? { ...b, l: sig.triggerPrice + 1 } : b));
+  const r2 = deepValleyReclaimFilled(miss, sig);
+  assert.equal(r2.filled, false);
+  assert.equal(r2.filled === false ? r2.reason : "", "not-touched");
+});
