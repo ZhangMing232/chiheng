@@ -55,6 +55,38 @@ if (!changed && !DRY) {
   process.exit(0);
 }
 
+// 具体策略名：从 daily-candidates.json 的 names（id→中文名）反查，
+// 把 reviewed 的中文显示名映射回具体策略 id；一个母策略有多个变体在跑时全部列出。
+let idToName: Record<string, string> = {};
+let runningIds: string[] = [];
+try {
+  const dc = JSON.parse(readFileSync(join(DATA, "daily-candidates.json"), "utf8")) as { names?: Record<string, string> };
+  idToName = dc.names ?? {};
+} catch { /* 映射缺失退化成中文名 */ }
+try {
+  const book = JSON.parse(readFileSync(join(DATA, "books", "dev-user.json"), "utf8")) as {
+    days: { date: string; trades: { strategyId?: string; variant?: string; style?: string }[] }[];
+  };
+  const sorted = [...book.days].sort((a, b) => a.date.localeCompare(b.date));
+  const recent = new Set(sorted.slice(-5).map((d) => d.date));
+  const ids = new Set<string>();
+  for (const d of sorted) {
+    if (!recent.has(d.date)) continue;
+    for (const t of d.trades) { const id = t.strategyId || t.variant || t.style; if (id) ids.add(id); }
+  }
+  runningIds = [...ids];
+} catch { /* 账本缺失不阻断 */ }
+
+// reviewed 的中文显示名 → 母策略 id（generate-signals 里写死的中文名）
+const CN_ALIAS: Record<string, string> = { 绝望底仓: "despair", "热点·题材补涨": "relay", 低估值: "value" };
+function strategyLabel(cnName: string): string {
+  const baseId = CN_ALIAS[cnName] ?? cnName;
+  // 母策略 id 前缀：value-stop10 / despair-hold90 等都归属母策略 baseId
+  const ids = runningIds.filter((id) => id === baseId || id.startsWith(`${baseId}-`) || CN_ALIAS[id] === baseId);
+  if (!ids.length) return `${baseId}(${cnName})`;
+  return ids.map((id) => `${id}(${idToName[id] ?? cnName})`).join("、");
+}
+
 const lines: string[] = [`【策略选股 · ${rv.date}】`];
 const byStrategy = new Map<string, Signal[]>();
 for (const s of signals) {
@@ -62,7 +94,10 @@ for (const s of signals) {
   byStrategy.get(s.strategy)!.push(s);
 }
 for (const [strategy, list] of byStrategy) {
-  lines.push(`${strategy}（${list.length}只）：`);
+  const label = strategyLabel(strategy);
+  // label 可能含多个变体（value-stop10、value-stop8、value），太长时只显示母策略 + 变体数
+  const shortened = label.length > 40 ? `${label.split("、")[0]!.split("(")[0]} 等${label.split("、").length}个变体` : label;
+  lines.push(`${shortened}（${list.length}只）：`);
   for (const s of list.slice(0, 5)) lines.push(fmt(s));
   if (list.length > 5) lines.push(`  …等 ${list.length} 只`);
 }

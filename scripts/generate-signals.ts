@@ -30,6 +30,8 @@ type Signal = {
   code: string;
   name: string;
   strategy: string;
+  /** 具体策略 id（value/despair/theme-laggard），推送显示用，区别于中文显示名。 */
+  strategyId?: string;
   buyPrice: number;
   score: number;
   reason: string;
@@ -49,7 +51,8 @@ type Signal = {
 // 阈值全部沿用登记值（预登记纪律），只做两件产品化的事：每个题材最多 2 只防刷屏、
 // 总量 10。判决本身是「补涨 +0.06% 无优势」——这腿是浪里名单，小仓试错。
 type ConceptsFile = { boards: { code: string; name: string; members: string[] }[] };
-const TAG_BOARD = /(热股|高换手|高振幅|多板|涨停|跌停|首亏|预增|预亏|重仓|减仓|增仓|融资|股通|QFII|亏损|题材股|破净|高价|低价|百元|次新|AH|同股)/;
+// 剔「统计标签板」和「宽泛地域/行业大板」——茅台归入「西部大开发」这类大板不是题材补涨标的。
+const TAG_BOARD = /(热股|高换手|高振幅|多板|涨停|跌停|首亏|预增|预亏|重仓|减仓|增仓|融资|股通|QFII|亏损|超跌|题材股|破净|高价|低价|百元|次新|AH|同股|大开发|经济带|自贸|地区|省份|概念股|一带一路|长三角|珠三角|京津冀|粤港澳|成渝|东北|中部崛起|特区|城市|新区)/;
 
 async function themeLaggardSignals(quotes: Quote[]): Promise<Signal[]> {
   let concepts: ConceptsFile;
