@@ -49,6 +49,7 @@ export const Route = createFileRoute("/factors/buckets")({
 function FactorBucketsPage() {
   const { runs } = Route.useLoaderData();
   const rows = useMemo(() => factorRows(runs.batch?.rows ?? []), [runs.batch]);
+  const bucketCount = runs.batch?.buckets ?? 5;
 
   return (
     <Frame wide aside="因子发掘 · 分档明细" decorHeader={false}>
@@ -73,11 +74,11 @@ function FactorBucketsPage() {
         hint={`每一档是这一档所有票未来 ${runs.batch?.n ?? "?"} 天收益减去同期全池等权的平均——是超额，不是收益。看形状比看单个数字重要：单调才算数。`}
       >
         {rows.length > 0 ? (
-          <Table className="data-table" caption="各因子五档平均超额，从因子值最低档到最高档">
+          <Table className="data-table" caption={`各因子${bucketCount}档平均超额，从因子值最低档到最高档`}>
             <thead>
               <tr className="border-b border-line">
                 <th className={thClass("text-left")}>因子</th>
-                {[1, 2, 3, 4, 5].map((i) => (
+                {Array.from({ length: bucketCount }, (_, index) => index + 1).map((i) => (
                   <th key={i} className={thClass()}>
                     档{i}
                   </th>

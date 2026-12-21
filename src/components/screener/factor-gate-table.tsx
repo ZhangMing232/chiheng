@@ -1,6 +1,6 @@
 /**
  * 这个文件是干什么的：
- * 因子页的 6 关判决总表，和点开单因子后的详情（五档形状 + 每关判据原话 + 预注册理由）。
+ * 因子页的 6 关判决总表，和点开单因子后的详情（分档形状 + 每关判据原话 + 预注册理由）。
  *
  * 你需要知道的：
  * 1. **没做 / 没记的关渲染成「—」，不是 ✗。** 资金流探路这次没做 G4，2026-10-07 之前的
@@ -9,7 +9,7 @@
  * 2. **未过关的因子一个都不藏。** 落进「未过因子（差 ≥2 关）」折叠区，默认收起但全列出来；
  *    展开后照样 25 个全在，包括只过了 G6 那三个新因子。只展示过关的等于骗人——
  *    现在本来就是「25 个里 0 个全过」，所以默认主表只留「接近过关的」（全过或只差一关）。
- * 3. 五档形状（BucketShape）也被分档明细那块复用，柱高按本行最大绝对值归一，
+ * 3. 分档形状（BucketShape）也被分档明细那块复用，柱高按本行最大绝对值归一，
  *    **不能跨因子比高低**——这是归一化的代价，脚注里写明了。
  */
 // Fragment 是必须的：<tr> 里不能直接嵌 <tr>（浏览器会把内层那个提出来当兄弟行，
@@ -20,12 +20,12 @@ import { signedPct } from "@/lib/market/format";
 import { GATE_LEGEND, type FactorRowView } from "@/lib/market/factors-view";
 import { RETIRED_FACTORS } from "@/lib/market/retired-factors";
 
-/** 五档平均超额的形状图。左=因子值最低档，右=最高档。 */
+/** 各档平均超额的形状图。左=因子值最低档，右=最高档。 */
 export function BucketShape({ means }: { means: number[] }) {
   const scale = Math.max(...means.map((v) => Math.abs(v)), 1e-4);
   return (
     <div>
-      <div className="text-xs text-muted">五档平均超额（左=因子值最低档，右=最高档）</div>
+      <div className="text-xs text-muted">{means.length} 档平均超额（左=因子值最低档，右=最高档）</div>
       <div className="mt-1.5 flex items-end gap-1.5">
         {means.map((v, i) => (
           <div key={i} className="flex min-w-0 flex-1 flex-col items-center gap-1">

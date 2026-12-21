@@ -17,7 +17,7 @@ export type SectionTab = { to: string; label: string };
 export function SectionTabs({ tabs, ariaLabel }: { tabs: SectionTab[]; ariaLabel?: string }) {
   const path = useRouterState({ select: (state) => state.location.pathname });
   return (
-    <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label={ariaLabel}>
+    <nav className="flex flex-wrap items-center gap-2" aria-label={ariaLabel ?? "页面导航"}>
       {tabs.map((tab) => {
         // 索引子页的地址是 "/review/"，落到 location 上是 "/review"——比较前把尾斜杠剥掉。
         const target = tab.to.replace(/\/+$/, "");
@@ -30,8 +30,7 @@ export function SectionTabs({ tabs, ariaLabel }: { tabs: SectionTab[]; ariaLabel
             // 子页面地址都来自路由表里的字面量，string 只是为了让本组件通用；
             // TanStack 的严格 to 类型在调用处由字面量保证，这里收窄回去。
             to={tab.to as never}
-            role="tab"
-            aria-selected={active}
+            aria-current={active ? "page" : undefined}
             className={
               "rounded border px-2.5 py-1 text-xs transition " +
               (active ? "border-brand font-medium text-fg" : "border-line text-muted hover:text-fg")
@@ -41,7 +40,7 @@ export function SectionTabs({ tabs, ariaLabel }: { tabs: SectionTab[]; ariaLabel
           </Link>
         );
       })}
-    </div>
+    </nav>
   );
 }
 

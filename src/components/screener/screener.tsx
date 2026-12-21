@@ -388,50 +388,13 @@ export function Screener({ initial }: { initial: ScreenerInitial }) {
         ) : null}
         {/* PPT 03 版面：左侧 280px 放策略和筛选，右侧是精选结果。窄屏自动收成上下两截。 */}
         <div className="grid items-start gap-2 lg:grid-cols-[280px_1fr]">
-          <Panel title="筛选条件" bodyClassName="flex flex-col gap-3">
-            <div>
-              <div className="text-[12px] tracking-widest text-muted">策略</div>
-              <div className="mt-1 flex flex-col gap-0.5">
-                {/* 只平铺今天真正在跑的（和上方「现役策略」同一份 running）。
-                    被闸门停用的、已下线的都收进下面折叠区，不和能用的混在一起
-                    （2026-10-21 用户点名不该出现已下线；2026-11-05 补上已停用）。
-                    假释中仍在建仓，留在主列表并标注，不算停用。 */}
-                {running.length === 0 ? (
-                  <p className="px-2 py-1.5 text-xs text-muted">
-                    现役策略都被停用了，今天不建仓；下面可切过去查看历史。
-                  </p>
-                ) : (
-                  STYLES.filter((item) => (running as string[]).includes(item.id)).map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => pickStyle(item.id)}
-                      aria-pressed={item.id === prefs.style}
-                      className={
-                        "flex items-center justify-between rounded px-2 py-1.5 text-sm text-left " +
-                        (item.id === prefs.style
-                          ? "bg-brand-soft font-medium text-brand-text"
-                          : "text-muted hover:bg-surface-2 hover:text-fg")
-                      }
-                    >
-                      <span className="flex min-w-0 items-center gap-1">
-                        <span className="truncate">{item.name}</span>
-                        {/* disabled 已被 running 过滤掉，这里只可能是 paroled。 */}
-                        {gates[item.id] ? (
-                          <span
-                            title={gates[item.id].reason}
-                            className="shrink-0 rounded bg-accent-soft px-1 text-[12px] text-accent"
-                          >
-                            假释中
-                          </span>
-                        ) : null}
-                      </span>
-                      <span className="tabular-nums text-xs">{styleCounts[item.id] ?? 0}</span>
-                    </button>
-                  ))
-                )}
-              </div>
-              {(() => {
+          <Panel title="选股控制" bodyClassName="flex flex-col gap-3">
+            <div className="rounded border border-line bg-surface px-2.5 py-2">
+              <div className="text-[12px] text-muted">当前策略 · 由上方现役策略切换</div>
+              <div className="mt-0.5 text-sm font-medium">{STYLES.find((item) => item.id === prefs.style)?.name}</div>
+              <p className="mt-1 text-[12px] text-muted">{STYLES.find((item) => item.id === prefs.style)?.hint}</p>
+            </div>
+            {(() => {
                 // 不在 running 里的都收这儿：已下线的、以及被闸门停用的现役策略。
                 // 不删掉——还能切过去看历史候选，也能看清它为什么没在跑。
                 const parked = STYLES.filter(
@@ -447,8 +410,8 @@ export function Screener({ initial }: { initial: ScreenerInitial }) {
                     headerClassName="bg-surface-2"
                     header={
                       <>
-                        <h3 className="text-xs font-medium">停用 / 已下线（{parked.length}）</h3>
-                        <p className="text-[12px] text-muted">不参与建仓，只留查看；停用原因见「策略管理」</p>
+                        <h3 className="text-xs font-medium">查看停用 / 已下线策略（{parked.length}）</h3>
+                        <p className="text-[12px] text-muted">不参与建仓；切换后只查看历史候选</p>
                       </>
                     }
                   >
@@ -482,8 +445,6 @@ export function Screener({ initial }: { initial: ScreenerInitial }) {
                   </CollapsibleSection>
                 );
               })()}
-              <p className="mt-2 text-xs text-muted">{STYLES.find((item) => item.id === prefs.style)?.hint}</p>
-            </div>
             {activePrefChips(prefs).length > 0 ? (
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-[12px] tracking-widest text-muted">已选</span>
@@ -511,13 +472,13 @@ export function Screener({ initial }: { initial: ScreenerInitial }) {
                 void savePrefs({ data: next }).catch(() => setError("偏好没保存上，刷新后会回到上次的选择"));
               }}
             />
-            {/* 设计稿里的主按钮：品牌色实底，点击等价于 F5（复用缓存重跑本页） */}
+            {/* 当前操作复用已有行情快照重算候选；顶部刷新按钮负责强制拉取行情。 */}
             <button
               type="button"
               onClick={() => void refresh(false)}
               className="mt-auto w-full rounded bg-brand px-4 py-2.5 text-sm font-medium text-white transition hover:opacity-90"
             >
-              ▶ 运行选股（F5）
+              重算候选
             </button>
           </Panel>
           <Picks

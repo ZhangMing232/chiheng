@@ -22,6 +22,8 @@ import { AISectionTabs, Section, type UsagePayload } from "@/components/ai-panel
 import type { AIUsageEntry } from "@/lib/market/ai-usage";
 import { PixelHeader } from "@/components/pixel-header";
 import { PixelSummary } from "@/components/pixel-summary";
+import { formatShanghaiDateTime } from "@/lib/market/format";
+import { shanghaiDate as shanghaiDateOf } from "@/lib/market/session";
 
 export const Route = createFileRoute("/ai/usage")({
   loader: async () => {
@@ -34,6 +36,7 @@ export const Route = createFileRoute("/ai/usage")({
 });
 
 const PAGE_SIZE = 20;
+const DAY = 86_400_000;
 
 function fmtTokens(n: number): string {
   return n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M` : n >= 1_000 ? `${(n / 1_000).toFixed(1)}k` : String(n);
@@ -42,14 +45,16 @@ function fmtCost(n: number): string {
   return `¥${n >= 1 ? n.toFixed(2) : n.toFixed(4)}`;
 }
 
-/** 上海时区的日期串（账都按上海日聚合）。now 由 loader 下发，不在 render 里读系统时钟。 */
-function shanghaiDate(offsetDays: number, now: number): string {
-  return new Date(now + 8 * 3_600_000 + offsetDays * 86_400_000).toISOString().slice(0, 10);
-}
+/** 上海时区日期串与日界时间戳；账目边界从上海零点起算。 */
+const dateAt = (offsetDays: number, now: number) => shanghaiDateOf(now + offsetDays * DAY);
+const dayStart = (date: string) => Date.parse(`${date}T00:00:00+08:00`);
 
 /** 一个时间窗的汇总：调用/成功/输入/输出/费用/耗时。 */
-function windowSum(entries: AIUsageEntry[], fromIso: string, toIso: string) {
-  const rows = entries.filter((e) => e.at >= fromIso && e.at < toIso);
+function windowSum(entries: AIUsageEntry[], from: number, to: number) {
+  const rows = entries.filter((e) => {
+    const at = Date.parse(e.at);
+    return Number.isFinite(at) && at >= from && at < to;
+  });
   const ok = rows.filter((e) => e.ok).length;
   const prompt = rows.reduce((a, e) => a + e.promptTokens, 0);
   const completion = rows.reduce((a, e) => a + e.completionTokens, 0);
@@ -71,9 +76,9 @@ function AIUsagePage() {
   const layers = useMemo(() => [...new Set(entries.map((e) => e.layer))], [entries]);
 
   // 当前窗 vs 上一窗（真实差值）
-  const curFrom = shanghaiDate(-(range - 1), serverNow);
-  const cur = useMemo(() => windowSum(entries, `${curFrom}T00:00:00`, `${shanghaiDate(1, serverNow)}T00:00:00`), [entries, curFrom, serverNow]);
-  const prev = useMemo(() => windowSum(entries, `${shanghaiDate(-(range * 2 - 1), serverNow)}T00:00:00`, `${curFrom}T00:00:00`), [entries, curFrom, range, serverNow]);
+  const curFrom = dateAt(-(range - 1), serverNow);
+  const cur = useMemo(() => windowSum(entries, dayStart(curFrom), dayStart(dateAt(1, serverNow))), [entries, curFrom, serverNow]);
+  const prev = useMemo(() => windowSum(entries, dayStart(dateAt(-(range * 2 - 1), serverNow)), dayStart(curFrom)), [entries, curFrom, range, serverNow]);
   const delta = (a: number, b: number): string | null =>
     b > 0 ? `${a >= b ? "+" : ""}${Math.round(((a - b) / b) * 100)}% 较上${range}天` : a > 0 ? `新增（上${range}天为 0）` : null;
   const avgMs = (w: { calls: number; ms: number }): number | null => (w.calls > 0 ? Math.round(w.ms / w.calls) : null);
@@ -81,13 +86,15 @@ function AIUsagePage() {
   // 按天堆叠（输入/输出），窗口随 range
   const days = useMemo(() => {
     const list: string[] = [];
-    for (let i = range - 1; i >= 0; i--) list.push(shanghaiDate(-i, serverNow));
+    for (let i = range - 1; i >= 0; i--) list.push(dateAt(-i, serverNow));
     return list;
   }, [range, serverNow]);
   const byDay = useMemo(() => {
     const map = new Map<string, { p: number; c: number }>();
     for (const e of entries) {
-      const day = new Date(new Date(e.at).getTime() + 8 * 3_600_000).toISOString().slice(0, 10);
+      const timestamp = Date.parse(e.at);
+      if (!Number.isFinite(timestamp)) continue;
+      const day = shanghaiDateOf(timestamp);
       const m = map.get(day) ?? { p: 0, c: 0 };
       m.p += e.promptTokens;
       m.c += e.completionTokens;
@@ -314,7 +321,7 @@ function AIUsagePage() {
                 {pageRows.map((e, i) => (
                   <tr key={`${e.at}-${i}`} className="border-b border-line last:border-b-0">
                     <td data-l="时间" className="px-2.5 py-1.5 whitespace-nowrap text-[12px] text-muted">
-                      {e.at.slice(5, 16).replace("T", " ")}
+                      {formatShanghaiDateTime(e.at)}
                     </td>
                     <td data-l="链路" className="px-2.5 py-1.5 text-[12px] text-muted">
                       {layerName(e.layer)}

@@ -1,6 +1,6 @@
 /**
  * 这个文件是干什么的：
- * 「每日复盘日报」的配置卡片，出现在 /settings 页顶部和铃铛抽屉「通知设置」里。
+ * 「每日复盘日报」的配置卡片，出现在 /settings 页顶部。
  *
  * 2026-11-07 改版：日报不再强绑定邮箱。用户没有 SMTP 授权码，但早就配好了
  * PushPlus 微信推送 —— 默认走微信，不用填任何东西；邮箱变成**可选的第二通道**，
@@ -42,8 +42,8 @@ export function MailConfigCard({
   clientOnly = false,
 }: {
   initial: MailStatusResponse | null;
-  /** 没有 loader 数据的实例（铃铛抽屉）：SSR/hydration 统一占位，挂载后才读真实状态。
-   *  否则两个实例共用 ["mail-status"] 缓存，服务端和客户端读到的初始值不同 → #418。 */
+  /** 无 loader 数据的实例：SSR/hydration 统一占位，挂载后才读真实状态。
+   *  避免动态状态在 SSR 与 hydration 之间不同 → #418。 */
   clientOnly?: boolean;
 }) {
   // initialData 来自 route loader：SSR 首屏就有内容，不会先闪一句「读不出来」；
@@ -174,7 +174,7 @@ function MailForm({ status, deliveryLine }: { status: CardStatus; deliveryLine: 
           每个交易日收盘封印后自动发一份：今日诊断、挑战者战况、明日验证。
           {status.pushConfigured
             ? "当前走微信推送（已配好，不需要邮箱、不需要授权码），你什么都不用填。"
-            : "当前没有生效通道：可在铃铛抽屉「通知设置」填 PushPlus token，或展开下面填邮箱。"}
+            : "当前没有生效通道：在本页「交易提醒」里填 PushPlus token，或展开下面配置邮箱。"}
         </p>
 
         <p className={deliveryLine?.includes("失败") ? "text-[12px] text-warn" : "text-[12px] text-muted"}>
@@ -187,7 +187,7 @@ function MailForm({ status, deliveryLine }: { status: CardStatus; deliveryLine: 
           <button type="button" onClick={() => void test()} disabled={busy !== null || !anyChannel} className={PRIMARY_CLS}>
             {busy === "test" ? "发送中…" : "发测试日报"}
           </button>
-          {message ? <span className="text-[12px] text-fg">{message}</span> : null}
+          {message ? <span className="text-[12px] text-fg" role="status" aria-live="polite">{message}</span> : null}
         </div>
 
         <details className="text-[12px] text-muted">

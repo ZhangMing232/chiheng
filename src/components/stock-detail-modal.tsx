@@ -36,13 +36,13 @@ function Spark({ data }: { data: { date: string; c: number }[] }) {
 export function StockDetailBody({ detail, onClose }: { detail: StockDetailPayload; onClose: () => void }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
-      <div className="w-full max-w-md rounded-lg border border-line bg-surface p-4 shadow-xl" onClick={(e) => e.stopPropagation()}>
+      <div role="dialog" aria-modal="true" aria-label={`${detail.name || detail.id}个股详情`} className="max-h-[85vh] w-full max-w-md overflow-y-auto rounded-lg border border-line bg-surface p-4 shadow-xl" onClick={(e) => e.stopPropagation()}>
         <div className="mb-2 flex items-baseline justify-between">
           <div className="flex items-baseline gap-2">
             <span className="text-base font-medium">{detail.name || detail.id}</span>
             <span className="num text-xs text-muted">{detail.id}</span>
           </div>
-          <button type="button" onClick={onClose} className="text-sm text-muted hover:text-fg">✕</button>
+          <button type="button" aria-label="关闭个股详情" onClick={onClose} className="text-sm text-muted hover:text-fg">✕</button>
         </div>
         {detail.concept ? <div className="mb-2"><Tag tone="brand">{detail.concept}</Tag></div> : null}
         <div className="mb-3">
@@ -74,31 +74,62 @@ export function StockDetailBody({ detail, onClose }: { detail: StockDetailPayloa
   );
 }
 
+function StockDetailError({ name, message, onClose }: { name: string; message: string; onClose: () => void }) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+      <div role="dialog" aria-modal="true" aria-label={`${name}详情读取失败`} className="w-full max-w-sm rounded-lg border border-line bg-surface p-4 shadow-xl" onClick={(event) => event.stopPropagation()}>
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-sm font-medium">读取{name}详情失败</h2>
+          <button type="button" aria-label="关闭错误提示" onClick={onClose} className="text-sm text-muted hover:text-fg">✕</button>
+        </div>
+        <p role="alert" className="mt-2 text-[12px] leading-relaxed text-warn">{message}</p>
+      </div>
+    </div>
+  );
+}
+
 /** 点股名用的钩子：返回 openDetail + 当前弹层（null 不渲染）。 */
 // eslint-disable-next-line react-refresh/only-export-components -- 既有共享常量/函数导出，单独拆文件超出本次机械清理
 export function useStockDetail() {
   const [detail, setDetail] = useState<StockDetailPayload | null>(null);
   const [loading, setLoading] = useState<string | null>(null);
+  const [error, setError] = useState<{ name: string; message: string } | null>(null);
 
   // 点外部空白/ESC 关闭由 StockDetailBody 的 onClick 处理
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") setDetail(null);
+      if (e.key === "Escape") {
+        setDetail(null);
+        setError(null);
+      }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
   const openDetail = async (id: string, name?: string) => {
+    const label = name || id || "个股";
     setLoading(id || name || "");
+    setDetail(null);
+    setError(null);
     try {
       setDetail(await getStockDetail({ data: { id, name: name ?? "" } }));
+    } catch (err) {
+      setError({ name: label, message: err instanceof Error ? err.message : "个股详情暂时读不到" });
     } finally {
       setLoading(null);
     }
   };
 
-  const modal = detail ? <StockDetailBody detail={detail} onClose={() => setDetail(null)} /> : null;
+  const close = () => {
+    setDetail(null);
+    setError(null);
+  };
+  const modal = detail
+    ? <StockDetailBody detail={detail} onClose={close} />
+    : error
+      ? <StockDetailError name={error.name} message={error.message} onClose={close} />
+      : null;
   return { openDetail, loading, modal };
 }
 

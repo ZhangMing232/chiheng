@@ -15,18 +15,24 @@ export function PushConfig() {
   const { data } = useQuery({ queryKey: ["push-status"], queryFn: () => getPushStatus() });
   const [token, setToken] = useState("");
   const [message, setMessage] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   if (!data?.allowed) return null;
   const save = async () => {
+    if (saving) return;
+    setSaving(true);
+    setMessage(null);
     try {
       const res = await savePushConfig({ data: { token } });
       setMessage(res.configured ? `已保存，尾号 ${res.tail ?? ""}`.trim() : "已关闭微信推送");
       setToken("");
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "保存失败");
+    } finally {
+      setSaving(false);
     }
   };
   return (
-    <div className="border-t border-line px-3 py-2">
+    <div id="trade-push" className="border-t border-line px-3 py-2">
       <div className="flex items-baseline justify-between gap-2">
         <span className="shrink-0 text-xs font-medium text-muted">微信推送（PushPlus）</span>
         <span className="truncate text-xs text-muted">
@@ -38,17 +44,20 @@ export function PushConfig() {
           value={token}
           onChange={(event) => setToken(event.target.value)}
           placeholder={data.configured ? "填新 token 替换，留空保存可关闭" : "粘贴 PushPlus token"}
+          aria-label="PushPlus token；输入新 token 可替换，留空保存可关闭微信推送"
+          autoComplete="new-password"
           className="min-w-0 flex-1 rounded border border-line bg-surface px-2 py-1 text-xs text-fg outline-none placeholder:text-muted focus:border-brand"
         />
         <button
           type="button"
           onClick={() => void save()}
-          className="shrink-0 rounded bg-brand px-2.5 py-1 text-xs font-medium text-white transition hover:opacity-90"
+          disabled={saving}
+          className="shrink-0 rounded bg-brand px-2.5 py-1 text-xs font-medium text-white transition hover:opacity-90 disabled:opacity-50"
         >
-          保存
+          {saving ? "保存中…" : "保存"}
         </button>
       </div>
-      {message ? <p className="mt-1 text-xs text-muted">{message}</p> : null}
+      {message ? <p className="mt-1 text-xs text-muted" role="status" aria-live="polite">{message}</p> : null}
     </div>
   );
 }

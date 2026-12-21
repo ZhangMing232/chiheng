@@ -52,8 +52,8 @@ function tally(items: NewsItem[], tone: NewsTone) {
 /** 消息页路由。先拉快讯和持仓，再给精选里的股票做标记；已持仓的不再标成精选。 */
 export const Route = createFileRoute("/news")({
   loader: async () => {
-    const [news, universe, journal, rules, relay] = await Promise.all([
-      getNews().catch(() => [] as NewsItem[]),
+    const [newsResult, universe, journal, rules, relay] = await Promise.all([
+      getNews().then((items) => ({ items, failed: false })).catch(() => ({ items: [] as NewsItem[], failed: true })),
       getUniverse({ data: { refresh: false } }).catch(() => null),
       getServerJournal().catch(() => ({ days: [] })),
       getRules().catch(() => DEFAULT_RULES),
@@ -73,7 +73,7 @@ export const Route = createFileRoute("/news")({
     }
     for (const row of relay) picked.add(row.quote.id);
     for (const id of held) picked.delete(id);
-    return { news, held: [...held], picked: [...picked], failed: news.length === 0 };
+    return { news: newsResult.items, held: [...held], picked: [...picked], failed: newsResult.failed };
   },
   component: NewsPage,
 });
@@ -181,10 +181,18 @@ function NewsPage() {
       ornamentContent={
         news.length > 0 ? (
           <span className="text-[12px] tabular-nums">
+            利好 {good.boards.length + good.stocks.length} · 利空{" "}
+            {bad.boards.length + bad.stocks.length}
+          </span>
+        ) : (
+          <span className="text-[12px]">{failed ? "快讯源暂不可用" : "当前没有快讯"}</span>
+        )
+      }
+    >
       <PixelHeader label="NEWS // FEED" meta="快讯流 · 原文在来源站，这里只做归集" />
       <PixelSummary
         label="NEWS // FEED"
-        note={failed ? "有源没拉到" : "已归集"}
+        note={failed ? "快讯源暂不可用" : "已归集"}
         stats={[
           { label: "快讯", value: news.length, tone: "brand", hero: true, hint: "条" },
           { label: "涉及持仓", value: held.length, tone: "up", hint: "只" },
@@ -192,15 +200,7 @@ function NewsPage() {
           { label: "源失败", value: failed ? 1 : 0, tone: failed ? "warn" : "muted" },
         ]}
       />
-            利好 {good.boards.length + good.stocks.length} · 利空{" "}
-            {bad.boards.length + bad.stocks.length}
-          </span>
-        ) : (
-          <span className="text-[12px]">今天还没抓到快讯</span>
-        )
-      }
-    >
-        <PosterButton
+      <PosterButton
           draw={() =>
             drawNewsPoster({
               date: shanghaiDate(),
@@ -211,11 +211,11 @@ function NewsPage() {
               total: news.length,
             })
           }
-        />
-        <Panel
+      />
+      <Panel
           title="利好 / 利空"
           note={<span>按快讯用词归类，不是研报，也不改买入价。</span>}
-        >
+      >
           {/* 两栏之间用红/绿侧边条分隔：同花顺那种「一栏一个色调」的排法，
               余光扫过去就知道这栏是利好还是利空，不用读标题。 */}
           {/* 分隔线用 gap-px + bg-line 垫出来，不是 divide-x：
@@ -240,8 +240,8 @@ function NewsPage() {
               failed={failed}
             />
           </div>
-        </Panel>
-        <Panel title="7x24 电报" note={<span>利好在前。板块和个股是快讯自己点的名。</span>}>
+      </Panel>
+      <Panel title="7x24 电报" note={<span>利好在前。板块和个股是快讯自己点的名。</span>}>
           {ordered.length === 0 ? (
             <StateBlock
               kind={failed ? "error" : "empty"}
@@ -307,7 +307,7 @@ function NewsPage() {
               })}
             </ul>
           )}
-        </Panel>
-      </Frame>
+      </Panel>
+    </Frame>
   );
 }

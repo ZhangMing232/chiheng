@@ -29,6 +29,7 @@ import { Panel, Stat, Tag } from "@/components/terminal";
 import { SectionTabs } from "@/components/section-tabs";
 import { BACKTEST_SUB_TABS } from "@/lib/ui/strategy-tabs";
 import { StateBlock } from "@/components/state-block";
+import { CollapsibleSection } from "@/components/collapsible";
 import { getGenomeView } from "@/lib/market/quotes.functions";
 import type { GenomeCandidate } from "@/lib/market/strategy-genome";
 import type { BacktestVerdict } from "@/lib/market/strategy-gate";
@@ -50,11 +51,11 @@ export const Route = createFileRoute("/strategies/genome")({
 
 /** 候选状态 → 展示用的中文 + 色调。状态机在 strategy-genome.ts（服务端）。 */
 const STATUS_META: Record<string, { label: string; tone: "brand" | "up" | "down" | "warn" | "muted" }> = {
-  proposed: { label: "待判", tone: "brand" },
+  proposed: { label: "待回测", tone: "brand" },
   testing: { label: "样本不够·继续攒", tone: "warn" },
-  promoted: { label: "站住了", tone: "up" },
-  rejected: { label: "判死", tone: "down" },
-  tombstone: { label: "墓碑", tone: "muted" },
+  promoted: { label: "回测通过", tone: "up" },
+  rejected: { label: "回测未过", tone: "down" },
+  tombstone: { label: "已退役", tone: "muted" },
 };
 
 const PAPER_STATUS_META: Record<string, { label: string; tone: "brand" | "up" | "down" | "warn" | "muted" }> = {
@@ -68,8 +69,11 @@ function GenomePage() {
   const { candidates, strategyVerdicts, evidence } = useLoaderData({ from: "/strategies/genome" });
   const judged = candidates.filter((c) => c.verdict != null).length;
   const promoted = candidates.filter((c) => c.status === "promoted").length;
-  const rejected = candidates.filter((c) => c.status === "rejected").length;
+  const stopped = candidates.filter((c) => c.status === "rejected" || c.status === "tombstone").length;
   const waiting = candidates.filter((c) => c.status === "proposed" || c.status === "testing").length;
+  const waitingCandidates = candidates.filter((c) => c.status === "proposed" || c.status === "testing");
+  const promotedCandidates = candidates.filter((c) => c.status === "promoted");
+  const stoppedCandidates = candidates.filter((c) => c.status === "rejected" || c.status === "tombstone");
   const styles = Object.entries(strategyVerdicts);
 
   return (
@@ -94,7 +98,7 @@ function GenomePage() {
             <Stat label="候选总数" value={candidates.length} />
             <Stat label="已判决" value={judged} />
             <Stat label="站住" value={promoted} tone={promoted > 0 ? "up" : "muted"} />
-            <Stat label="判死" value={rejected} tone={rejected > 0 ? "down" : "muted"} />
+            <Stat label="未通过 / 退役" value={stopped} tone={stopped > 0 ? "down" : "muted"} />
           </div>
           {waiting > 0 ? (
             <p className="mt-3 text-[12px] text-muted">
@@ -103,7 +107,7 @@ function GenomePage() {
           ) : null}
         </Panel>
 
-        <Panel title="候选清单" note="选股条件 / 排序 / 定价 / 出场参数 + 判决数字" bodyClassName="px-3.5 py-3">
+        <Panel title="策略候选生命周期" note="按回测阶段分组；纸面状态在通过回测的候选卡中单独标出" bodyClassName="px-3.5 py-3">
           {candidates.length === 0 ? (
             <StateBlock
               kind="empty"
@@ -111,10 +115,36 @@ function GenomePage() {
               hint="AI 提的策略 spec 会出现在这儿（收盘后自动进化时产出）。没有候选是正常状态——还没提过，或者这轮全被近亲封禁拒了。"
             />
           ) : (
-            <div className="grid gap-3 md:grid-cols-2">
-              {candidates.map((c) => (
-                <CandidateCard key={c.id} c={c} />
-              ))}
+            <div className="space-y-3">
+              <CandidateGroup
+                title="待回测 / 样本积累中"
+                hint="待跑判决，或目前样本不足；这些状态都还没有回测通过结论。"
+                candidates={waitingCandidates}
+              />
+              <CandidateGroup
+                title="回测通过 · 纸面阶段"
+                hint="回测通过的候选会继续显示纸面验证状态；这仍不自动获得实盘或跟单许可。"
+                candidates={promotedCandidates}
+              />
+              {stoppedCandidates.length > 0 ? (
+                <CollapsibleSection
+                  storageKey="ch-collapse-genome-stopped"
+                  defaultOpen={false}
+                  headerClassName="bg-surface-2"
+                  header={
+                    <>
+                      <h3 className="text-sm font-medium">回测未通过 / 已退役</h3>
+                      <p className="text-[12px] text-muted">
+                        {stoppedCandidates.length} 套 · 未通过 {stoppedCandidates.filter((c) => c.status === "rejected").length} · 已退役 {stoppedCandidates.filter((c) => c.status === "tombstone").length}；历史判决保留
+                      </p>
+                    </>
+                  }
+                >
+                  <div className="grid gap-3 p-2 md:grid-cols-2">
+                    {stoppedCandidates.map((c) => <CandidateCard key={c.id} c={c} />)}
+                  </div>
+                </CollapsibleSection>
+              ) : null}
             </div>
           )}
         </Panel>
@@ -207,6 +237,29 @@ function GenomePage() {
         </Panel>
       </div>
     </Frame>
+  );
+}
+
+function CandidateGroup({
+  title,
+  hint,
+  candidates,
+}: {
+  title: string;
+  hint: string;
+  candidates: GenomeCandidate[];
+}) {
+  if (candidates.length === 0) return null;
+  return (
+    <section className="rounded-lg border border-line bg-surface-2/40 p-2.5">
+      <header className="mb-2 px-1">
+        <h3 className="text-sm font-medium">{title} <span className="tabular-nums text-muted">{candidates.length}</span></h3>
+        <p className="mt-0.5 text-[12px] leading-relaxed text-muted">{hint}</p>
+      </header>
+      <div className="grid gap-3 md:grid-cols-2">
+        {candidates.map((candidate) => <CandidateCard key={candidate.id} c={candidate} />)}
+      </div>
+    </section>
   );
 }
 

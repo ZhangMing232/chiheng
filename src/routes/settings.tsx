@@ -6,7 +6,7 @@
  * 例外（2026-11-07）：**每日复盘日报在这页有配置卡片**。日报默认走已配好的
  * 微信推送（不需要邮箱授权码），邮箱只是可选的第二通道；让人打开 data/ 手改
  * JSON 不是产品该有的样子——表单 POST 到服务端写盘，授权码只进不出、只回尾号。
- * 其余配置仍是只读展示（改选股规则在策略页、改 AI 档案在 /ai、推送在铃铛里）。
+ * 选股规则和账户偏好在各自页面维护；AI 和两条推送通道也在本页提供配置入口。
  * 摆一堆跳转链接看着整齐，实际什么也没回答。
  *
  * 你需要知道的：
@@ -22,7 +22,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Frame } from "@/components/screener/nav";
 import { Panel, Stat, Tag, thClass, tdClass } from "@/components/terminal";
-import { GapList } from "@/components/source-line";
 import { MailConfigCard } from "@/components/mail-config-card";
 import { getSettings } from "@/lib/market/settings.functions";
 import { getMailStatus } from "@/lib/market/mail.functions";
@@ -31,6 +30,7 @@ import { snapshotAgeSince } from "@/lib/market/format";
 import type { Universe } from "@/lib/market/types";
 import { PixelHeader } from "@/components/pixel-header";
 import { PushConfig } from "@/components/push-config";
+import { recorderStatusLabel, recorderStatusOf } from "@/lib/market/recorder-status";
 
 export const Route = createFileRoute("/settings")({
   loader: async () => {
@@ -62,7 +62,18 @@ function SettingsPage() {
 
   const { recorder, universe, files, missing, config, gaps, mail, serverNow } = data;
   const beat = snapshotAgeSince(recorder.at, serverNow);
+  const recorderStatus = recorderStatusOf(recorder, serverNow);
   const stale = files.filter((f) => f.state === "stale");
+  const urgentHealth = data.health.filter((item) => item.state === "bad");
+  const urgentMissing = data.missing.filter(
+    (file) => !(file.label === "自动记账" && urgentHealth.some((item) => item.label === "记账心跳")),
+  );
+  const urgentGaps = gaps.filter(
+    (gap) =>
+      !(gap.includes("自动记账状态") && urgentHealth.some((item) => item.label === "记账心跳")) &&
+      !(gap.includes("行情快照") && urgentMissing.some((file) => file.label.includes("行情快照"))),
+  );
+  const urgentCount = urgentHealth.length + urgentMissing.length + urgentGaps.length;
 
   return (
     <Frame decorHeader={false} wide
@@ -86,12 +97,62 @@ function SettingsPage() {
       }
     >
       <PixelHeader label="SYS // SETTINGS" meta="设置与系统状态 · 数据源、延迟、任务心跳" />
-      {/* 唯一的设置表单，放最上面：来找配置的人第一眼就该看见，不用往下翻 */}
+      {urgentCount > 0 ? (
+        <Panel
+          title="需要处理"
+          note={`${urgentCount} 项 · 只列异常和缺失，不把待更新当故障`}
+          className="border-down/40"
+        >
+          <div className="divide-y divide-line">
+            {urgentHealth.map((item) => (
+              <div key={item.label} className="px-3.5 py-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[13px] font-medium text-fg">{item.label}</span>
+                  <Tag tone="down">异常</Tag>
+                </div>
+                <p className="mt-1 text-[12px] leading-relaxed text-muted">现象 / 影响：{item.detail}</p>
+                <p className="mt-1 text-[12px] leading-relaxed">
+                  <span className="text-muted">下一步：</span>
+                  <span className="text-fg">{item.fix ?? "查看系统体检详情，确认后续处理方式。"}</span>
+                  <a href="#system-health" className="ml-2 text-brand underline decoration-line underline-offset-2">
+                    查看体检详情
+                  </a>
+                </p>
+              </div>
+            ))}
+            {urgentMissing.map((file) => (
+              <div key={file.label} className="px-3.5 py-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[13px] font-medium text-fg">{file.label}</span>
+                  <Tag tone="down">必需数据缺失</Tag>
+                </div>
+                <p className="mt-1 text-[12px] leading-relaxed text-muted">{file.note} · 用途：{file.refresh}</p>
+                <a href="#data-freshness" className="mt-1 inline-block text-[12px] text-brand underline decoration-line underline-offset-2">
+                  查看数据状态与维护说明
+                </a>
+              </div>
+            ))}
+            {urgentGaps.map((gap) => (
+              <div key={gap} className="px-3.5 py-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[13px] font-medium text-fg">数据可用性</span>
+                  <Tag tone="warn">需留意</Tag>
+                </div>
+                <p className="mt-1 text-[12px] leading-relaxed text-muted">现象 / 影响：{gap}</p>
+                <a href="#data-freshness" className="mt-1 inline-block text-[12px] text-brand underline decoration-line underline-offset-2">
+                  查看数据状态与维护说明
+                </a>
+              </div>
+            ))}
+          </div>
+        </Panel>
+      ) : null}
+      {/* 异常摘要之后放常用配置：状态有问题时先给处理线索，正常时配置仍在首屏。 */}
       <MailConfigCard initial={mail} />
 
       <Panel title="系统状态" note={beat ? `上次记账 ${beat}` : "没有心跳"}>
         <div className="grid grid-cols-2 gap-3 px-3.5 py-3 sm:grid-cols-4">
-          <Stat label="记账进程" value={recorder.ok ? "正常" : "异常"} hint={beat ?? "从没记过账"} />
+          <Stat label="记账状态" value={recorderStatusLabel(recorderStatus)} hint={beat ?? "从没记过账"} />
           <Stat
             label="行情快照"
             value={universe.count > 0 ? `${universe.count} 只` : "没有"}
@@ -100,22 +161,21 @@ function SettingsPage() {
           <Stat label="数据源" value={universe.source ? sourceLabel(universe.source as Universe["source"]) : "—"} hint={universe.source === "sina" ? "备源（字段有缺）" : "主源"} />
           <Stat label="缺的数据" value={missing.length === 0 ? "不缺" : `${missing.length} 项`} hint={missing.length === 0 ? "都能开" : missing.map((m) => m.label).join("、")} />
         </div>
-        {gaps.length > 0 ? <GapList items={gaps} title="现在的问题" /> : null}
       </Panel>
 
-            <Panel title="交易推送" note="PushPlus · 和上面的「日报」是两条通道">
+      <Panel id="trade-push" title="交易提醒" note="PushPlus · 共享日报的微信 token">
         <div className="px-3.5 py-2 text-[12px] leading-relaxed text-muted">
-          上面那块「微信推送」是<b className="text-fg">收盘后一份日报</b>；
-          这一块是<b className="text-fg">盘中按时间点的交易提醒</b>——开盘前的买入单、到止损/到期该卖。两条通道共用一个 PushPlus token。
+          上面是<b className="text-fg">收盘后的复盘日报</b>，这里是<b className="text-fg">早盘观察、竞价买入单和持仓事件提醒</b>。
+          两者共用一个 PushPlus token；邮件只发送收盘日报。此处显示配置状态，交易提醒的实际发送记录目前需查看服务日志。
         </div>
         <PushConfig />
         <div className="border-t border-line px-3.5 py-3">
           <div className="px-num mb-1.5 text-[12px] tracking-widest text-brand">PUSH // SCHEDULE</div>
           <div className="flex flex-col gap-1 text-[13px]">
             {[
-              ["09:20", "今天开盘买什么（前瞻 3 只）"],
-              ["09:26", "中长线买入单 + 短线买入单（含市场在玩什么）"],
-              ["15:10", "盘面温度计"],
+              ["09:20–09:30", "前瞻观察（标明执行日，不是买入单）"],
+              ["09:26 后", "竞价审核通过的买入单（按策略分组）"],
+              ["15:10", "题材热度榜"],
               ["周一 18:30", "周对账"],
               ["事件触发", "到止损 / 到目标 / 到期该卖"],
             ].map(([t, what]) => (
@@ -126,8 +186,8 @@ function SettingsPage() {
             ))}
           </div>
           <p className="mt-2 text-[12px] leading-relaxed text-muted">
-            上表是写死在 home-server 里的时间表，页面上改不了——要改时间得改代码。
-            这里能改的只有 token；token 存在 data/push-config.json，不进 git。
+            这是自动任务的计划时段，实际发送可能因休市、任务失败或无内容而跳过；这里不能改时间。
+            本页可更换或清除 PushPlus token。token 保存在本机 data/push-config.json，不进 git；收盘日报还可另配邮件通道。
           </p>
         </div>
       </Panel>
@@ -155,15 +215,15 @@ function SettingsPage() {
               <td className={tdClass("text-left text-muted")}>AI 接入</td>
               <td className={tdClass("text-left")}>大脑、岗位、账目</td>
               <td className={tdClass("text-left text-muted")}>
-                接入 AI
+                <a href="/ai" className="underline decoration-line underline-offset-2 hover:text-fg">AI 接入页</a>
               </td>
             </tr>
             <tr className="border-b border-line/60">
               <td className={tdClass("text-left text-muted")}>微信推送</td>
-              <td className={tdClass("text-left")}>预警推送（到卖出价/止损/到期）</td>
+              <td className={tdClass("text-left")}>早盘提醒、竞价买入单、持仓事件</td>
               <td className={tdClass("text-left text-muted")}>
-                <a href="/flow/" className="underline decoration-line underline-offset-2 hover:text-fg">
-                  资金页顶部
+                <a href="#trade-push" className="underline decoration-line underline-offset-2 hover:text-fg">
+                  本页「交易提醒」
                 </a>
               </td>
             </tr>
@@ -171,11 +231,12 @@ function SettingsPage() {
         </table>
         </div>
         <p className="px-3.5 py-2 text-[12px] text-muted">
-          除上面的「每日复盘日报」外，这里都是只读展示；要改值去它右边写的那一页，在这儿改不会存。
+          上表是配置摘要；日报通道可在本页表单修改，微信推送 token 可在上方“交易提醒”里修改，AI 档案在「AI 接入」页维护。
         </p>
       </Panel>
 
       <Panel
+        id="system-health"
         title="系统体检"
         note={<span className="text-[12px]">哪里不正常，一屏看完</span>}
       >
@@ -184,7 +245,6 @@ function SettingsPage() {
             ⚠️ 但 state=bad 的一律强制置顶常驻——「出问题才看」不等于出问题时能藏起来。 */}
         {(() => {
           const health = data.health as (typeof data.health[number] & { cadence?: "daily" | "weekly" | "ondemand" })[];
-          const bad = health.filter((h) => h.state === "bad");
           const rest = health.filter((h) => h.state !== "bad");
           const daily = rest.filter((h) => (h.cadence ?? "daily") === "daily");
           const later = rest.filter((h) => (h.cadence ?? "daily") !== "daily");
@@ -200,11 +260,11 @@ function SettingsPage() {
           );
           return (
             <>
-              {bad.length > 0 ? (
-                <div className="border-b border-down/30 bg-down-soft/20">
-                  <div className="px-num px-3.5 pt-2 text-[11px] tracking-widest text-down">需要处理 · {bad.length}</div>
-                  <div className="divide-y divide-line">{bad.map((h) => <Row key={h.label} h={h} />)}</div>
-                </div>
+              {health.length === 0 ? <p className="px-3.5 py-3 text-sm text-muted">没有读到系统体检项目。</p> : null}
+              {health.every((h) => h.state !== "bad") ? (
+                <p className="border-b border-line px-3.5 py-2 text-[12px] text-muted">
+                  当前没有立即处理的异常项；异常和缺失项会列在页面顶部。
+                </p>
               ) : null}
               {daily.length > 0 ? (
                 <div>
@@ -224,13 +284,13 @@ function SettingsPage() {
           );
         })()}
         <p className="border-t border-line/60 px-3.5 py-2 text-[12px] leading-relaxed text-muted">
-          这八项是「系统还在不在正常跑」的判据，不是选股建议。
-          <span className="text-fg">「异常」会置顶到第一组，立刻处理；「注意」多数是休市或观察期未满，不用动手</span>。
+          这些项目用来判断系统是否正常运行，不是选股建议。
+          <span className="text-fg">「异常」会集中显示在页面上方；「注意」多数是休市或观察期未满，不用动手</span>。
           更细的运维数字在终端跑 <code>node scripts/ops-check.mjs</code>。
         </p>
       </Panel>
 
-      <Panel title="数据新鲜度" note={`${files.length} 份 · 待更新 ${stale.length} · 缺 ${missing.length}`}>
+      <Panel id="data-freshness" title="数据新鲜度" note={`${files.length} 份 · 待更新 ${stale.length} · 缺 ${missing.length}`}>
         <div className="overflow-x-auto scroll-slim">
           <table className="data-table w-full min-w-[600px]">
             <caption className="sr-only">本机数据的大小、最后更新时间和用途</caption>

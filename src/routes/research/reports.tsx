@@ -41,13 +41,13 @@ function ReportsPage() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
   const [compareIds, setCompareIds] = useState<[string, string] | null>(null);
-  const { data: opened, isFetching } = useQuery({
+  const { data: opened, isFetching, isError: openFailed } = useQuery({
     queryKey: ["report-content", openId],
     queryFn: () => getReportContent({ data: { id: openId! } }),
     enabled: openId != null,
     staleTime: 60_000,
   });
-  const { data: cmp } = useQuery({
+  const { data: cmp, isError: compareFailed } = useQuery({
     queryKey: ["report-compare", compareIds],
     queryFn: async () => {
       const [a, b] = compareIds!;
@@ -104,7 +104,8 @@ function ReportsPage() {
             action={{ label: "去个股研判", onClick: () => { window.location.assign("/research"); } }}
           />
         ) : (
-          <table className="w-full text-sm">
+          <div className="overflow-x-auto">
+          <table className="data-table w-full min-w-[720px]">
             <caption className="sr-only">已保存的研判报告列表</caption>
             <thead>
               <tr>
@@ -132,6 +133,8 @@ function ReportsPage() {
                     <button
                       type="button"
                       onClick={() => setOpenId(openId === row.id ? null : row.id)}
+                      aria-expanded={openId === row.id}
+                      aria-controls="report-content"
                       className="text-accent hover:underline"
                     >
                       {row.name || row.symbol}
@@ -148,6 +151,7 @@ function ReportsPage() {
               ))}
             </tbody>
           </table>
+          </div>
         )}
 
         {picked.length > 0 ? (
@@ -184,7 +188,9 @@ function ReportsPage() {
             </span>
           }
         >
-          {!cmp ? (
+          {compareFailed ? (
+            <StateBlock kind="error" title="报告对比读取失败" hint="两份报告原文暂时读不到，重新打开报告或稍后再试。" />
+          ) : !cmp ? (
             <div className="px-3 py-6 text-center text-sm text-muted">正在读两份原文…</div>
           ) : !cmp.base || !cmp.next ? (
             <StateBlock kind="error" title="有一份报告读不到" hint="两份原文要都在才能对比，其中一份现在读不到。重新生成一份报告后就能比。" />
@@ -201,8 +207,10 @@ function ReportsPage() {
       ) : null}
 
       {openId ? (
-        <Panel title="报告原文" note={<span className="text-xs text-muted">markdown · 与落盘文件一致</span>}>
-          {isFetching && !opened ? (
+        <Panel id="report-content" title="报告原文" note={<span className="text-xs text-muted">markdown · 与落盘文件一致</span>}>
+          {openFailed ? (
+            <StateBlock kind="error" title="报告读取失败" hint="报告原文暂时读不到，稍后重新打开试试。" />
+          ) : isFetching && !opened ? (
             <div className="px-3 py-6 text-center text-sm text-muted">正在读…</div>
           ) : opened?.md ? (
             <pre className="max-h-[32rem] overflow-auto scroll-slim px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap">{opened.md}</pre>

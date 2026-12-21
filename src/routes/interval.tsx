@@ -55,34 +55,32 @@ function IntervalPage() {
   const top = p.stocks.slice(0, 200);
   const bottom = p.stocks.slice(200);
   const upBoards = p.boards.filter((b) => b.median > 0).length;
+  const displayBoards = p.boards.length > 50 ? [...p.boards.slice(0, 40), ...p.boards.slice(-10)] : p.boards;
+  const quickRange = (sessions: number) => go(p.dates[Math.max(0, p.dates.length - sessions)]!, p.dates[p.dates.length - 1]!);
 
   return (
     <Frame decorHeader={false}
       wide
-      aside={
-        <span className="num text-xs text-muted">
-    <PixelHeader label="RANGE // STATS" meta="区间统计 · 只看收盘价，给涨幅不给净额" />
-    <PixelSummary
-      label="RANGE // SUMMARY"
-      note={`${p.from} → ${p.to}`}
-      stats={[
-        { label: "区间上涨", value: up, tone: "up", hero: true, hint: `共 ${p.stocks.length} 只` },
-        { label: "下跌", value: p.stocks.length - up, tone: "down" },
-        { label: "题材走强", value: upBoards, tone: "brand", hint: `共 ${p.boards.length} 个` },
-      ]}
-    />
-          {p.from} → {p.to} · {p.sessions} 个交易日 · 覆盖 {p.covered}/{p.universe} 只
-        </span>
-      }
+      aside={<span className="num text-xs text-muted">{p.from} → {p.to} · {p.sessions} 个交易日 · 覆盖 {p.covered}/{p.universe} 只</span>}
     >
+      <PixelHeader label="RANGE // STATS" meta="区间统计 · 只看收盘价，给涨幅不给净额" />
+      <PixelSummary
+        label="RANGE // SUMMARY"
+        note={`${p.from} → ${p.to}`}
+        stats={[
+          { label: "区间上涨", value: up, tone: "up", hero: true, hint: `共 ${p.stocks.length} 只` },
+          { label: "下跌", value: p.stocks.length - up, tone: "down" },
+          { label: "题材走强", value: upBoards, tone: "brand", hint: `共 ${p.boards.length} 个` },
+        ]}
+      />
       <div className="flex flex-col gap-3">
         <Panel
           title="选区间"
           note={
             <span className="flex items-center gap-1.5 text-[12px]">
-              <button type="button" className="rounded border border-line px-1.5 py-0.5 text-muted hover:border-brand hover:text-brand-text" onClick={() => go(p.dates[Math.max(0, p.dates.length - 6)], p.dates[p.dates.length - 1])}>近 5 日</button>
-              <button type="button" className="rounded border border-line px-1.5 py-0.5 text-muted hover:border-brand hover:text-brand-text" onClick={() => go(p.dates[Math.max(0, p.dates.length - 21)], p.dates[p.dates.length - 1])}>近 20 日</button>
-              <button type="button" className="rounded border border-line px-1.5 py-0.5 text-muted hover:border-brand hover:text-brand-text" onClick={() => go(p.dates[Math.max(0, p.dates.length - 61)], p.dates[p.dates.length - 1])}>近 60 日</button>
+              <button type="button" aria-pressed={p.sessions === 5} className="rounded border border-line px-1.5 py-0.5 text-muted hover:border-brand hover:text-brand-text" onClick={() => quickRange(5)}>近 5 日</button>
+              <button type="button" aria-pressed={p.sessions === 20} className="rounded border border-line px-1.5 py-0.5 text-muted hover:border-brand hover:text-brand-text" onClick={() => quickRange(20)}>近 20 日</button>
+              <button type="button" aria-pressed={p.sessions === 60} className="rounded border border-line px-1.5 py-0.5 text-muted hover:border-brand hover:text-brand-text" onClick={() => quickRange(60)}>近 60 日</button>
               <button type="button" className="rounded border border-line px-1.5 py-0.5 text-muted hover:border-brand hover:text-brand-text" onClick={() => go(p.dates[0], p.dates[p.dates.length - 1])}>全部</button>
             </span>
           }
@@ -91,20 +89,22 @@ function IntervalPage() {
             <span className="text-muted">从</span>
             <select
               className="rounded border border-line bg-surface px-2 py-1"
+              aria-label="区间起始日期"
               value={p.from}
               onChange={(e) => go(e.target.value, p.to)}
             >
-              {p.dates.map((d) => (
+              {p.dates.filter((d) => d < p.to).map((d) => (
                 <option key={d} value={d}>{d}</option>
               ))}
             </select>
             <span className="text-muted">到</span>
             <select
               className="rounded border border-line bg-surface px-2 py-1"
+              aria-label="区间结束日期"
               value={p.to}
               onChange={(e) => go(p.from, e.target.value)}
             >
-              {p.dates.map((d) => (
+              {p.dates.filter((d) => d > p.from).map((d) => (
                 <option key={d} value={d}>{d}</option>
               ))}
             </select>
@@ -166,7 +166,7 @@ function IntervalPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {p.boards.slice(0, 40).concat(p.boards.slice(-10)).map((b) => (
+                    {displayBoards.map((b) => (
                       <tr key={b.name}>
                         <td className="max-w-[150px] truncate">{b.name}</td>
                         <td className="num text-right text-muted">{b.covered}/{b.members}</td>

@@ -77,6 +77,7 @@ function OverseasPage() {
   const navigate = Route.useNavigate();
   const [q, setQ] = useState("");
   const { list, indices, watch } = Route.useLoaderData();
+  const visibleRows = list ? sortOverseas(filterOverseas(list.rows, q), search.sort, true) : [];
 
   function go(patch: Partial<{ tab: Tab; market: OverseasMarket; page: number; sort: OverseasSort }>) {
     void navigate({
@@ -89,12 +90,9 @@ function OverseasPage() {
     <Frame decorHeader={false} wide
       aside="港美行情"
       ornamentContent={
-        // **真实数据**：indices[0] 是当前 tab 关注的那组指数里的第一个。
-        // pct 可能为 null（休市/没拿到）——那就只说名字，不编 0%。
-        indices && indices.quotes.length > 0 ? (
+        // 指数只在指数页加载，避免其它页把「没请求」误报成失败。
+        search.tab === "indices" && indices && indices.quotes.length > 0 ? (
           <span className="text-[12px] tabular-nums">
-      <PixelHeader label="OVERSEAS // GLOBAL" meta="港美指数与个股 · 时区不同，别拿它的涨跌当次日指引" />
-      <PixelHeader label="OVERSEAS // GLOBAL" meta="港美指数与个股 · 时区不同，别拿它的涨跌当次日指引" />
             {indices.quotes[0]!.name}
             {/* 用 chg（涨跌幅）不用 price：涨跌幅始终是现价和昨收算的比例，
                 与点位的缩放口径无关（见 overseas-index-batch.ts 的口径纪律）。 */}
@@ -102,8 +100,10 @@ function OverseasPage() {
               ? ` ${indices.quotes[0]!.chg > 0 ? "+" : ""}${indices.quotes[0]!.chg.toFixed(2)}%`
               : " 涨跌未取到"}
           </span>
-        ) : (
+        ) : search.tab === "indices" && !indices ? (
           <span className="text-[12px]">指数快照暂不可用</span>
+        ) : (
+          <span className="text-[12px]">{TABS.find((tab) => tab.id === search.tab)?.label ?? "港美行情"}</span>
         )
       }
     >
@@ -124,6 +124,7 @@ function OverseasPage() {
               key={tab.id}
               type="button"
               onClick={() => go({ tab: tab.id })}
+              aria-pressed={search.tab === tab.id}
               className={
                 "rounded border px-2.5 py-1 text-xs transition " +
                 (search.tab === tab.id ? "border-brand text-fg" : "border-line text-muted hover:text-fg")
@@ -146,6 +147,7 @@ function OverseasPage() {
                   key={m}
                   type="button"
                   onClick={() => go({ market: m, page: 1 })}
+                  aria-pressed={search.market === m}
                   className={
                     "rounded border px-2.5 py-1 text-xs transition " +
                     (search.market === m ? "border-brand text-fg" : "border-line text-muted hover:text-fg")
@@ -159,6 +161,7 @@ function OverseasPage() {
                   key={s}
                   type="button"
                   onClick={() => go({ sort: s, page: 1 })}
+                  aria-pressed={search.sort === s}
                   className={
                     "rounded border px-2 py-1 text-xs transition " +
                     (search.sort === s ? "border-brand text-fg" : "border-line text-muted hover:text-fg")
@@ -171,19 +174,32 @@ function OverseasPage() {
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
                 placeholder={`在本页里筛（${list?.size ?? 100} 只）`}
+                aria-label="筛选当前页港美股票"
                 className="w-44 rounded border border-line bg-transparent px-2 py-1 text-xs text-fg placeholder:text-muted"
               />
+              {q ? (
+                <button
+                  type="button"
+                  onClick={() => setQ("")}
+                  className="rounded border border-line px-2 py-1 text-xs text-muted hover:text-fg"
+                >
+                  清空筛选
+                </button>
+              ) : null}
+              <span aria-live="polite" className="text-[12px] text-muted">显示 {visibleRows.length} / {list?.rows.length ?? 0} 只</span>
               <span className="text-[12px] text-muted">
                 本页只有 {list?.size ?? 100} 只，筛不出来的就是不在这一页。要找特定的票去「个股查询」搜（联想接口搜全市场）。
               </span>
             </div>
 
             {!list ? (
-              <StateBlock kind="empty" title="没拉到" hint="东财港美域没返回。稍后再试，或者看「指数」那页有没有数据。" />
+              <StateBlock kind="error" title="港美行情暂时拉不到" hint="东财港美域没返回。稍后再试，或者打开「指数」页检查指数源。" />
             ) : list.rows.length === 0 ? (
               <StateBlock kind="empty" title="这一页没有数据" hint={list.why ?? "换个排序或翻页试试。"} />
+            ) : visibleRows.length === 0 ? (
+              <StateBlock kind="empty" title="当前页没有匹配股票" hint="清空筛选，或切换市场、排序后再找。" />
             ) : (
-              <MarketTable rows={sortOverseas(filterOverseas(list.rows, q), search.sort, true)} market={search.market} />
+              <MarketTable rows={visibleRows} market={search.market} />
             )}
 
             {list && list.total > 0 ? (
@@ -211,7 +227,7 @@ function OverseasPage() {
 
         {search.tab === "indices" ? (
           !indices ? (
-            <StateBlock kind="empty" title="没拉到" hint="指数走东财港美域，没返回就是它那边的问题。" />
+            <StateBlock kind="error" title="指数行情暂时拉不到" hint="指数走东财港美域，没返回就是它那边的问题。" />
           ) : indices.quotes.length === 0 ? (
             <StateBlock kind="empty" title="没有指数数据" />
           ) : (
@@ -239,7 +255,7 @@ function OverseasPage() {
 
         {search.tab === "watch" ? (
           !watch ? (
-            <StateBlock kind="empty" title="没拉到" hint="自选港美票是逐只问东财的，失败就是它那边的问题。" />
+            <StateBlock kind="error" title="自选行情暂时拉不到" hint="自选港美票是逐只问东财的，失败就是它那边的问题。" />
           ) : watch.rows.length === 0 ? (
             <StateBlock
               kind="empty"
@@ -247,7 +263,8 @@ function OverseasPage() {
               hint="去「自选与持仓」页加港美代码（hk00700 / usNVDA 这种带前缀的）。加完了回来看这里。"
             />
           ) : (
-            <table className="data-table w-full">
+            <div className="overflow-x-auto">
+            <table className="data-table w-full min-w-[640px]">
               <caption className="sr-only">自选里的港美票行情</caption>
               <thead>
                 <tr className="border-b border-line">
@@ -275,6 +292,7 @@ function OverseasPage() {
                 ))}
               </tbody>
             </table>
+            </div>
           )
         ) : null}
       </Panel>
@@ -284,7 +302,8 @@ function OverseasPage() {
 
 function MarketTable({ rows, market }: { rows: ReturnType<typeof sortOverseas>; market: OverseasMarket }) {
   return (
-    <table className="data-table w-full">
+    <div className="overflow-x-auto">
+    <table className="data-table w-full min-w-[720px]">
       <caption className="sr-only">{market === "hk" ? "港股" : "美股"}行情列表：代码、名称、现价、涨跌幅、成交额</caption>
       <thead>
         <tr className="border-b border-line">
@@ -316,5 +335,6 @@ function MarketTable({ rows, market }: { rows: ReturnType<typeof sortOverseas>; 
         ))}
       </tbody>
     </table>
+    </div>
   );
 }

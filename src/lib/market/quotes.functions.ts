@@ -1347,6 +1347,7 @@ export const getAIUsage = createServerFn({ method: "GET" }).handler(async () => 
   const { readAIUsage, usageStats } = await import("@/lib/market/ai-usage");
   const { readProfiles } = await import("@/lib/market/ai-profiles");
   const { referencePriceOf } = await import("@/lib/market/ai-prices");
+  const { shanghaiDate } = await import("@/lib/market/session");
   const { isOwner } = await requirePrincipal();
   if (!isOwner) return { allowed: false as const, entries: [], stats: null };
   const entries = await readAIUsage();
@@ -1355,7 +1356,7 @@ export const getAIUsage = createServerFn({ method: "GET" }).handler(async () => 
   const profiles = (await readProfiles().catch(() => ({ activeId: null, profiles: [] as never[] }))).profiles as {
     id: string; model: string; pricePromptPerM: number | null; priceCompletionPerM: number | null;
   }[];
-  const stats = usageStats(entries, new Date().toISOString().slice(0, 10), (entry) => {
+  const stats = usageStats(entries, shanghaiDate(), (entry) => {
     const profile = profiles.find((p) => p.id === entry.profileId);
     if (profile && profile.model === entry.model && (profile.pricePromptPerM != null || profile.priceCompletionPerM != null)) {
       return { prompt: profile.pricePromptPerM ?? 0, completion: profile.priceCompletionPerM ?? 0 };
@@ -2392,9 +2393,13 @@ export const getUserStrategies = createServerFn({ method: "GET" }).handler(async
     const { readFile } = await import("node:fs/promises");
     const raw = await readFile(dataPath("data", "strategies", "user-defined.json"), "utf8");
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as UserStrategy[]) : [];
-  } catch {
-    return [];
+    if (!Array.isArray(parsed)) throw new Error("策略清单格式无效：需要一个策略数组");
+    return parsed as UserStrategy[];
+  } catch (error) {
+    // 首次使用还没有文件属于正常空态；权限、磁盘或 JSON 问题要交给页面显示错误，
+    // 不要把「读失败」伪装成「还没有策略」。
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
   }
 });
 

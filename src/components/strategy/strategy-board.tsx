@@ -30,7 +30,13 @@ export function StrategyBoard({
   priceById: Map<string, number>;
   /** strategy-gates.json：母策略闸门的停用记录。 */
   gates?: Record<string, GateRecord>;
-  genomeCandidates?: { id: string; name?: string; status?: string; paperStatus?: string }[];
+  genomeCandidates?: {
+    id: string;
+    name?: string;
+    status?: string;
+    paperStatus?: string;
+    paperVerdict?: { reason?: string } | null;
+  }[];
 }) {
   const board = useMemo(() => buildStrategyBoard(days, variants, rowReturn), [days, variants]);
   const total = useMemo(() => bookTotal(days, rowReturn), [days]);

@@ -25,12 +25,18 @@ import { relTimeOf } from "@/lib/market/notes-view";
 import { useMountedNow } from "@/lib/ui/relative-time";
 
 export const Route = createFileRoute("/research/notes")({
-  loader: () => getNotes().catch(() => [] as Note[]),
+  loader: async () => {
+    try {
+      return { notes: await getNotes(), failed: false };
+    } catch {
+      return { notes: [] as Note[], failed: true };
+    }
+  },
   component: NotesPage,
 });
 
 function NotesPage() {
-  const loaded = Route.useLoaderData();
+  const { notes: loaded, failed: loadFailed } = Route.useLoaderData();
   // 相对时间挂载后才算：SSR 与 hydration 阶段 now 为 null，直接显示原始时间字符串。
   const now = useMountedNow();
   const [notes, setNotes] = useState<Note[] | null>(null);
@@ -122,6 +128,7 @@ function NotesPage() {
             onChange={(e) => setText(e.target.value)}
             rows={3}
             placeholder="看到什么想到什么。例如：这批货渠道反馈还行 / 三个月后回来核对是不是真的"
+            aria-label="写一条个人观察笔记"
             className="w-full resize-y rounded border border-line bg-transparent px-2.5 py-2 text-sm text-fg placeholder:text-muted"
           />
           <div className="flex flex-wrap items-center gap-2">
@@ -129,12 +136,14 @@ function NotesPage() {
               value={symbol}
               onChange={(e) => setSymbol(e.target.value)}
               placeholder="股票代码（可留空）"
+              aria-label="关联股票代码，可留空"
               className="w-36 rounded border border-line bg-transparent px-2 py-1 text-xs text-fg placeholder:text-muted"
             />
             <input
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="名称（可留空）"
+              aria-label="关联股票名称，可留空"
               className="w-36 rounded border border-line bg-transparent px-2 py-1 text-xs text-fg placeholder:text-muted"
             />
             <button
@@ -157,6 +166,7 @@ function NotesPage() {
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             placeholder="按代码筛，如 sh600519"
+            aria-label="按股票代码筛选笔记"
             className="w-44 rounded border border-line bg-transparent px-2 py-1 text-xs text-fg placeholder:text-muted"
           />
           {filter ? (
@@ -169,16 +179,19 @@ function NotesPage() {
 
         {shown.length === 0 ? (
           <StateBlock
-            kind="empty"
-            title={list.length === 0 ? "还没有笔记" : "这个筛法下没有笔记"}
+            kind={loadFailed ? "error" : "empty"}
+            title={loadFailed ? "本机笔记读取失败" : list.length === 0 ? "还没有笔记" : "这个筛法下没有笔记"}
             hint={
-              list.length === 0
+              loadFailed
+                ? "笔记文件暂时读不到。检查本机 data/notes.json 后刷新再试。"
+                : list.length === 0
                 ? "上面写一条试试。想到什么记什么，回头好核对——笔记的价值全在「回头看它准不准」。"
                 : "换个代码或清除筛选。"
             }
           />
         ) : (
-          <table className="data-table w-full">
+          <div className="overflow-x-auto">
+          <table className="data-table w-full min-w-[760px]">
             <caption className="sr-only">你写的笔记：时间、关联股票、内容</caption>
             <thead>
               <tr className="border-b border-line">
@@ -237,7 +250,7 @@ function NotesPage() {
                           }}
                           className="rounded border border-line px-2 py-0.5 text-[12px] text-muted hover:text-fg"
                         >
-                          改
+                          编辑
                         </button>
                         <button
                           type="button"
@@ -245,7 +258,7 @@ function NotesPage() {
                           disabled={busy}
                           className="rounded border border-line px-2 py-0.5 text-[12px] text-muted hover:text-warn disabled:opacity-40"
                         >
-                          删
+                          删除
                         </button>
                       </div>
                     )}
@@ -254,6 +267,7 @@ function NotesPage() {
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </Panel>
     </Frame>

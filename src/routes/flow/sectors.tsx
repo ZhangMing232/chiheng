@@ -164,13 +164,24 @@ function SectorsPage() {
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="搜板块名或 BK 代码"
+            aria-label="搜索板块名称或代码"
             className="w-44 rounded border border-line bg-transparent px-2 py-1 text-xs text-fg placeholder:text-muted"
           />
+          {q ? (
+            <button
+              type="button"
+              onClick={() => setQ("")}
+              className="rounded border border-line px-2 py-1 text-xs text-muted hover:text-fg"
+            >
+              清空搜索
+            </button>
+          ) : null}
           <div className="flex items-center gap-1">
             {(Object.keys(SORT_LABEL) as SortKey[]).map((key) => (
               <button
                 key={key}
                 type="button"
+                aria-pressed={sort === key}
                 onClick={() => {
                   if (sort === key) setDesc(!desc);
                   else {
@@ -188,13 +199,15 @@ function SectorsPage() {
               </button>
             ))}
           </div>
-          <span className="text-[12px] text-muted">
+          <span aria-live="polite" className="text-[12px] text-muted">
+            当前 {rows.length} / {table.rows.length} 个板块。{" "}
             数字来自落盘缓存，不是实时行情。月度涨跌以上月月末收盘为基准；当月没走完的月份标「进行中」。
             「当月」是最新一个完整月，「温度计」看的是近三个完整月——两者可以相反（鼠标停在方向上看依据）。
           </span>
         </div>
 
-        <table className="data-table w-full">
+        <div className="overflow-x-auto">
+          <table className="data-table w-full min-w-[760px]">
           <caption className="sr-only">行业板块列表：成分股数、最新完整月的涨跌与主力净流入、温度计方向</caption>
           <thead>
             <tr className="border-b border-line">
@@ -210,11 +223,17 @@ function SectorsPage() {
             {rows.map((r) => (
               <tr
                 key={r.code}
-                onClick={() => pick(r.code)}
-                className={"cursor-pointer border-b border-line/60 transition hover:bg-brand-soft/20 " + (picked === r.code ? "bg-brand-soft/30" : "")}
+                className={"border-b border-line/60 transition hover:bg-brand-soft/20 " + (picked === r.code ? "bg-brand-soft/30" : "")}
               >
                 <td className={tdClass("text-left")}>
-                  <span className="text-fg">{r.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => pick(r.code)}
+                    aria-pressed={picked === r.code}
+                    className="text-left text-fg underline-offset-2 hover:underline focus-visible:underline"
+                  >
+                    {r.name}
+                  </button>
                   <span className="ml-1.5 text-[12px] text-muted">{r.code}</span>
                 </td>
                 <td className={tdClass()}>{r.members}</td>
@@ -229,27 +248,58 @@ function SectorsPage() {
               </tr>
             ))}
           </tbody>
-        </table>
+          </table>
+        </div>
+
+        {rows.length === 0 ? (
+          <StateBlock kind="empty" title="没有匹配的板块" hint={q ? "清空搜索或换一个板块名、BK 代码。" : "当前没有可显示的板块。"} />
+        ) : null}
 
         {table.gaps.length > 0 ? <GapList items={table.gaps} /> : null}
       </Panel>
 
-      {picked && detail ? <BoardDetailPanel detail={detail} /> : null}
+      {picked && detail ? (
+        <BoardDetailPanel
+          detail={detail}
+          onClose={() => void navigate({ to: "/flow/sectors", search: { board: "", view } })}
+        />
+      ) : null}
       {picked && !detail ? (
-        <Panel title="板块详情" note="没读到">
-          <StateBlock kind="empty" title="这个板块没有数据" hint="可能月度没抓过，或者板块代码对不上（索引是旧抓的）。" />
+        <Panel
+          title="板块详情"
+          note="没读到"
+          action={
+            <button
+              type="button"
+              onClick={() => void navigate({ to: "/flow/sectors", search: { board: "", view } })}
+              className="rounded border border-line px-2 py-1 text-xs text-muted hover:text-fg"
+            >
+              关闭详情
+            </button>
+          }
+        >
+          <StateBlock kind="empty" title="没有匹配的板块详情" hint="板块索引可能已经更新；重新选择板块后再查看。" />
         </Panel>
       ) : null}
     </Frame>
   );
 }
 
-function BoardDetailPanel({ detail }: { detail: BoardDetail }) {
+function BoardDetailPanel({ detail, onClose }: { detail: BoardDetail; onClose: () => void }) {
   const tag = DIRECTION_TAG[detail.thermo.direction];
   return (
     <Panel
       title={`${detail.name} · ${detail.code}`}
       note={`${detail.members.length} 只成分股 · 月度 ${detail.monthlyDate ?? "无"}`}
+      action={
+        <button
+          type="button"
+          onClick={onClose}
+          className="rounded border border-line px-2 py-1 text-xs text-muted hover:text-fg"
+        >
+          关闭详情
+        </button>
+      }
     >
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-3.5 py-2">
         <Tag tone={tag.tone}>温度计 {tag.text}</Tag>
@@ -262,7 +312,8 @@ function BoardDetailPanel({ detail }: { detail: BoardDetail }) {
       {detail.months.length === 0 ? (
         <StateBlock kind="empty" title="没有月度数据" hint="跑 scripts/fetch-industry-monthly.mjs。" />
       ) : (
-        <table className="data-table w-full">
+        <div className="overflow-x-auto">
+          <table className="data-table w-full min-w-[640px]">
           <caption className="sr-only">{detail.name} 的月度序列：涨跌、主力净流入、换手、交易日数</caption>
           <thead>
             <tr className="border-b border-line">
@@ -291,7 +342,8 @@ function BoardDetailPanel({ detail }: { detail: BoardDetail }) {
               </tr>
             ))}
           </tbody>
-        </table>
+          </table>
+        </div>
       )}
 
       {detail.members.length > 0 ? (

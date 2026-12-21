@@ -50,10 +50,14 @@ export function useRowMenu() {
 
   const openFor = (event: MouseEvent, items: RowMenuItem[]) => {
     event.preventDefault();
-    setMenu({ x: event.clientX, y: event.clientY, items });
+    openAt(event.clientX, event.clientY, items);
   };
 
-  return { menu, openFor, close: () => setMenu(null) };
+  const openAt = (x: number, y: number, items: RowMenuItem[]) => {
+    setMenu({ x, y, items });
+  };
+
+  return { menu, openFor, openAt, close: () => setMenu(null) };
 }
 
 /** 菜单本体。挂在页面根部一次，所有表格行共用。 */

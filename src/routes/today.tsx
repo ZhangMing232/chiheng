@@ -28,6 +28,8 @@ import { StockName } from "@/components/screener/stock-name";
 import { idFromSixDigit } from "@/lib/market/markets";
 import { shanghaiMinutes } from "@/lib/market/session";
 import { getFollowPlan } from "@/lib/market/follow-plan.functions";
+import type { FollowPlanOrder } from "@/lib/market/follow-plan";
+import { STYLES } from "@/lib/market/strategies";
 import { FollowPlanPanel } from "@/components/follow-plan-panel";
 
 
@@ -251,14 +253,21 @@ function DecisionPage() {
     }
   }
 
+  // 跟单方案与审核信号按六位代码并排关联；这里只展示服务端既有结果，不重算下单条件。
+  const planByCode = new Map(
+    (followPlan?.plan?.orders ?? []).map((order) => [sixDigitCode(order.code), order] as const),
+  );
+
   // ── 三路信号合成一张矩阵（前瞻 / 短线 / 中长线）──
   // 为什么要合成一张：三条腿的价格在同一列，才比得出「今天到底哪几笔能成交」。
   type Row = {
-    path: string; pathTone: string; name: string; code: string; id: string;
+    path: string; pathTone: string; strategy: string; name: string; code: string; id: string;
     price: string; priceNote: string; why: string;
+    approval: string; approvalTone: "ok" | "no" | "wait";
     status: string; statusTone: "ok" | "no" | "wait"; dead?: boolean; exit: string;
     /** 账本真实成交状态；只用账本 entry，绝不用理论成交 fillPrice。 */
     book: string; bookTone: "ok" | "muted" | "warn";
+    plan?: FollowPlanOrder;
     /** 短线腿是观察名单：已淘汰策略不建仓，不计入「可买」。 */
     observeOnly?: boolean;
   };
@@ -291,15 +300,18 @@ function DecisionPage() {
     const statusText = st ? FILL_STATUS_LABEL[st] : noBuy ? "一字板·买不进" : lr?.buyPrice != null ? "成交" : "待开盘";
     const statusTone = st ? fillStatusTone(st) : noBuy ? "no" : lr?.buyPrice != null ? "ok" : "wait";
     rows.push({
-      path: "前瞻", pathTone: "text-muted",
+      path: "前瞻", pathTone: "text-muted", strategy: k.rule,
       name: k.name, code: k.code.replace(/^(sh|sz|bj)/, ""), id: k.code,
       price: lr?.buyPrice != null ? lr.buyPrice.toFixed(2) : k.basis.close.toFixed(2),
       priceNote: lr?.buyPrice != null ? "今开" : st === "suspended" ? "停牌" : st === "missing" ? "无数据" : "选股价",
       why: `${k.rule} · ${k.basis.streak}板${lr?.fillNote ? ` · ${lr.fillNote}` : ""}`,
-      status: statusText,
+      approval: "前瞻落档",
+      approvalTone: "wait",
+      status: statusText === "成交" ? "理论成交" : statusText,
       statusTone,
       dead: noBuy || st === "suspended" || st === "missing", exit: "当日收盘",
       ...bookCell(k.code),
+        plan: planByCode.get(sixDigitCode(k.code)),
     });
   }
 
@@ -312,37 +324,36 @@ function DecisionPage() {
       rows.push({
         path: label,
         pathTone: label === "短线" ? "text-brand" : "text-brand-text",
+        strategy: sig.strategy,
         name: sig.name, code: sig.code, id: sig.id,
         price: skip ? "不追高·放弃" : String(sig.order?.price ?? sig.buyPrice),
         priceNote: skip ? "" : observeOnly ? "观察" : sig.fill?.status === "filled" ? "竞价价" : "可买",
         why: sig.order?.basis ?? sig.order?.skipReason ?? sig.reason.slice(0, 28),
-        // 2026-11-17 修：信号快照是 09:26 冻结的，账本后来真买了它不回填——
-        // 同一行「待判定」+「已买」自相矛盾。账本有这笔时状态列以账本为准。
+        approval: sig.verdict === "ok" ? "审核通过" : sig.verdict === "warn" ? "需留意" : "未通过",
+        approvalTone: sig.verdict === "ok" ? "ok" : sig.verdict === "warn" ? "wait" : "no",
+        // 日 K 推算与真实账本分列，不能用账本成交回写成理论状态。
         status: observeOnly
           ? "观察·不建仓"
           : skip
             ? "放弃"
-            : (bookByCode.get(sixDigitCode(sig.code)) || (holdingByCode.get(sixDigitCode(sig.code)) != null))
-              ? "已成交"
-              : sig.fill?.status === "filled"
-                ? "成交"
-                : sig.fill?.status === "missed"
-                  ? "未成交"
-                  : "待判定",
+            : sig.fill?.status === "filled"
+              ? "理论触价"
+              : sig.fill?.status === "missed"
+                ? "理论未触价"
+                : "待日 K 结算",
         statusTone: observeOnly
           ? "wait"
           : skip
             ? "no"
-            : (bookByCode.get(sixDigitCode(sig.code)) || (holdingByCode.get(sixDigitCode(sig.code)) != null))
+            : sig.fill?.status === "filled"
               ? "ok"
-              : sig.fill?.status === "filled"
-                ? "ok"
-                : sig.fill?.status === "missed"
-                  ? "no"
-                  : "wait",
+              : sig.fill?.status === "missed"
+                ? "no"
+                : "wait",
         dead: skip,
         exit: sig.holdDays ? `第 ${sig.holdDays} 日` : "按纪律",
         ...bookCell(sig.code),
+        plan: planByCode.get(sixDigitCode(sig.code)),
         observeOnly: observeOnly || undefined,
       });
     }
@@ -355,10 +366,13 @@ function DecisionPage() {
     rows.push({
       path: "账本补充",
       pathTone: "text-muted",
+      strategy: STYLES.find((style) => style.id === t.style)?.name ?? (t.variant ? `挑战者 ${t.variant}` : "账本策略"),
       name: t.name, code: t.code, id: (t as { id?: string }).id ?? key,
       price: t.entry.toFixed(2),
       priceNote: "买入价",
       why: t.variant ? (t.variant === "foresight" ? "前瞻验证腿" : `挑战者 ${t.variant}`) : "冠军腿 · 本页名单未列",
+      approval: "本页未列",
+      approvalTone: "wait",
       status: held != null ? "已成交" : "已平仓",
       statusTone: "ok",
       dead: false,
@@ -367,6 +381,8 @@ function DecisionPage() {
       bookTone: "ok",
     });
   }
+  const matrixRows = splitMatrixRows(rows.filter((row) => row.path !== "账本补充"));
+  const bookOnlyRows = rows.filter((row) => row.path === "账本补充");
   const promo1 = (() => {
     const ds = ladder3.dates;
     const d = ds[ds.length - 1];
@@ -375,6 +391,19 @@ function DecisionPage() {
     return one && one.total > 0 ? `${((one.promoted / one.total) * 100).toFixed(0)}%` : "—";
   })();
 
+  const executionFallback = (row: Row): string => {
+    if (row.observeOnly) return "观察票 · 不建仓";
+    if (!followPlan?.plan) return "不可确认 · 执行方案不可用";
+    if (row.path === "前瞻") return "前瞻验证 · 不进入跟单";
+    if (row.path === "账本补充") return "历史账本记录";
+    if (row.approval === "审核通过") return "不可跟 · 未生成执行单";
+    if (row.approval === "需留意") return "暂不可跟 · 审核需留意";
+    return "不可跟 · 审核未通过";
+  };
+  const executionPassLabel = followPlan?.plan?.mode === "sample-factory"
+    ? "条件通过 · 仓位示意"
+    : "可跟 · 账户计划通过";
+
   return (
     <>
     <Frame wide>
@@ -382,7 +411,7 @@ function DecisionPage() {
         {/* ── 顶栏：阶段 + 当前模式（熊市=竞价买单 / 牛市=拿住）── */}
         <div className="px-mod4 flex flex-wrap items-center justify-between gap-3 border border-line bg-surface px-4 py-3">
           <div className="flex flex-wrap items-baseline gap-3">
-            <span className="px-num text-xs tracking-widest text-muted">SYS//TODAY</span>
+            <span className="px-num text-xs tracking-widest text-muted">今日工作台</span>
             <span className="text-xl font-bold tracking-tight">今天<b className="text-brand">·</b>怎么做</span>
             <span className="px-num text-xs text-muted">
               {pool?.date ?? "—"} · {pool?.sealed ? "收盘封印" : "盘中未定"}
@@ -393,17 +422,27 @@ function DecisionPage() {
               {describeEnvironment(routerInput)}
             </span>
             <span className="px-num text-[12px] text-muted">情绪 {mood.band}</span>
-            <span className="px-num text-[12px] text-muted">今日可挂单 {actionableBuys.length} 只</span>
+            <span className="px-num text-[12px] text-muted">竞价审核通过 {actionableBuys.length} 只</span>
+            <span className="px-num text-[12px] text-muted">
+              {followPlan?.plan?.mode === "sample-factory" ? "条件通过（仓位示意）" : "账户执行条件通过"} {followPlan?.plan?.executableCount ?? "—"} 只
+            </span>
             <span className="px-num text-[12px] text-muted">账本成交 {reconcile.bookTradeCount} 笔</span>
           </div>
         </div>
         <div className="px-hazard" aria-hidden="true" />
 
+        <nav aria-label="今日页面快捷入口" className="sticky top-20 z-20 -mx-1 flex gap-1 overflow-x-auto border-b border-line bg-bg/95 px-1 py-1 backdrop-blur md:top-12">
+          <a href="#signal-list" className="shrink-0 rounded border border-brand/40 bg-brand-soft px-3 py-1.5 text-[12px] font-medium text-brand-text">逐票执行台</a>
+          <a href="#follow-plan" className="shrink-0 rounded border border-line px-3 py-1.5 text-[12px] text-muted hover:bg-surface-2 hover:text-fg">方案与风控</a>
+          <a href="#market-context" className="shrink-0 rounded border border-line px-3 py-1.5 text-[12px] text-muted hover:bg-surface-2 hover:text-fg">市场背景</a>
+          <a href="#exit-rules" className="shrink-0 rounded border border-line px-3 py-1.5 text-[12px] text-muted hover:bg-surface-2 hover:text-fg">卖出与盯盘</a>
+        </nav>
+
         {/* ── ① 当前模式决策卡：整页第一焦点，一眼知道「现在该干什么」── */}
         <div className={"px-mod4 border px-4 py-4 " + (mode.key === "hold_etf" ? "border-up/50 bg-up-soft" : mode.key === "attack_signal" ? "border-brand/50 bg-surface" : "border-line bg-surface")}>
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div>
-              <span className="px-num text-[12px] tracking-widest text-brand">MODE // 当前打法</span>
+              <span className="px-num text-[12px] tracking-widest text-brand">当前打法</span>
               <div className="mt-1 text-2xl font-bold tracking-tight">{mode.title}</div>
             </div>
             <div className="flex flex-col items-end gap-1">
@@ -428,7 +467,7 @@ function DecisionPage() {
           {mode.key === "attack_signal" ? (
             /* 有 t≥2 信号：过判决的真机会，顶到最前 */
             <div className="mt-3 border border-brand/50 bg-surface2 px-3 py-3">
-              <div className="px-num text-[12px] tracking-widest text-brand">VERIFIED SIGNAL // 过判决信号</div>
+              <div className="px-num text-[12px] tracking-widest text-brand">通过验证的信号</div>
               <div className="mt-2 grid gap-px border border-line bg-line sm:grid-cols-2 lg:grid-cols-3">
                 {mode && (dailySignal?.passed ?? []).map((s) => (
                   <div key={s.name} className="bg-surface px-3 py-2.5">
@@ -535,10 +574,254 @@ function DecisionPage() {
 
         {/* ── 今日跟单方案：账户预算 × 未结持仓 × 09:26 审核通过的信号 ──
             回答「按我的资金，今天买什么、买多少股、最多亏多少、什么规则」。 */}
-        <FollowPlanPanel result={followPlan} />
+        <div id="follow-plan" className="scroll-mt-24 md:scroll-mt-16">
+          <FollowPlanPanel result={followPlan} />
+        </div>
+
+        <ZoneHeader
+          no="②"
+          title="今晨定价"
+          when="今日 09:26 竞价审核"
+          canAct={stageAfter532()}
+          warn="这一区的价是今早竞价定的；开盘后才拿到开盘价，收盘后它就不再变"
+        />
+
+        {/* ── 两批票的来历：折叠进矩阵上方的一行说明（2026-11-14 第 13 轮）──
+            原来是一整块 143px 的说明 + 标题条，排在矩阵前面：用户打开「今天买什么」
+            要先读两段「两条链是什么」才看到票。信息不删，改成折叠。 */}
+        <details className="border border-line bg-surface">
+          <summary className="cursor-pointer select-none px-3 py-2 text-[12px] text-muted hover:text-fg">
+            <span className="px-num tracking-widest text-brand">信号来源</span>
+            <span className="ml-2">两套独立扫描 · 重合是巧合不是联动（点开看两条链的来历）</span>
+          </summary>
+        <div className="grid gap-2 border-t border-line p-2 sm:grid-cols-2">
+          <div className="border border-line bg-surface px-3 py-2">
+            <div className="flex items-baseline gap-2">
+              <span className="px-path text-muted"><PxIcon kind="rocket" color="#22e6ff" /> 前瞻链</span>
+              <span className="px-num text-[12px] text-muted">连板 / 封单 · 昨收落档</span>
+            </div>
+            <p className="mt-1 text-[12px] leading-relaxed text-muted">
+              来自昨收后的落档（forecast.locked，隔夜持仓），落档之后不改——「昨天定好、开盘前就挂着」的那批，不进竞价审核名单。
+            </p>
+          </div>
+          <div className="border border-line bg-surface px-3 py-2">
+            <div className="flex items-baseline gap-2">
+              <span className="px-path text-brand-text"><PxIcon kind="blade" color="#22e6ff" /> 信号链</span>
+              <span className="px-num text-[12px] text-muted">低估值 / 题材补涨 · 今早 09:26 竞价审核</span>
+            </div>
+            <p className="mt-1 text-[12px] leading-relaxed text-muted">
+              来自今早竞价审核（reviewed.json）：短线跟题材、中长线跟低估值。和前瞻链是两套独立扫描，没有谁复选谁。
+            </p>
+            <p className="mt-1 text-[12px] leading-relaxed text-warn">
+              短线（题材补涨）一套<b className="text-fg">已淘汰、只结算历史仓</b>，记账进程不会为它建仓
+              （<code className="px-num">ACTIVE_STYLES=[&quot;value&quot;]</code>）。所以短线那几行是<b className="text-fg">观察名单</b>，
+              不是今天的买入计划——看到它们没进账本，不是丢单。
+            </p>
+          </div>
+        </div>
+        </details>
+
+        {/* ── 买入矩阵 ── */}
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="px-slash">今日候选信号</span>
+          <span className="px-st ok">今晨 09:26 竞价审核</span>
+          <span className="h-px flex-1 bg-line" />
+          <span className="px-num text-[12px] text-muted">参考价用于对照；可执行触发价与仓位见逐票方案</span>
+        </div>
+
+        <div id="signal-list" className="px-mod4 scroll-mt-24 border border-line bg-surface md:scroll-mt-16">
+          <div className="grid gap-2 p-2 md:hidden">
+            {matrixRows.actionable.map((r) => (
+              <article key={r.path + r.code} className="border border-line bg-surface-2 p-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <button type="button" onClick={() => void openDetail(r.id, r.name)} className="font-semibold hover:underline">{r.name}</button>
+                    <span className="px-code ml-1 text-muted">{r.code}</span>
+                    <div className="mt-0.5 text-[12px] text-muted">{r.path} · 策略 {r.strategy} · {r.why}</div>
+                  </div>
+                  <span className="px-num text-sm font-semibold text-brand">{r.price} {r.priceNote}</span>
+                </div>
+                <div className="mt-2 grid grid-cols-2 gap-2 border-t border-line pt-2 text-[12px]">
+                  <div><span className="text-muted">审核 </span><span className={r.approvalTone === "ok" ? "text-up" : r.approvalTone === "no" ? "text-down" : "text-warn"}>{r.approval}</span></div>
+                  <div><span className="text-muted">账本 </span><span className={r.bookTone === "ok" ? "text-up" : r.bookTone === "warn" ? "text-warn" : "text-muted"}>{r.book}</span></div>
+                  <div className="col-span-2">
+                    <span className="text-muted">执行 </span>
+                    {r.plan ? (
+                      <span className={r.plan.allowed ? "text-up" : "text-warn"}>
+                        {r.plan.allowed ? `${executionPassLabel} · 触发 ${r.plan.entry.toFixed(2)} · ${r.plan.shares} 股 · ¥${Math.round(r.plan.amount)}` : `不可跟 · ${r.plan.blockReason ?? "执行检查拦截"}`}
+                        {` · 止损 ${r.plan.stop?.toFixed(2) ?? "—"} · 目标 ${r.plan.target?.toFixed(2) ?? "—"} · 持有 ${r.plan.holdDays ?? "—"} 日 · 最大亏损 ${r.plan.maxLoss != null ? `¥${Math.round(r.plan.maxLoss)}` : "—"}`}
+                      </span>
+                    ) : <span className="text-muted">{executionFallback(r)}</span>}
+                    {r.plan?.trigger ? <details className="col-span-2 mt-1 text-[12px] text-muted"><summary className="cursor-pointer">触发条件</summary><div className="mt-1">{r.plan.trigger}</div></details> : null}
+                  </div>
+                  <div className="col-span-2 text-muted">日 K 理论状态：{r.status} · {r.exit}</div>
+                </div>
+              </article>
+            ))}
+            {matrixRows.observing.length > 0 ? (
+              <details className="border border-line px-3 py-2">
+                <summary className="cursor-pointer text-[12px] text-muted">观察名单 · {matrixRows.observing.length} 只（只跟踪，不建仓）</summary>
+                <div className="mt-2 grid gap-2">
+                  {matrixRows.observing.map((r) => (
+                    <div key={r.path + r.code} className="border border-line bg-surface-2 p-2.5">
+                      <button type="button" onClick={() => void openDetail(r.id, r.name)} className="font-medium hover:underline">{r.name}</button>
+                      <span className="px-code ml-1 text-muted">{r.code}</span>
+                      <div className="mt-1 text-[12px] text-muted">{r.approval} · 不建仓 · {r.book}</div>
+                    </div>
+                  ))}
+                </div>
+              </details>
+            ) : null}
+            {bookOnlyRows.length > 0 ? (
+              <details className="border border-line px-3 py-2">
+                <summary className="cursor-pointer text-[12px] text-muted">账本补充 · {bookOnlyRows.length} 笔（今日信号表未列出的成交）</summary>
+                <div className="mt-2 grid gap-2">
+                  {bookOnlyRows.map((r) => (
+                    <div key={r.path + r.code} className="border border-line bg-surface-2 p-2.5">
+                      <button type="button" onClick={() => void openDetail(r.id, r.name)} className="font-medium hover:underline">{r.name}</button>
+                      <span className="px-code ml-1 text-muted">{r.code}</span>
+                      <div className="mt-1 text-[12px] text-muted">{r.strategy} · 真实成交 {r.book}</div>
+                    </div>
+                  ))}
+                </div>
+              </details>
+            ) : null}
+          </div>
+          <div className="hidden overflow-x-auto md:block">
+          <table className="px-tbl">
+            <thead>
+              <tr>
+                <th>路 / 策略</th><th>标的</th><th style={{ textAlign: "right" }}>参考买价</th><th>依据</th><th>审核</th><th>执行 / 仓位 / 止损</th><th>真实账本</th><th>日 K 理论状态</th>
+              </tr>
+            </thead>
+            <tbody>
+              {/* 主矩阵只放「今天可能成交的」：前瞻 + 中长线 + 未放弃的短线。
+                  观察行（短线·已淘汰策略）单独折叠在后面——它们永远不建仓，
+                  却原先和可买标的同优先级占 8 行 528px（38% 矩阵高度），
+                  用户打开「今天买什么」先看到一堆买不了的票（2026-11-14 实测）。 */}
+              {matrixRows.actionable.map((r) => (
+                <tr key={r.path + r.code} className={(r.dead ? "is-dead " : "") + "px-jitter"}>
+                  <td className={"px-path " + r.pathTone}>
+                    <span className="inline-flex items-center gap-1.5">
+                      <PxIcon
+                        kind={r.path === "前瞻" ? "rocket" : r.path === "短线" ? "blade" : "shield"}
+                        color={r.dead ? "#ff6ea4" : r.path === "中长线" ? "#a6ff3d" : "#22e6ff"}
+                      />
+                    {r.path}<small className="block text-[11px] font-normal text-muted">{r.strategy}</small>
+                    </span>
+                  </td>
+                  <td>
+                    <button type="button" onClick={() => void openDetail(r.id, r.name)} className="px-name hover:underline">{r.name}</button>
+                    <span className="px-code">{r.code}</span>
+                  </td>
+                  <td className="px-price text-brand">
+                    {r.price}
+                    {r.priceNote ? <small className="block text-[12px] font-normal text-muted">{r.priceNote}</small> : null}
+                  </td>
+                  <td className="px-why">{r.why}</td>
+                  <td><span className={"px-st " + r.approvalTone}>{r.approval}</span></td>
+                  <td className="px-why">
+                    {r.plan ? (
+                      <>
+                        <span className={r.plan.allowed ? "text-up" : "text-warn"}>{r.plan.allowed ? executionPassLabel : "不可跟"}</span>
+                        <span className="px-num text-fg"> · {r.plan.allowed ? `触发 ${r.plan.entry.toFixed(2)} · ${r.plan.shares} 股 / ¥${Math.round(r.plan.amount)}` : (r.plan.blockReason ?? "执行检查拦截")}</span>
+                        <span className="block text-muted">止损 {r.plan.stop?.toFixed(2) ?? "—"} · 目标 {r.plan.target?.toFixed(2) ?? "—"} · 持有 {r.plan.holdDays ?? "—"} 日 · 最大亏损 {r.plan.maxLoss != null ? `¥${Math.round(r.plan.maxLoss)}` : "—"}</span>
+                        {r.plan.trigger ? <details className="mt-1 text-[12px] text-muted"><summary className="cursor-pointer">查看触发条件</summary><div className="mt-1">{r.plan.trigger}</div></details> : null}
+                      </>
+                    ) : <span className="text-muted">{executionFallback(r)}</span>}
+                  </td>
+                  <td>
+                    <span className={"px-num text-[12px] " + (r.bookTone === "ok" ? "text-brand" : r.bookTone === "warn" ? "text-warn" : "text-muted")}>
+                      {r.book}
+                    </span>
+                  </td>
+                  <td className="px-why"><span className={"px-st " + r.statusTone}>{r.status}</span><span className="block text-muted">日 K 推算 · {r.exit}</span></td>
+                </tr>
+              ))}
+              {matrixRows.actionable.length === 0 ? (
+                <tr><td colSpan={8} className="px-why" style={{ padding: 16 }}>今天没有可成交的候选。</td></tr>
+              ) : null}
+              {/* 观察名单：短线腿（已淘汰策略）的票，永远不建仓，折叠起来不占核心位置。
+                  用 <details> 保留全部信息——想看的人展开，不看的人不受干扰。 */}
+              {matrixRows.observing.length > 0 ? (
+                <tr>
+                  <td colSpan={8} style={{ padding: 0 }}>
+                    <details className="border-t border-line">
+                      <summary className="cursor-pointer select-none px-3 py-2 text-[12px] text-muted hover:text-fg">
+                        观察名单 · {matrixRows.observing.length} 只（短线腿已淘汰，只跟踪不建仓 · 点开）
+                      </summary>
+                      <table className="px-tbl w-full">
+                        <tbody>
+                          {matrixRows.observing.map((r) => (
+                            <tr key={r.path + r.code} className="is-dead px-jitter">
+                              <td className={"px-path " + r.pathTone}>
+                                <span className="inline-flex items-center gap-1.5">
+                                  <PxIcon kind="blade" color="#ff6ea4" />
+                                  {r.path}
+                                </span>
+                              </td>
+                              <td>
+                                <button type="button" onClick={() => void openDetail(r.id, r.name)} className="px-name hover:underline">{r.name}</button>
+                                <span className="px-code">{r.code}</span>
+                              </td>
+                              <td className="px-price text-brand">{r.price}</td>
+                              <td className="px-why">{r.why}</td>
+                              <td><span className={"px-st " + r.approvalTone}>{r.approval}</span></td>
+                              <td className="px-why">观察 · 不建仓</td>
+                              <td><span className="px-num text-[12px] text-muted">{r.book}</span></td>
+                              <td className="px-why">{r.status} · {r.exit}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </details>
+                  </td>
+                </tr>
+              ) : null}
+              {bookOnlyRows.length > 0 ? (
+                <tr>
+                  <td colSpan={8} className="p-0">
+                    <details className="border-t border-line">
+                      <summary className="cursor-pointer select-none px-3 py-2 text-[12px] text-muted hover:text-fg">账本补充 · {bookOnlyRows.length} 笔（今日信号表未列出的成交）</summary>
+                      <table className="px-tbl w-full">
+                        <tbody>
+                          {bookOnlyRows.map((r) => (
+                            <tr key={r.path + r.code}>
+                              <td className="px-path text-muted">{r.strategy}</td>
+                              <td><button type="button" onClick={() => void openDetail(r.id, r.name)} className="px-name hover:underline">{r.name}</button><span className="px-code">{r.code}</span></td>
+                              <td className="px-price text-brand">{r.book}</td>
+                              <td className="px-why">历史账本记录</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </details>
+                  </td>
+                </tr>
+              ) : null}
+            </tbody>
+          </table>
+          </div>
+          <div className="border-t border-line px-3 py-2 text-[12px] leading-relaxed text-muted">
+            前瞻命中 49.1%（基准 46.0%）· 追买 87.9% 跑输 94.4% · 8.3% 一字板买不进 · 低估值线上 20 笔 +3.33pp 但从未回测验证 · 题材补涨 +0.06% 无超额。<b className="text-fg">能买到 ≠ 更能赚。</b>
+          </div>
+          {/* 对账：把「今天说了什么」和账本「真买了什么」摆在一起，两边不再各说各的。 */}
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-t border-line px-3 py-2 text-[12px] leading-relaxed text-muted">
+            <span className="px-num tracking-widest text-brand">对账 // {reconcile.date || "日期未知"}</span>
+            <span className="text-fg">{reconcileSummary(reconcile)}</span>
+            <span>· /today 有账本没买 {reconcile.signalOnly.length} 只 · 账本买了本页没提 {reconcile.bookOnly.length} 笔</span>
+            {reconcile.missing ? <span className="text-warn">{reconcile.missing}，「未买」不可信</span> : null}
+            <Link to="/strategies/positions" className={scopeNoteLinkClass}>策略追踪 →</Link>
+          </div>
+          <div className="border-t border-line px-3 py-2 text-[12px] leading-relaxed text-muted">
+            「日 K 理论状态」是按当天日 K <b className="text-fg">事后重算的触价情况</b>；「真实账本」是记账进程
+            <b className="text-fg">当时记下的真实成交</b>。两者口径不同，列在一起只为对得上号，
+            本页不拿理论价冒充成交价，也不改任何买卖。
+          </div>
+        </div>
 
         {/* ── 指标带：等宽大数字 ── */}
-        <div className="grid grid-cols-3 gap-px overflow-hidden border border-line bg-line sm:grid-cols-6">
+        <div id="market-context" className="scroll-mt-24 grid grid-cols-3 gap-px overflow-hidden border border-line bg-line sm:grid-cols-6 md:scroll-mt-16">
           {[
             { label: "涨停", value: String(limitUpCount), delta: prev ? delta(limitUpCount, prev.yTotal) : null, tone: "text-fg" },
             { label: "连板", value: String(ladderCount), delta: prev ? delta(ladderCount, prev.yLadder) : null, tone: "text-fg" },
@@ -572,17 +855,20 @@ function DecisionPage() {
           按炸板率 / 最高板 / 连板数的绝对阈值分五档；四条阈值都不命中就落默认「温和」，不是判出了温和。
         </ScopeNote>
 
-        <ZoneHeader
-          no="①"
-          title="昨收依据"
-          when="昨日 15:10–15:15 写入"
-          canAct={false}
-          warn="说明昨天钱在哪个题材、哪些票触了异动线；它不进今天挂单价"
-        />
+        <details className="scroll-mt-16 border border-line bg-surface">
+          <summary className="cursor-pointer select-none px-2 py-1 hover:bg-surface-2">
+            <ZoneHeader
+              no="①"
+              title="昨收依据与历史验证"
+              when="昨日 15:10–15:15 写入"
+              canAct={false}
+              warn="盘面主线、策略战绩和前瞻回验；供复盘参考，不改变今天的执行计划"
+            />
+          </summary>
 
         {/* ── 当日主线 + 题材强度（2026-11-12 从总览 / 搬回：合并时漏了这两块）── */}
         <div className="flex flex-wrap items-center gap-3">
-          <span className="px-slash">THEMES // STRENGTH</span>
+          <span className="px-slash">题材强度</span>
           <span className="px-st wait">昨日 15:10</span>
           <span className="h-px flex-1 bg-line" />
           <span className="px-num text-[12px] text-muted">涨停家数多的在前 · 龙头 = 板内涨幅最高且没涨停的那只</span>
@@ -591,7 +877,7 @@ function DecisionPage() {
         <div className="px-mod4 grid gap-0 border border-line bg-surface md:grid-cols-[minmax(0,240px)_1fr]">
           {/* 当日主线：只写一个答案，不给备选 */}
           <div className="border-b border-line px-4 py-3 md:border-b-0 md:border-r">
-            <div className="px-num text-[12px] tracking-widest text-brand">MAIN_LINE</div>
+            <div className="px-num text-[12px] tracking-widest text-brand">昨日主线</div>
             {hotThemes[0] ? (
               <>
                 <div className="mt-1 text-xl font-bold leading-tight">{hotThemes[0].name}</div>
@@ -608,7 +894,7 @@ function DecisionPage() {
 
           {/* 题材强度：一格一只涨停，横条按最强题材归一化 */}
           <div className="px-4 py-3">
-            <div className="px-num mb-1 text-[12px] tracking-widest text-brand">STRENGTH</div>
+            <div className="px-num mb-1 text-[12px] tracking-widest text-brand">题材热度对比</div>
             {hotThemes.length === 0 ? (
               <div className="py-2 text-sm text-muted">题材热度还没算（theme-heat 收盘后跑）。</div>
             ) : (
@@ -635,7 +921,7 @@ function DecisionPage() {
           <div className="px-mod4 border border-line bg-surface px-4 py-3">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <div>
-                <span className="px-num text-[12px] tracking-widest text-brand">EVIDENCE // 在跑策略 · 收益</span>
+                <span className="px-num text-[12px] tracking-widest text-brand">策略实盘表现</span>
                 <span className="ml-2 text-[13px] text-muted">近 5 个交易日真在下单的 {perf!.perfs.length} 个策略 · 账本未平仓 {openTradeCount} 笔</span>
               </div>
               <Link to="/strategies/positions" className={scopeNoteLinkClass}>持仓与收益明细 →</Link>
@@ -675,7 +961,7 @@ function DecisionPage() {
         <div id="proof" className="px-mod4 border border-line bg-surface px-4 py-3">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div>
-              <span className="px-num text-[12px] tracking-widest text-brand">PROOF // 前瞻自证</span>
+              <span className="px-num text-[12px] tracking-widest text-brand">前瞻结果回看</span>
               <span className="ml-2 text-[13px] text-muted">收盘后落档、落档不改；次日开盘买、收盘结算，不含未来函数</span>
             </div>
             <span className="px-num text-[12px] text-muted">
@@ -715,158 +1001,9 @@ function DecisionPage() {
             // 最近一期落档 {fp?.date ?? "—"} · 命中率须与全市场基准比才有意义；这里只展示自证，不构成推荐。
           </div>
         </div>
-
-        <ZoneHeader
-          no="②"
-          title="今晨定价"
-          when="今日 09:26 竞价审核"
-          canAct={stageAfter532()}
-          warn="这一区的价是今早竞价定的；开盘后才拿到开盘价，收盘后它就不再变"
-        />
-
-        {/* ── 两批票的来历：折叠进矩阵上方的一行说明（2026-11-14 第 13 轮）──
-            原来是一整块 143px 的说明 + 标题条，排在矩阵前面：用户打开「今天买什么」
-            要先读两段「两条链是什么」才看到票。信息不删，改成折叠。 */}
-        <details className="border border-line bg-surface">
-          <summary className="cursor-pointer select-none px-3 py-2 text-[12px] text-muted hover:text-fg">
-            <span className="px-num tracking-widest text-brand">TWO_CHAINS</span>
-            <span className="ml-2">两套独立扫描 · 重合是巧合不是联动（点开看两条链的来历）</span>
-          </summary>
-        <div className="grid gap-2 border-t border-line p-2 sm:grid-cols-2">
-          <div className="border border-line bg-surface px-3 py-2">
-            <div className="flex items-baseline gap-2">
-              <span className="px-path text-muted"><PxIcon kind="rocket" color="#22e6ff" /> 前瞻链</span>
-              <span className="px-num text-[12px] text-muted">连板 / 封单 · 昨收落档</span>
-            </div>
-            <p className="mt-1 text-[12px] leading-relaxed text-muted">
-              来自昨收后的落档（forecast.locked，隔夜持仓），落档之后不改——「昨天定好、开盘前就挂着」的那批，不进竞价审核名单。
-            </p>
-          </div>
-          <div className="border border-line bg-surface px-3 py-2">
-            <div className="flex items-baseline gap-2">
-              <span className="px-path text-brand-text"><PxIcon kind="blade" color="#22e6ff" /> 信号链</span>
-              <span className="px-num text-[12px] text-muted">低估值 / 题材补涨 · 今早 09:26 竞价审核</span>
-            </div>
-            <p className="mt-1 text-[12px] leading-relaxed text-muted">
-              来自今早竞价审核（reviewed.json）：短线跟题材、中长线跟低估值。和前瞻链是两套独立扫描，没有谁复选谁。
-            </p>
-            <p className="mt-1 text-[12px] leading-relaxed text-warn">
-              短线（题材补涨）一套<b className="text-fg">已淘汰、只结算历史仓</b>，记账进程不会为它建仓
-              （<code className="px-num">ACTIVE_STYLES=[&quot;value&quot;]</code>）。所以短线那几行是<b className="text-fg">观察名单</b>，
-              不是今天的买入计划——看到它们没进账本，不是丢单。
-            </p>
-          </div>
-        </div>
         </details>
 
-        {/* ── 买入矩阵 ── */}
-        <div className="flex flex-wrap items-center gap-3">
-          <span className="px-slash">BUY_MATRIX</span>
-          <span className="px-st ok">今晨 09:26 竞价审核</span>
-          <span className="h-px flex-1 bg-line" />
-          <span className="px-num text-[12px] text-muted">买价 = 能成交的价 · 高开超过自身振幅即放弃</span>
-        </div>
-
-        <div className="px-mod4 overflow-x-auto border border-line bg-surface">
-          <table className="px-tbl">
-            <thead>
-              <tr>
-                <th>路</th><th>标的</th><th style={{ textAlign: "right" }}>买价</th><th>依据</th><th>状态</th><th>账本</th><th>走</th>
-              </tr>
-            </thead>
-            <tbody>
-              {/* 主矩阵只放「今天可能成交的」：前瞻 + 中长线 + 未放弃的短线。
-                  观察行（短线·已淘汰策略）单独折叠在后面——它们永远不建仓，
-                  却原先和可买标的同优先级占 8 行 528px（38% 矩阵高度），
-                  用户打开「今天买什么」先看到一堆买不了的票（2026-11-14 实测）。 */}
-              {splitMatrixRows(rows).actionable.map((r) => (
-                <tr key={r.path + r.code} className={(r.dead ? "is-dead " : "") + "px-jitter"}>
-                  <td className={"px-path " + r.pathTone}>
-                    <span className="inline-flex items-center gap-1.5">
-                      <PxIcon
-                        kind={r.path === "前瞻" ? "rocket" : r.path === "短线" ? "blade" : "shield"}
-                        color={r.dead ? "#ff6ea4" : r.path === "中长线" ? "#a6ff3d" : "#22e6ff"}
-                      />
-                      {r.path}
-                    </span>
-                  </td>
-                  <td>
-                    <button type="button" onClick={() => void openDetail(r.id, r.name)} className="px-name hover:underline">{r.name}</button>
-                    <span className="px-code">{r.code}</span>
-                  </td>
-                  <td className="px-price text-brand">
-                    {r.price}
-                    {r.priceNote ? <small className="block text-[12px] font-normal text-muted">{r.priceNote}</small> : null}
-                  </td>
-                  <td className="px-why">{r.why}</td>
-                  <td><span className={"px-st " + r.statusTone}>{r.status}</span></td>
-                  <td>
-                    <span className={"px-num text-[12px] " + (r.bookTone === "ok" ? "text-brand" : r.bookTone === "warn" ? "text-warn" : "text-muted")}>
-                      {r.book}
-                    </span>
-                  </td>
-                  <td className="px-why">{r.exit}</td>
-                </tr>
-              ))}
-              {splitMatrixRows(rows).actionable.length === 0 ? (
-                <tr><td colSpan={7} className="px-why" style={{ padding: 16 }}>今天没有可成交的候选。</td></tr>
-              ) : null}
-              {/* 观察名单：短线腿（已淘汰策略）的票，永远不建仓，折叠起来不占核心位置。
-                  用 <details> 保留全部信息——想看的人展开，不看的人不受干扰。 */}
-              {splitMatrixRows(rows).observing.length > 0 ? (
-                <tr>
-                  <td colSpan={7} style={{ padding: 0 }}>
-                    <details className="border-t border-line">
-                      <summary className="cursor-pointer select-none px-3 py-2 text-[12px] text-muted hover:text-fg">
-                        观察名单 · {splitMatrixRows(rows).observing.length} 只（短线腿已淘汰，只跟踪不建仓 · 点开）
-                      </summary>
-                      <table className="px-tbl w-full">
-                        <tbody>
-                          {splitMatrixRows(rows).observing.map((r) => (
-                            <tr key={r.path + r.code} className="is-dead px-jitter">
-                              <td className={"px-path " + r.pathTone}>
-                                <span className="inline-flex items-center gap-1.5">
-                                  <PxIcon kind="blade" color="#ff6ea4" />
-                                  {r.path}
-                                </span>
-                              </td>
-                              <td>
-                                <button type="button" onClick={() => void openDetail(r.id, r.name)} className="px-name hover:underline">{r.name}</button>
-                                <span className="px-code">{r.code}</span>
-                              </td>
-                              <td className="px-price text-brand">{r.price}</td>
-                              <td className="px-why">{r.why}</td>
-                              <td><span className={"px-st " + r.statusTone}>{r.status}</span></td>
-                              <td><span className="px-num text-[12px] text-muted">{r.book}</span></td>
-                              <td className="px-why">{r.exit}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </details>
-                  </td>
-                </tr>
-              ) : null}
-            </tbody>
-          </table>
-          <div className="border-t border-line px-3 py-2 text-[12px] leading-relaxed text-muted">
-            前瞻命中 49.1%（基准 46.0%）· 追买 87.9% 跑输 94.4% · 8.3% 一字板买不进 · 低估值线上 20 笔 +3.33pp 但从未回测验证 · 题材补涨 +0.06% 无超额。<b className="text-fg">能买到 ≠ 更能赚。</b>
-          </div>
-          {/* 对账：把「今天说了什么」和账本「真买了什么」摆在一起，两边不再各说各的。 */}
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-t border-line px-3 py-2 text-[12px] leading-relaxed text-muted">
-            <span className="px-num tracking-widest text-brand">对账 // {reconcile.date || "日期未知"}</span>
-            <span className="text-fg">{reconcileSummary(reconcile)}</span>
-            <span>· /today 有账本没买 {reconcile.signalOnly.length} 只 · 账本买了本页没提 {reconcile.bookOnly.length} 笔</span>
-            {reconcile.missing ? <span className="text-warn">{reconcile.missing}，「未买」不可信</span> : null}
-            <Link to="/strategies/positions" className={scopeNoteLinkClass}>策略追踪 →</Link>
-          </div>
-          <div className="border-t border-line px-3 py-2 text-[12px] leading-relaxed text-muted">
-            「状态」是按当天日 K <b className="text-fg">事后重算的理论成交</b>；「账本」是记账进程
-            <b className="text-fg">当时记下的真实成交</b>。两者口径不同，列在一起只为对得上号，
-            本页不拿理论价冒充成交价，也不改任何买卖。
-          </div>
-        </div>
-
+        <div id="exit-rules" className="scroll-mt-24 md:scroll-mt-16">
         <ZoneHeader
           no="③"
           title="执行与卖出"
@@ -877,7 +1014,7 @@ function DecisionPage() {
 
         {/* ── 作战块：纪律 + 盯什么 ── */}
         <div className="flex flex-wrap items-center gap-3">
-          <span className="px-slash">OPS // EXIT · WATCH</span>
+          <span className="px-slash">执行规则与盘中关注</span>
           <span className="px-st wait">昨日 15:15</span>
           <span className="h-px flex-1 bg-line" />
           <span className="px-num text-[12px] text-muted">纪律写死，盘中不改</span>
@@ -885,17 +1022,18 @@ function DecisionPage() {
 
         <div className="px-mod4 grid gap-0 border border-line bg-surface sm:grid-cols-2">
           <div className="px-4 py-3">
-            <div className="px-num mb-2 text-[12px] tracking-widest text-brand">EXIT / 什么时候卖</div>
+            <div className="px-num mb-2 text-[12px] tracking-widest text-brand">什么时候卖</div>
             <div className="flex gap-2 border-b border-dashed border-line py-1.5 text-sm"><span className="px-num w-16 shrink-0 text-[12px] text-muted">SHORT</span><span>断板，或炸板率升到 40% 以上 → 走。<b className="text-warn">今天 {breakRate != null ? (breakRate * 100).toFixed(0) : "—"}%</b></span></div>
             <div className="flex gap-2 border-b border-dashed border-line py-1.5 text-sm"><span className="px-num w-16 shrink-0 text-[12px] text-muted">LONG</span><span>跌破止损 −8% / 到目标 +10% / 20 日线破位 → 走，先到先走。</span></div>
             <div className="flex gap-2 py-1.5 text-sm"><span className="px-num w-16 shrink-0 text-[12px] text-muted">T+1</span><span>买入当天不卖；第 N 个交易日收盘卖（短线 5 / 中长线 8）。</span></div>
           </div>
           <div className="border-t border-line px-4 py-3 sm:border-l sm:border-t-0">
-            <div className="px-num mb-2 text-[12px] tracking-widest text-brand">WATCH / 盯什么</div>
+            <div className="px-num mb-2 text-[12px] tracking-widest text-brand">盘中盯什么</div>
             <div className="flex justify-between gap-3 border-b border-dashed border-line py-1.5 text-sm"><span className="text-muted">监管异动 · 已达线</span><span className="px-num text-warn">{reg.rows.filter((r) => r.level === "已达").length} 只</span></div>
             <div className="flex justify-between gap-3 border-b border-dashed border-line py-1.5 text-sm"><span className="text-muted">题材 · 最热</span><span className="px-num">{hotThemes[0] ? `${hotThemes[0].name} ${hotThemes[0].limitUp}` : "—"}</span></div>
             <div className="flex justify-between gap-3 py-1.5 text-sm"><span className="text-muted">1→2 晋级率</span><span className="px-num">{promo1}</span></div>
           </div>
+        </div>
         </div>
 
         {/* 手机端固定结论条：默认收起成一行的当前打法，点开看详情。 */}

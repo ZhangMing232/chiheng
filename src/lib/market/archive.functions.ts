@@ -347,7 +347,7 @@ export const getInterval = createServerFn({ method: "GET" })
       const meta = JSON.parse(await readFile(`${dir}/dates.json`, "utf8")) as { dates: string[] };
       const dates = meta.dates;
       const to = dates.includes(data.to) ? data.to : dates[dates.length - 1];
-      const from = dates.includes(data.from) ? data.from : dates[Math.max(0, dates.length - 21)];
+      const from = dates.includes(data.from) ? data.from : dates[Math.max(0, dates.length - 20)];
       if (!from || !to || from >= to) return null;
 
       const [fromMap, toMap, names] = await Promise.all([

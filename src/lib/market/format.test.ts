@@ -12,7 +12,7 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fmtMoney, snapshotAge, snapshotAgeSince } from "@/lib/market/format";
+import { fmtMoney, formatShanghaiDateTime, snapshotAge, snapshotAgeSince } from "@/lib/market/format";
 
 test("快照多久了，说法要跟得上", () => {
   assert.equal(snapshotAge(2_000), "刚刚");
@@ -48,4 +48,9 @@ test("金额要能一眼看出量级", () => {
   assert.equal(fmtMoney(2.5e8), "2.50 亿");
   // 负数照常
   assert.equal(fmtMoney(-30500), "-3.05 万");
+});
+
+test("AI 账本时间按上海时区显示，且跨 UTC 午夜不串日", () => {
+  assert.equal(formatShanghaiDateTime("2026-11-15T16:12:00.000Z"), "2026-11-16 00:12");
+  assert.equal(formatShanghaiDateTime("not a date"), "—");
 });

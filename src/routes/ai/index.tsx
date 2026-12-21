@@ -15,13 +15,13 @@
  *   agent-runner / agent-scheduler / askButler 四处读同一个开关文件）。
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { Frame } from "@/components/screener/nav";
 import { Table, thClass, Tag } from "@/components/terminal";
 import { StateBlock } from "@/components/state-block";
 import { CollapsibleSection } from "@/components/collapsible";
-import { GlowPanel, HealthRing, Pipeline, type PipelineStage } from "@/components/ai-kit";
+import { GlowPanel, Pipeline, type PipelineStage } from "@/components/ai-kit";
 import { AISectionTabs, Section, type AIStatusPayload } from "@/components/ai-panels";
 import { PixelHeader } from "@/components/pixel-header";
 import {
@@ -49,7 +49,9 @@ import type { AILogEntry } from "@/lib/market/ai-log";
 import type { AIUsageEntry } from "@/lib/market/ai-usage";
 import type { AgentJob } from "@/lib/market/agent-jobs";
 import type { AgentProposal } from "@/lib/market/agent-schedules";
-import { CheckCircle2, CircleDashed } from "lucide-react";
+import { CircleDashed } from "lucide-react";
+import { formatShanghaiDateTime } from "@/lib/market/format";
+import { shanghaiDate } from "@/lib/market/session";
 
 const DAY = 86_400_000;
 
@@ -100,12 +102,28 @@ function AIOverviewPage() {
   const [msg, setMsg] = useState<string | null>(null);
   const masterOn = d.master?.enabled === true;
 
+  // 有任务在跑时保持刷新，让「进行中」状态自己更新；页面不可见时不轮询。
+  const hasRunning = d.jobs.some((j) => j.status === "running");
+  useEffect(() => {
+    if (!hasRunning) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void router.invalidate();
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, [hasRunning, router]);
+
   const toggleMaster = async (next: boolean) => {
     setMasterBusy(true);
     setMsg(null);
     try {
-      await setAgentMasterSwitch({ data: { enabled: next } });
+      const res = await setAgentMasterSwitch({ data: { enabled: next } });
+      if (!res.ok) {
+        setMsg(res.error ?? "总开关保存失败");
+        return;
+      }
       await router.invalidate();
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : "总开关保存失败");
     } finally {
       setMasterBusy(false);
     }
@@ -115,7 +133,11 @@ function AIOverviewPage() {
   const toggleRoutine = async (next: boolean) => {
     setMsg(null);
     try {
-      await saveAIPrefs({ data: { autoEvolve: next } });
+      const res = await saveAIPrefs({ data: { autoEvolve: next } });
+      if (!res.ok) {
+        setMsg(res.error ?? "保存失败");
+        return;
+      }
       await router.invalidate();
     } catch (err) {
       setMsg(err instanceof Error ? err.message : "保存失败");
@@ -127,7 +149,11 @@ function AIOverviewPage() {
     setProposalBusy(p.id);
     setMsg(null);
     try {
-      await decideAgentProposal({ data: { id: p.id, decision } });
+      const res = await decideAgentProposal({ data: { id: p.id, decision } });
+      if (!res.ok) {
+        setMsg(res.error ?? "操作失败");
+        return;
+      }
       setMsg(decision === "approved"
         ? `已批准。派活草稿：「${p.suggestion || p.finding}」——去「岗位」页粘贴到派活框确认发送。`
         : "已驳回。");
@@ -189,31 +215,42 @@ function AIOverviewPage() {
   };
 
   // ── 真实计数 ──
-  const todayIso = new Date(d.serverNow).toISOString().slice(0, 10);
-  const timeline = buildTimeline(d.log, d.jobs, d.usage.entries ?? [], 40);
-  const spentToday = timeline.filter((t) => t.at.slice(0, 10) === todayIso && t.status !== "running").reduce((a, t) => a + (t.costCny ?? 0), 0);
+  const todayIso = shanghaiDate(d.serverNow);
+  const dayOf = (at: string) => {
+    const timestamp = Date.parse(at);
+    return Number.isFinite(timestamp) ? shanghaiDate(timestamp) : "";
+  };
+  // 统计用完整账本，页面表格仍只展示最新 20 条，避免 40 条截断后少算当天花费。
+  const timeline = buildTimeline(d.log, d.jobs, d.usage.entries ?? [], d.log.length + d.jobs.length);
+  const spentToday = timeline.filter((t) => dayOf(t.at) === todayIso && t.status !== "running").reduce((a, t) => a + (t.costCny ?? 0), 0);
+  const spentMonth = timeline.filter((t) => dayOf(t.at).startsWith(todayIso.slice(0, 7)) && t.status !== "running").reduce((a, t) => a + (t.costCny ?? 0), 0);
   const running = d.chal.filter((c) => c.status === "running").length;
   const judged = d.chal.filter((c) => c.status !== "running").length;
   const pendingRules = d.rules.pending.filter((p) => p.status === "pending").length;
   const pendingProposals = d.proposals.filter((p) => p.status === "pending").length;
-  const todayRoutine = d.log.filter((e) => e.at.slice(0, 10) === todayIso && e.trigger === "auto");
+  const todayRoutine = d.log.filter((e) => dayOf(e.at) === todayIso && e.trigger === "auto");
   const routineStages: PipelineStage[] = [
     { icon: <CircleDashed size={16} />, step: "01", title: "诊断", desc: "读全部账本", metric: todayRoutine.some((e) => e.layer === "agent") ? "今日已跑" : "待今日 15:03", done: todayRoutine.some((e) => e.layer === "agent") },
     { icon: <CircleDashed size={16} />, step: "02", title: "因子层", desc: "提议新候选", metric: `${todayRoutine.filter((e) => e.layer === "factor").reduce((a, e) => a + e.proposed.length, 0)} 进`, done: todayRoutine.some((e) => e.layer === "factor") },
     { icon: <CircleDashed size={16} />, step: "03", title: "策略层", desc: "提名挑战者", metric: "每日例行动作", done: todayRoutine.some((e) => e.layer === "strategy") },
     { icon: <CircleDashed size={16} />, step: "04", title: "基因组层", desc: "产策略 spec", metric: "每日例行动作", done: todayRoutine.some((e) => e.layer === "genome") },
   ];
-  const recent = (d.usage.entries ?? []).filter((e) => e.at >= new Date(d.serverNow - 7 * DAY).toISOString().slice(0, 10));
+  const sevenDaysAgo = shanghaiDate(d.serverNow - 6 * DAY);
+  const recent = (d.usage.entries ?? []).filter((e) => dayOf(e.at) >= sevenDaysAgo);
   const successRate = recent.length > 0 ? Math.round((recent.filter((e) => e.ok).length / recent.length) * 100) : null;
-  const checks = [
-    { label: "在岗", ok: masterOn, detail: masterOn ? "总开关开着" : "总开关关闭——全部口子停" },
-    { label: "模型服务", ok: d.ai.configured && (recent.length === 0 || (successRate ?? 0) >= 50), detail: !d.ai.configured ? "没有启用中的接口档案" : recent.length === 0 ? "已配置（近 7 天无调用）" : `近 7 天成功率 ${successRate}%（${recent.length} 次）` },
-    { label: "例行", ok: d.ai.autoEvolve, detail: d.ai.autoEvolve ? "交易日 15:03 自动跑" : "例行已关（子开关）" },
-    { label: "记账", ok: d.recorder.at != null && d.serverNow - d.recorder.at < 5 * 60_000, detail: d.recorder.at ? `${Math.round((d.serverNow - d.recorder.at) / 60_000)} 分钟前` : "还没跑" },
-    { label: "行情", ok: d.indexCount > 0, detail: d.indexCount > 0 ? `拿得到 ${d.indexCount} 个指数` : "还没拉到" },
-    { label: "判决", ok: d.chal.length > 0, detail: d.chal.length > 0 ? `挑战者 ${d.chal.length} 个` : "无档案" },
+  const statusItems = [
+    { label: "总开关", value: masterOn ? "在岗" : "已停用", detail: masterOn ? "AI 任务入口可用" : "各 AI 入口按设置停用", tone: masterOn ? "up" as const : "muted" as const },
+    {
+      label: "模型服务",
+      value: !d.ai.configured ? "未配置" : recent.length === 0 ? "已配置·空闲" : `成功率 ${successRate}%`,
+      detail: !d.ai.configured ? "没有启用中的接口档案" : recent.length === 0 ? "近 7 天没有调用记录" : `近 7 天 ${recent.length} 次调用`,
+      tone: !d.ai.configured ? "warn" as const : recent.length === 0 ? "muted" as const : (successRate ?? 0) >= 50 ? "up" as const : "warn" as const,
+    },
+    { label: "例行动作", value: d.ai.autoEvolve ? "已开启" : "已关闭", detail: d.ai.autoEvolve ? "交易日 15:03 计划运行" : "这是独立开关，不代表系统故障", tone: d.ai.autoEvolve ? "up" as const : "muted" as const },
+    { label: "记账心跳", value: d.recorder.at != null && d.serverNow - d.recorder.at < 5 * 60_000 ? "正常" : "需检查", detail: d.recorder.at ? `${Math.round((d.serverNow - d.recorder.at) / 60_000)} 分钟前` : "还没有心跳记录", tone: d.recorder.at != null && d.serverNow - d.recorder.at < 5 * 60_000 ? "up" as const : "warn" as const },
+    { label: "行情数据", value: d.indexCount > 0 ? `${d.indexCount} 个指数` : "暂不可用", detail: d.indexCount > 0 ? "已读到指数数据" : "当前没有可用指数数据", tone: d.indexCount > 0 ? "up" as const : "warn" as const },
+    { label: "挑战者档案", value: d.chal.length > 0 ? `${d.chal.length} 个` : "暂无", detail: "档案数量是研究状态，不作为运行健康判分", tone: "muted" as const },
   ];
-  const score = Math.round((checks.filter((c) => c.ok).length / checks.length) * 100);
   const sourceLabel = (s: TimelineItem["source"]): string => (s === "routine" ? "例行" : s === "manual" ? "手动" : "定时");
   const sourceTone = (s: TimelineItem["source"]): "brand" | "muted" | "warn" => (s === "routine" ? "muted" : s === "manual" ? "brand" : "warn");
 
@@ -238,24 +275,26 @@ function AIOverviewPage() {
             ? "总开关开着：例行（交易日 15:03）、派活、定时任务、对话都可用。要单独停例行，用下面「例行动作」里的子开关。"
             : "总开关关了：例行 / 派活 / 定时 / 工单执行 / 对话全部停。清单、预算、账本原样保留，重开照旧。"}
         </span>
-        {msg ? <span className="basis-full text-xs text-muted">{msg}</span> : null}
+        {msg ? <span className="basis-full text-xs text-muted" role="status" aria-live="polite">{msg}</span> : null}
       </div>
 
-      {/* 健康总览 */}
+      {/* 状态概览：运行状况、用户开关和研究档案分开展示，不再混成一个健康分。 */}
       <GlowPanel className="mt-3">
         <div className="flex flex-wrap items-center gap-x-6 gap-y-4 px-5 py-4">
-          <HealthRing value={score} hint={`${checks.length} 个真实检查项：${checks.map((c) => `${c.label} ${c.ok ? "✓" : "✗"}`).join(" · ")}`} />
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-1 basis-80">
             <div className="flex flex-wrap items-center gap-2">
-              <p className="text-lg font-medium text-fg">{masterOn ? "小机在岗" : "小机下岗"}</p>
-              <Tag tone={masterOn ? "up" : "warn"}>{checks.filter((c) => c.ok).length}/{checks.length} 检查项通过</Tag>
+              <p className="text-lg font-medium text-fg">运行状态</p>
+              <Tag tone={masterOn ? "up" : "muted"}>{masterOn ? "小机在岗" : "小机已停用"}</Tag>
             </div>
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {checks.map((c) => (
-                <span key={c.label} title={c.detail} className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-[12px] ${c.ok ? "border-ai-line text-ai" : "border-warn/50 text-warn"}`}>
-                  {c.ok ? <CheckCircle2 size={11} /> : <CircleDashed size={11} />}
-                  {c.label}
-                </span>
+            <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+              {statusItems.map((item) => (
+                <div key={item.label} title={item.detail} className="min-w-0 rounded border border-line bg-surface/60 px-2.5 py-2">
+                  <p className="text-[11px] text-muted">{item.label}</p>
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                    <Tag tone={item.tone}>{item.value}</Tag>
+                  </div>
+                  <p className="mt-1 text-[11px] leading-snug text-muted">{item.detail}</p>
+                </div>
               ))}
             </div>
           </div>
@@ -263,7 +302,11 @@ function AIOverviewPage() {
             <div className="text-center">
               <div className="text-xs text-muted">今日已花</div>
               <div className="text-2xl font-semibold tabular-nums text-ai">¥{spentToday.toFixed(2)}</div>
-              <div className="text-[12px] text-muted">{d.budget ? `月上限 ¥${d.budget.perMonthCny}` : "预算未设"}</div>
+              <div className="text-[12px] text-muted">
+                {d.budget
+                  ? `今日 ¥${d.budget.perDayCny} 上限 · 本月 ¥${spentMonth.toFixed(2)} / ¥${d.budget.perMonthCny}`
+                  : "预算未设"}
+              </div>
             </div>
             <div className="text-center">
               <div className="text-xs text-muted">待你拍板</div>
@@ -325,7 +368,7 @@ function AIOverviewPage() {
                   <div key={p.id} className="text-xs">
                     <div className="flex flex-wrap items-baseline justify-between gap-2">
                       <span className="text-warn">{p.key}：{p.from} → {p.to}</span>
-                      <span className="text-[12px] text-muted">{p.at.slice(5, 16).replace("T", " ")}</span>
+                      <span className="text-[12px] text-muted">{formatShanghaiDateTime(p.at)}</span>
                     </div>
                     <p className="mt-0.5 text-muted">{p.why}</p>
                     <div className="mt-1 flex gap-2">
@@ -346,7 +389,7 @@ function AIOverviewPage() {
               header={
                 <span className="text-xs">
                   <span className="font-medium">最近诊断报告</span>
-                  <span className="ml-2 text-muted">{d.diagnosis.at.slice(5, 16).replace("T", " ")}</span>
+                  <span className="ml-2 text-muted">{formatShanghaiDateTime(d.diagnosis.at)}</span>
                 </span>
               }
             >
@@ -419,7 +462,7 @@ function AIOverviewPage() {
               <tbody>
                 {timeline.slice(0, 20).map((t: TimelineItem, i) => (
                   <tr key={`${t.at}-${i}`} className="border-b border-line last:border-b-0">
-                    <td data-l="时间" className="whitespace-nowrap px-2.5 py-1.5 text-[12px] text-muted">{t.at.slice(5, 16).replace("T", " ")}</td>
+                    <td data-l="时间" className="whitespace-nowrap px-2.5 py-1.5 text-[12px] text-muted">{formatShanghaiDateTime(t.at)}</td>
                     <td data-l="来源" className="px-2.5 py-1.5"><Tag tone={sourceTone(t.source)}>{sourceLabel(t.source)}</Tag></td>
                     <td data-l="状态" className={`px-2.5 py-1.5 text-[12px] ${t.status === "ok" ? "text-up" : t.status === "running" ? "text-brand-text" : "text-down"}`}>
                       {t.status === "ok" ? "完成" : t.status === "running" ? "进行中" : t.status === "budget-killed" ? "超预算" : "失败"}
@@ -450,7 +493,7 @@ function AIOverviewPage() {
               {[...d.proposals].reverse().slice(0, 8).map((p) => (
                 <div key={p.id} className={`rounded border px-3 py-2 text-xs ${p.status === "pending" ? "border-warn bg-warn-soft" : "border-line bg-surface-2"}`}>
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <span className="text-[12px] text-muted">{p.at.slice(5, 16).replace("T", " ")}</span>
+                    <span className="text-[12px] text-muted">{formatShanghaiDateTime(p.at)}</span>
                     <Tag tone={p.status === "pending" ? "warn" : p.status === "approved" ? "up" : "muted"}>
                       {p.status === "pending" ? "待拍板" : p.status === "approved" ? "已批准（去岗位页发送）" : "已驳回"}
                     </Tag>

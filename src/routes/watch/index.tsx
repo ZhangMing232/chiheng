@@ -77,6 +77,7 @@ function WatchTodayPage() {
   const [date, setDate] = useState("");
   const [pick, setPick] = useState<{ card: Card; x: number; y: number } | null>(null);
   const [backfill, setBackfill] = useState<WatchDay | null>(null);
+  const [backfillError, setBackfillError] = useState<string | null>(null);
   // mounted 仅客户端挂载后为 true。盘前/盘中快照每 3 分钟被 home-server 重写一份，
   // 若查询在「水合首帧」就跑（enabled 只拦了服务端、没拦客户端首帧），会拉到比 SSR
   // 更新的一份快取 → 页头 capturedAt 文本和水合文本对不上（#418 那类水合不一致）。
@@ -158,10 +159,13 @@ function WatchTodayPage() {
 
   async function doBackfill() {
     setBackfilling(true);
+    setBackfillError(null);
     try {
       setBackfill(await backfillWatchDay({ data: { date } }));
       void dayQ.refetch();
       void daysQ.refetch();
+    } catch (error) {
+      setBackfillError(error instanceof Error ? error.message : "补拉失败，请稍后重试");
     } finally {
       setBackfilling(false);
     }
@@ -221,6 +225,7 @@ function WatchTodayPage() {
           onChange={(e) => {
             setDate(e.target.value);
             setBackfill(null);
+            setBackfillError(null);
             setPick(null);
           }}
           className="rounded border border-line bg-surface-2 px-2 py-1 text-xs text-fg"
@@ -273,8 +278,9 @@ function WatchTodayPage() {
                 {backfilling ? "正在现拉…" : `补拉 ${date} 的三池`}
               </button>
               {backfill?.why && !backfill.snapshot ? (
-                <p className="mt-2 text-up">{backfill.why}</p>
+                <p className="mt-2 text-warn">{backfill.why}</p>
               ) : null}
+              {backfillError ? <p role="alert" className="mt-2 text-warn">{backfillError}</p> : null}
             </div>
           ) : null}
         </Panel>
@@ -406,16 +412,19 @@ function ReasonPopover({
   const r = pick.card.row;
   const info = reasons.reasons[r.code ?? ""];
   const sector = info?.primary_concept ? reasons.sectors[info.primary_concept]?.[0] : undefined;
-  const W = 380;
+  const W = typeof window === "undefined" ? 380 : Math.max(1, Math.min(380, window.innerWidth - 24));
+  const H = typeof window === "undefined" ? 420 : Math.max(1, Math.min(window.innerHeight * 0.6, window.innerHeight - 24));
   const left = typeof window === "undefined" ? pick.x : Math.min(Math.max(12, pick.x - W / 2), window.innerWidth - W - 12);
+  const top = typeof window === "undefined" ? pick.y : Math.min(pick.y, window.innerHeight - H - 12);
 
   return (
     <>
       <div className="fixed inset-0 z-40" onClick={onClose} aria-hidden />
       <div
         className="sheet-in fixed z-50 rounded-lg border border-line bg-surface p-3 shadow-pop"
-        style={{ left, top: pick.y, width: W, maxHeight: "60vh", overflowY: "auto" }}
+        style={{ left, top, width: W, maxHeight: H, overflowY: "auto" }}
         role="dialog"
+        aria-modal="true"
         aria-label={`${r.name} 涨停原因`}
       >
         <div className="mb-2 flex items-baseline justify-between gap-2">

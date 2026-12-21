@@ -54,6 +54,7 @@ function Row<T extends string>({
             key={option.id}
             type="button"
             onClick={() => onPick(option.id)}
+            aria-pressed={value === option.id}
             className={
               "h-9 rounded px-3 text-sm " +
               // 选中的那项用 brand-soft 垫底——app.html 的按压态就是这套。

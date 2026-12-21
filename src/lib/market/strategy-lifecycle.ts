@@ -139,7 +139,9 @@ export function buildLifecycle(
       basis = genome.paperStatus === "queued"
         ? "回测通过，等待纸面验证名额"
         : genome.paperStatus === "running"
-          ? activeLately ? "独立纸面验证中，近期有开仓" : "独立纸面验证中，近期无新开仓"
+          ? activeLately
+            ? "独立纸面验证中；正式模拟账本近期也有开仓"
+            : "独立纸面验证中；正式模拟账本近期无新开仓，纸面成交另列"
           : "回测通过，尚未排入纸面验证";
     } else if (mother && CODE_RETIRED.has(id)) {
       state = "已淘汰";

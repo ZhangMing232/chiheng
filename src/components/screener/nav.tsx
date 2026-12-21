@@ -21,12 +21,12 @@ import {
   Compass,
   ChevronDown,
   Coins,
-  FileText,
   FlaskConical,
   Gauge,
   Globe,
   Grid3x3,
   LayoutList,
+  Layers,
   Menu,
   Newspaper,
   RefreshCw,
@@ -44,6 +44,7 @@ import { isPaidPlan, planLabel } from "@/lib/auth/plan";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { snapshotAge } from "@/lib/market/format";
 import { usePageVisible } from "@/lib/ui/use-visible-interval";
+import { recorderStatusOf } from "@/lib/market/recorder-status";
 
 /** 顶栏账号入口：已登录显示邮箱（或名字）+ 付费档位徽章，点进 /membership 看档位与定价；
  *  未登录显示「登录」。会话解析中渲染空，不闪。 */
@@ -118,7 +119,7 @@ function AccountChip() {
  */
 const SIDEBAR: {
   label: string;
-  items: { to: "/" | "/today" | "/decision" | "/watch" | "/watch/history" | "/review" | "/flow" | "/youzi" | "/themes" | "/cycle" | "/interval" | "/rs" | "/my-stocks" | "/news" | "/overseas" | "/strategies/screener" | "/strategies/positions" | "/hub" | "/factors" | "/ai" | "/settings"; label: string; icon: LucideIcon }[];
+  items: { to: "/" | "/today" | "/decision" | "/watch" | "/watch/history" | "/review" | "/flow" | "/youzi" | "/themes" | "/cycle" | "/interval" | "/rs" | "/research" | "/my-stocks" | "/news" | "/overseas" | "/strategies/screener" | "/strategies/positions" | "/hub" | "/factors" | "/ai" | "/settings"; label: string; icon: LucideIcon }[];
 }[] = [
   // 2026-11-13 按设计稿重排：五组，和 design/redesign-2026-11 的侧栏一致。
   //   今天 → 干什么（决策）
@@ -131,14 +132,14 @@ const SIDEBAR: {
   {
     label: "今天",
     items: [
-      { to: "/today", label: "今天该干什么", icon: Compass },
+      { to: "/today", label: "今日行动", icon: Compass },
     ],
   },
   {
     label: "行情",
     items: [
       { to: "/watch", label: "盯盘", icon: Grid3x3 },
-      { to: "/themes", label: "题材与情绪", icon: FileText },
+      { to: "/themes", label: "题材与情绪", icon: Layers },
       { to: "/youzi", label: "游资席位", icon: Users },
       { to: "/flow", label: "资金流向", icon: Coins },
       { to: "/news", label: "快讯", icon: Newspaper },
@@ -148,6 +149,7 @@ const SIDEBAR: {
   {
     label: "研究",
     items: [
+      { to: "/research", label: "个股研判", icon: Search },
       { to: "/cycle", label: "情绪周期", icon: Activity },
       { to: "/interval", label: "区间统计", icon: CalendarRange },
       { to: "/rs", label: "趋势中军", icon: Gauge },
@@ -158,7 +160,7 @@ const SIDEBAR: {
     items: [
       // 2026-12-11：账本总览并进持仓页第一个 tab（用户「这些页面都要放到一起」），
       // 侧栏只留一个入口，/hub 已改重定向。
-      { to: "/strategies/positions", label: "账本与持仓", icon: BookOpen },
+      { to: "/strategies/positions", label: "策略账本", icon: BookOpen },
       { to: "/strategies/screener", label: "策略选股", icon: LayoutList },
       { to: "/factors", label: "因子实验室", icon: FlaskConical },
     ],
@@ -166,7 +168,7 @@ const SIDEBAR: {
   {
     label: "我的",
     items: [
-      { to: "/my-stocks", label: "自选与持仓", icon: Star },
+      { to: "/my-stocks", label: "我的自选", icon: Star },
       { to: "/ai", label: "AI 工作台", icon: Sparkles },
       { to: "/settings", label: "设置与状态", icon: Settings },
     ],
@@ -202,6 +204,7 @@ function navHit(path: string) {
 
 function SideNav() {
   const path = useRouterState({ select: (state) => state.location.pathname });
+  const activeTo = navHit(path)?.to;
   // 折叠状态记在浏览器里，默认全开——第一次来的人应该看见全部入口。
   // localStorage 只能在 effect 里碰：服务端渲染阶段没有它（和 AlertBell 的已读水位同一个坑）。
   const [closed, setClosed] = useState<string[]>([]);
@@ -267,7 +270,8 @@ function SideNav() {
       </Link>
       <nav className="min-h-0 flex-1 overflow-y-auto scroll-slim px-2 pb-4" aria-label="主导航">
         {SIDEBAR.map((group) => {
-          const open = !closed.includes(group.label);
+          // 深层页面也要点亮所属入口；进入某组子页时，确保该组保持展开可见。
+          const open = !closed.includes(group.label) || group.items.some((item) => item.to === activeTo);
           return (
             <div key={group.label}>
               {narrow ? (
@@ -285,7 +289,7 @@ function SideNav() {
               )}
               {open &&
                 group.items.map((item) => {
-                  const active = path === item.to;
+                  const active = activeTo === item.to;
                   const Icon = item.icon;
                   return (
                     <Link
@@ -369,8 +373,8 @@ function useSysStatus() {
   // snapshotAge 要的是「多久之前」（时长），不是时间戳——传 at 本身会算出
   // 「1970 年距今 49 万小时」这种鬼数（2026-11-06 实测踩到）。
   const beat = at != null ? snapshotAge(serverNow - at) : "还没跑";
-  const fresh = at != null && serverNow - at < 5 * 60_000;
-  const online = ok && fresh;
+  const recorderStatus = recorderStatusOf(rec, serverNow);
+  const online = recorderStatus === "normal";
   const dotClass = online ? "bg-down" : ok ? "bg-warn" : "bg-up";
   const asOf = uni?.asOf ?? null;
   const delaySec = asOf != null ? Math.max(0, Math.round((serverNow - asOf) / 1000)) : null;
@@ -471,36 +475,53 @@ function PageTitle() {
  * - 命令模式：输入以 > 开头，匹配站内页面（路由跳转），回车去第一个匹配。
  * 数据走 getQuickSearch（服务端在缓存的全市场名单里过滤），不打断当前页。
  */
-const COMMANDS: { label: string; keywords: string; to: string; search?: Record<string, unknown> }[] = [
-  { label: "总览", keywords: "home dashboard 首页", to: "/" },
-  { label: "涨跌分布", keywords: "market overview 大盘 广度 breadth", to: "/review/breadth" },
+type SiteCommand = { label: string; keywords: string; to: string; search?: Record<string, unknown> };
+
+// 侧栏是正式页面名的单一来源；只把不在侧栏的深页作为补充，避免搜索列表留着旧名字。
+const COMMAND_EXTRAS: SiteCommand[] = [
   { label: "每日复盘", keywords: "review 复盘", to: "/review" },
-  { label: "资金流向", keywords: "flow 资金 北向 两融 期指 板块 个股", to: "/flow" },
-  { label: "情绪信号", keywords: "signals 涨停", to: "/review/signals" },
-  { label: "公司事件", keywords: "events 日历 业绩", to: "/review/events" },
-  { label: "全球市场", keywords: "overseas hk us 港美", to: "/overseas", search: { tab: "indices", market: "hk", page: 1, sort: "chg" } },
-  { label: "热点资讯", keywords: "news 快讯", to: "/news" },
+  { label: "涨跌分布", keywords: "大盘 广度 breadth", to: "/review/breadth" },
+  { label: "情绪信号", keywords: "涨停 信号", to: "/review/signals" },
+  { label: "公司事件", keywords: "日历 业绩", to: "/review/events" },
+  { label: "题材复盘", keywords: "主题 复盘", to: "/review/theme" },
   { label: "自媒体", keywords: "studio 海报", to: "/studio" },
-  { label: "研报库", keywords: "reports", to: "/research/reports" },
-  { label: "笔记", keywords: "notes", to: "/research/notes" },
-  { label: "自选", keywords: "watchlist my-stocks", to: "/my-stocks" },
-  { label: "策略看板", keywords: "screener 策略 选股 持仓", to: "/strategies/screener" },
-  { label: "策略管理", keywords: "arena 竞技场 策略管理", to: "/strategies/manage" },
-  { label: "账本与持仓", keywords: "signals 竞技场 信号 持仓 跟踪 账本 台账", to: "/strategies/positions" },
-  { label: "失败归因", keywords: "autopsy 归因 亏损", to: "/strategies/autopsy" },
-  { label: "盯盘", keywords: "watch 盯盘 同屏 grid 位置 封单 连板 天梯 ladder 晋级率", to: "/watch" },
-  { label: "情绪周期", keywords: "cycle 周期 阶段 冰点 高潮 转移", to: "/cycle" },
-  { label: "题材", keywords: "themes 题材 催化 前瞻 简报 brief 轮动 rotation 情报 intel", to: "/themes" },
-  { label: "游资与席位", keywords: "youzi hotmoney seats 游资 席位 龙虎榜 营业部", to: "/youzi" },
-  { label: "今天该干什么(含前瞻自证)", keywords: "today huiyan forecast 前瞻 落档 回验 命中 今天 怎么做", to: "/today" },
-  { label: "趋势中军", keywords: "rs 相对强度 趋势 中军 排名", to: "/rs" },
-  { label: "区间统计", keywords: "interval 区间 涨幅 统计 板块", to: "/interval" },
-  { label: "因子实验室", keywords: "factors 因子", to: "/factors" },
+  { label: "研报库", keywords: "reports 研报", to: "/research/reports" },
+  { label: "研究笔记", keywords: "notes 笔记", to: "/research/notes" },
+  { label: "策略管理", keywords: "arena 竞技场", to: "/strategies/manage" },
+  { label: "策略失败归因", keywords: "autopsy 归因 亏损", to: "/strategies/autopsy" },
+  { label: "前瞻回验", keywords: "huiyan forecast 前瞻 落档 回验", to: "/huiyan" },
   { label: "回测", keywords: "backtest", to: "/backtest" },
-  { label: "AI 工作台", keywords: "ai 智能 小机 agent 对话 派活", to: "/ai" },
-  { label: "和小机聊聊（对话）", keywords: "butler 对话 chat 聊天", to: "/ai/chat" },
-  { label: "大脑（接口与模型）", keywords: "接口与模型 ai config 配置 token 大脑 tab", to: "/ai/config" },
-  { label: "设置", keywords: "settings", to: "/settings" },
+  { label: "AI 对话", keywords: "chat 聊天 小机", to: "/ai/chat" },
+  { label: "AI 模型配置", keywords: "接口 模型 token 配置", to: "/ai/config" },
+];
+
+const COMMAND_TERMS_BY_PATH: Record<string, string> = {
+  "/today": "today dashboard 今天 怎么做",
+  "/watch": "watch grid 盯盘",
+  "/themes": "themes theme 题材",
+  "/youzi": "youzi hotmoney seats 龙虎榜",
+  "/flow": "flow north margin futures",
+  "/news": "news 快讯",
+  "/overseas": "overseas hk us 港美",
+  "/cycle": "cycle 周期",
+  "/interval": "interval 区间",
+  "/rs": "rs relative strength 趋势",
+  "/research": "research stock 个股分析",
+  "/my-stocks": "watchlist 自选",
+  "/strategies/screener": "screener strategy 选股",
+  "/strategies/positions": "ledger positions portfolio 持仓",
+  "/factors": "factors 因子",
+  "/ai": "ai agent 小机",
+  "/settings": "settings config 设置",
+};
+
+const COMMANDS: SiteCommand[] = [
+  ...SIDEBAR.flatMap((group) => group.items.map((item) => ({
+    label: item.label,
+    keywords: `${group.label} ${item.label} ${COMMAND_TERMS_BY_PATH[item.to] ?? ""}`,
+    to: item.to,
+  }))),
+  ...COMMAND_EXTRAS,
 ];
 
 function QuickSearch() {
@@ -863,7 +884,7 @@ export function MobileNav() {
             <div key={group.label} className="border-b border-line/60 last:border-0">
               <p className="px-3 pt-2.5 pb-0.5 text-[12px] tracking-widest text-muted">{group.label}</p>
               {group.items.map((item) => {
-                const active = path === item.to;
+                const active = navHit(path)?.to === item.to;
                 const Icon = item.icon;
                 return (
                   <Link

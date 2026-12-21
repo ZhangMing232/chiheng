@@ -52,8 +52,8 @@ function messageOf(error: unknown): string {
 }
 
 const QUEUE_STATUS: Record<QueueEntry["status"], { label: string; className: string }> = {
-  pending: { label: "待验", className: "text-fg" },
-  tested: { label: "在验·未过", className: "text-warn" },
+  pending: { label: "待开始验证", className: "text-fg" },
+  tested: { label: "本轮未过·继续验证", className: "text-warn" },
   passed: { label: "已过 6 关", className: "text-up" },
   monitoring: { label: "观察中·有衰减迹象", className: "text-warn" },
   decayed: { label: "已衰减·停跑", className: "text-muted line-through" },
@@ -178,7 +178,7 @@ function DeathsArchive({ records }: { records: TombstoneRecord[] }) {
   );
 }
 
-/** 待验队列表头（在跑表与「已淘汰 / 失效」折叠表共用）。 */
+/** 因子状态分组共用的表头。 */
 function QueueHead() {
   return (
     <thead>
@@ -196,8 +196,7 @@ function QueueHead() {
   );
 }
 
-/** 待验队列的一行。划线淘汰的（tombstone/decayed）不走这里——它们被收进下方默认折叠的
- *  「已淘汰 / 失效因子」区，照 lab-panel 里「失效策略」的做法：失效的东西不和正常的混在一起。 */
+/** 因子状态表格的一行。 */
 function QueueRow({ e }: { e: QueueEntry }) {
   const st = QUEUE_STATUS[e.status] ?? { label: String(e.status), className: "text-muted" };
   return (
@@ -242,6 +241,30 @@ function QueueRow({ e }: { e: QueueEntry }) {
   );
 }
 
+function QueueGroup({
+  title,
+  hint,
+  entries,
+}: {
+  title: string;
+  hint: string;
+  entries: QueueEntry[];
+}) {
+  if (entries.length === 0) return null;
+  return (
+    <section className="overflow-hidden rounded border border-line bg-surface">
+      <header className="border-b border-line px-3 py-2">
+        <h3 className="text-xs font-medium">{title} <span className="tabular-nums text-muted">{entries.length}</span></h3>
+        <p className="mt-0.5 text-[12px] leading-relaxed text-muted">{hint}</p>
+      </header>
+      <Table className="data-table" caption={`${title}因子列表`}>
+        <QueueHead />
+        <tbody>{[...entries].reverse().map((entry) => <QueueRow key={entry.id} e={entry} />)}</tbody>
+      </Table>
+    </section>
+  );
+}
+
 /** 因子 + 策略两层 AI 闭环（队列 / 记分牌 / 挑战者）。挂在因子发掘页。 */
 export function FactorLoopPanels() {
   const router = useRouter();
@@ -283,11 +306,12 @@ export function FactorLoopPanels() {
   if (!data) return <StateBlock kind="loading" title="正在读闭环数据" hint="队列、挑战者、记分牌" />;
   const { queue, chal, samples, ledger, ai, openByStyle, tombstones } = data;
 
-  // 划线淘汰的（tombstone/decayed）单独收起，照 lab-panel「失效策略」的折叠做法：
-  // 失效的东西不和正常的混在一起，默认折起来，展开可见完整死因。
-  const deadStatuses = new Set<QueueEntry["status"]>(["tombstone", "decayed"]);
-  const activeEntries = queue.entries.filter((e) => !deadStatuses.has(e.status));
-  const deadEntries = queue.entries.filter((e) => deadStatuses.has(e.status));
+  const waitingEntries = queue.entries.filter((e) => e.status === "pending" || e.status === "tested");
+  const passedEntries = queue.entries.filter((e) => e.status === "passed");
+  const monitoringEntries = queue.entries.filter((e) => e.status === "monitoring");
+  const decayedEntries = queue.entries.filter((e) => e.status === "decayed");
+  const tombstoneEntries = queue.entries.filter((e) => e.status === "tombstone");
+  const stoppedCount = decayedEntries.length + tombstoneEntries.length;
 
   const runFactor = async () => {
     setBusy("factor");
@@ -344,8 +368,8 @@ export function FactorLoopPanels() {
 
       <Section
         id="ai-queue"
-        title="因子层：待验队列"
-        hint="AI 读最近一轮 6 关判决，针对败因提 1~3 个新假设；进队列后收盘自动进 6 关检验，连续 2 次没过自动淘汰，过关/淘汰推微信。"
+        title="因子生命周期"
+        hint="先看验证阶段，再看通过和衰减状态。通过 6 关只代表统计检验过关，不等于策略已验证或可以跟单。"
       >
         <div className="border-b border-line px-3.5 py-2">
           {ai.allowed ? (
@@ -364,30 +388,39 @@ export function FactorLoopPanels() {
             <p className="text-xs text-muted">主人账号登录后可运行 AI 闭环。</p>
           )}
         </div>
-        <div className="px-3.5 py-3">
-          {activeEntries.length > 0 ? (
-            <Table className="data-table" caption="待验队列：AI 或人工预登记的因子，跑 BT_FACTOR=1 时附加进 6 关检验">
-              <QueueHead />
-              <tbody>
-                {[...activeEntries].reverse().map((e) => (
-                  <QueueRow key={e.id} e={e} />
-                ))}
-              </tbody>
-            </Table>
-          ) : deadEntries.length > 0 ? (
-            <StateBlock
-              kind="empty"
-              title="待验队列里没有在跑的因子"
-              hint="淘汰与失效的因子收在下方「已淘汰 / 失效因子」折叠区。"
-            />
-          ) : (
-            <StateBlock
-              kind="empty"
-              title="待验队列是空的"
-              hint={ai.allowed ? "点上面的「让 AI 提议一轮新因子」；进队列后收盘自动判决，过关/淘汰会推微信。开自动进化后每晚自己转。" : "主人账号配置 AI 接口后可以自动补充新因子。"}
-            />
-          )}
-          {deadEntries.length > 0 ? (
+        <div className="space-y-3 px-3.5 py-3">
+          <div className="grid gap-px overflow-hidden rounded border border-line bg-line sm:grid-cols-2 xl:grid-cols-4">
+            {[
+              { label: "验证中", count: waitingEntries.length, hint: "待开始 / 本轮未过" },
+              { label: "通过六关", count: passedEntries.length, hint: "统计检验通过" },
+              { label: "衰减观察", count: monitoringEntries.length, hint: "仍在观察，已有衰减迹象" },
+              { label: "已停止", count: stoppedCount, hint: `衰减停跑 ${decayedEntries.length} · 连续未过淘汰 ${tombstoneEntries.length}` },
+            ].map((item) => (
+              <div key={item.label} className="bg-surface px-3 py-2">
+                <div className="text-[12px] text-muted">{item.label}</div>
+                <div className="mt-0.5 text-lg font-medium tabular-nums">{item.count}</div>
+                <div className="text-[11px] leading-relaxed text-muted">{item.hint}</div>
+              </div>
+            ))}
+          </div>
+
+          <QueueGroup
+            title="待完成验证"
+            hint="待开始的因子和本轮未过但还没达到连续淘汰条件的因子。"
+            entries={waitingEntries}
+          />
+          <QueueGroup
+            title="已通过六关"
+            hint="通过本批统计门槛；仍需看策略层回测与纸面验证，不能直接当成可跟单信号。"
+            entries={passedEntries}
+          />
+          <QueueGroup
+            title="衰减观察中"
+            hint="之前通过检验，近期出现衰减迹象，目前仍在观察；它和已停止的因子分开。"
+            entries={monitoringEntries}
+          />
+
+          {stoppedCount > 0 ? (
             <CollapsibleSection
               className="mt-3"
               storageKey="ch-collapse-dead-factors"
@@ -395,24 +428,34 @@ export function FactorLoopPanels() {
               headerClassName="bg-surface-2"
               header={
                 <>
-                  <h2 className="text-sm font-medium">已淘汰 / 失效因子</h2>
+                  <h2 className="text-sm font-medium">已停止因子</h2>
                   <p className="text-xs text-muted">
-                    {deadEntries.length} 个 · 划线停跑或淘汰，不再进回测，死因见下方「决策者记分牌」
+                    衰减停跑 {decayedEntries.length} 个 · 连续未过关淘汰 {tombstoneEntries.length} 个；目前都不再进入回测
                   </p>
                 </>
               }
             >
-              <Table className="data-table" caption="已淘汰 / 失效因子（划线）：不再进回测，死因见下方「决策者记分牌」">
-                <QueueHead />
-                <tbody>
-                  {[...deadEntries].reverse().map((e) => (
-                    <QueueRow key={e.id} e={e} />
-                  ))}
-                </tbody>
-              </Table>
+              <div className="space-y-3 p-2">
+                <QueueGroup
+                  title="衰减停跑"
+                  hint="因子先前通过检验，之后出现严重衰减，系统停止继续纳入回测。"
+                  entries={decayedEntries}
+                />
+                <QueueGroup
+                  title="连续未过关淘汰"
+                  hint="连续两轮未通过六关后淘汰；具体失败关卡和原始经济逻辑见上方死因档案。"
+                  entries={tombstoneEntries}
+                />
+              </div>
             </CollapsibleSection>
           ) : null}
-          {queue.missing ? <p className="mt-2 text-[12px] text-muted">{queue.missing}（还没跑过，正常）</p> : null}
+          {queue.entries.length === 0 ? (
+            <StateBlock
+              kind={queue.missing ? "error" : "empty"}
+              title={queue.missing ? "因子队列暂不可读" : "还没有因子实验记录"}
+              hint={queue.missing ?? (ai.allowed ? "可以登记或让 AI 提议因子，再等判决进入对应状态区。" : "主人账号配置 AI 接口后可以运行因子提议。")}
+            />
+          ) : null}
         </div>
       </Section>
 

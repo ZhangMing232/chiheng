@@ -12,7 +12,7 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { FlaskConical } from "lucide-react";
+import { FlaskConical, MoreHorizontal } from "lucide-react";
 import { Bar, BarChart, Cell, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { StockName } from "@/components/screener/stock-name";
 import { Frame } from "@/components/screener/nav";
@@ -65,8 +65,8 @@ export const Route = createFileRoute("/strategies/positions")({
       getSignalReviewed().catch(() => ({ signals: [] as SignalReviewed[] })),
       getSignalTracking().catch(() => ({ signalDate: "", trackedDate: "", summary: null as SignalTrackSummary | null, signals: [] as SignalTrackItem[] })),
       getShortForms().catch(() => null as ShortFormsData | null),
-      // 策略基因组：用来在策略跟踪页挂一个入口 + 候选数徽标，解决「融合策略找不着」。
-      // 读不到就空数组——这里只显示计数，没有候选是正常状态，不顶替、不报错。
+      // 策略基因组：给账本入口计数，并在独立纸面面板显示回测/纸面阶段与成交分账。
+      // 读不到时空数组不阻断正式账本；链接仍可进入基因组看完整候选档案。
       getGenomeView().catch(() => ({ candidates: [] as import("@/lib/market/strategy-genome").GenomeCandidate[], strategyVerdicts: {} })),
       getDeepValleyPaperView().catch(() => null),
       // 策略闸门停用记录——账本总览的状态登记簿要靠它判断母策略是否已淘汰。
@@ -126,7 +126,13 @@ export const Route = createFileRoute("/strategies/positions")({
       }),
       // 策略基因组候选数：只给页头入口显示徽标用，不进任何买卖逻辑。
       genomeCount: genome.candidates.length,
-      genomeCandidates: genome.candidates.map(({ id, name, status, paperStatus }) => ({ id, name, status, paperStatus })),
+      genomeCandidates: genome.candidates.map(({ id, name, status, paperStatus, paperVerdict }) => ({
+        id,
+        name,
+        status,
+        paperStatus,
+        paperVerdict: paperVerdict ? { reason: paperVerdict.reason } : null,
+      })),
       deepValleyPaper,
       // 闸门停用记录：给账本总览判「哪些已淘汰」。
       gates: gates.gates,
@@ -140,6 +146,19 @@ export const Route = createFileRoute("/strategies/positions")({
   component: Positions,
 });
 const WEEKDAYS: Record<string, string> = { Mon: "周一", Tue: "周二", Wed: "周三", Thu: "周四", Fri: "周五", Sat: "周六", Sun: "周日" };
+const GENOME_STATUS_LABEL: Record<string, string> = {
+  proposed: "待回测",
+  testing: "样本积累中",
+  promoted: "回测通过",
+  rejected: "回测未过",
+  tombstone: "已退役",
+};
+const PAPER_STATUS_LABEL: Record<string, string> = {
+  queued: "等待纸面名额",
+  running: "纸面验证中",
+  qualified: "纸面通过·待单独授权",
+  rejected: "纸面验证未过",
+};
 
 function weekdayOf(date: string): string {
   const match = date.match(/(\d{4})-(\d{2})-(\d{2})/);
@@ -239,9 +258,25 @@ function TradeTable({
               onContextMenu={(event) => rowMenu.openFor(event, menuFor(row))}
             >
               <td data-l="名称" className="sticky left-0 bg-surface px-2.5 py-1.5 text-left">
-                <StockName id={row.id} name={row.name} source="positions" className="font-medium" />
-                <div className="text-xs text-muted">
-                  {row.code} · <Tag tone={tone}>{row.state}</Tag>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <StockName id={row.id} name={row.name} source="positions" className="font-medium" />
+                    <div className="text-xs text-muted">
+                      {row.code} · <Tag tone={tone}>{row.state}</Tag>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={`${row.name}更多操作`}
+                    aria-haspopup="menu"
+                    onClick={(event) => {
+                      const rect = event.currentTarget.getBoundingClientRect();
+                      rowMenu.openAt(rect.right, rect.bottom, menuFor(row));
+                    }}
+                    className="shrink-0 rounded p-1 text-muted hover:bg-surface-2 hover:text-fg"
+                  >
+                    <MoreHorizontal className="size-4" aria-hidden />
+                  </button>
                 </div>
               </td>
               <td data-l="现价" className={tdClass("font-medium")}>{row.live ? fmtPrice(row.live.price) : "—"}</td>
@@ -628,6 +663,14 @@ function TodayReconcilePanel({
     intraday: "text-brand",
     unknown: "text-muted",
   };
+  const signalOutcome = (signal: ReconcileSignal): string => {
+    if (r.missing) return "账本不可核";
+    if (signal.leg === "short") return "观察 · 不建仓";
+    if (signal.verdict === "skip") return "审核未通过";
+    if (signal.verdict === "warn") return "审核需留意";
+    if (signal.orderPrice == null) return "不追高 · 放弃";
+    return "未见账本成交";
+  };
   const Line = ({ id, name, code, tail, tone }: { id: string; name: string; code: string; tail: string; tone: string }) => (
     <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 border-b border-dashed border-line py-1.5 last:border-0 text-[13px]">
       <StockName id={id} name={name} source="positions" className="text-fg" />
@@ -649,19 +692,39 @@ function TodayReconcilePanel({
             ))}
           </div>
           <div>
-            <div className="px-num mb-1 text-[12px] tracking-widest text-muted">/today 有 · 账本没买 · {r.signalOnly.length}</div>
+            <div className="px-num mb-1 text-[12px] tracking-widest text-muted">信号与账本未匹配 · {r.signalOnly.length}</div>
             {r.signalOnly.length === 0 ? <div className="text-[12px] text-muted">无</div> : null}
-            {r.signalOnly.slice(0, 12).map((s) => (
-              <Line key={s.code} id={s.code} name={s.name} code={sixDigitCode(s.code)} tail={s.orderPrice == null ? "不追高" : "未买"} tone="text-muted" />
+            {r.signalOnly.slice(0, 5).map((s) => (
+              <Line key={s.code} id={s.code} name={s.name} code={sixDigitCode(s.code)} tail={signalOutcome(s)} tone="text-muted" />
             ))}
-            {r.signalOnly.length > 12 ? <div className="text-[12px] text-muted">…另有 {r.signalOnly.length - 12} 只</div> : null}
+            {r.signalOnly.length > 5 ? (
+              <details className="mt-1 text-[12px] text-muted">
+                <summary className="cursor-pointer">展开其余 {r.signalOnly.length - 5} 只</summary>
+                <div className="mt-1">
+                  {r.signalOnly.slice(5).map((s) => (
+                    <Line key={s.code} id={s.code} name={s.name} code={sixDigitCode(s.code)} tail={signalOutcome(s)} tone="text-muted" />
+                  ))}
+                </div>
+              </details>
+            ) : null}
           </div>
           <div>
             <div className="px-num mb-1 text-[12px] tracking-widest text-warn">账本买了 · /today 没提 · {r.bookOnly.length}</div>
             {r.bookOnly.length === 0 ? <div className="text-[12px] text-muted">无</div> : null}
-            {r.bookOnly.map((t, i) => (
+            {r.bookOnly.slice(0, 5).map((t, i) => (
               <Line key={t.code + i} id={t.code} name={t.name} code={sixDigitCode(t.code)} tail={`${BOOK_ONLY_LABEL[reasons[i]]} · ${t.entry.toFixed(2)}`} tone={reasonTone[reasons[i]]} />
             ))}
+            {r.bookOnly.length > 5 ? (
+              <details className="mt-1 text-[12px] text-muted">
+                <summary className="cursor-pointer">展开其余 {r.bookOnly.length - 5} 笔</summary>
+                <div className="mt-1">
+                  {r.bookOnly.slice(5).map((t, i) => {
+                    const reasonIndex = i + 5;
+                    return <Line key={t.code + reasonIndex} id={t.code} name={t.name} code={sixDigitCode(t.code)} tail={`${BOOK_ONLY_LABEL[reasons[reasonIndex]]} · ${t.entry.toFixed(2)}`} tone={reasonTone[reasons[reasonIndex]]} />;
+                  })}
+                </div>
+              </details>
+            ) : null}
             {r.bookOnly.length > 0 && codeSet == null ? (
               <div className="mt-1 text-[12px] text-muted">归因读不到信号日志：{logWhy ?? "未知原因"}，一律标「未留痕」</div>
             ) : null}
@@ -708,6 +771,26 @@ function Positions() {
     () => buildRows(journalDays, universe, rules).filter((row) => Boolean(row.strategyId)),
     [journalDays, universe, rules],
   );
+  const genomePaperCounts = useMemo(() => {
+    const counts: Record<string, { open: number; closed: number }> = {};
+    for (const row of genomeRows) {
+      const id = row.strategyId ?? "";
+      if (!id) continue;
+      const count = counts[id] ?? { open: 0, closed: 0 };
+      if (row.exit == null) count.open++;
+      else count.closed++;
+      counts[id] = count;
+    }
+    return counts;
+  }, [genomeRows]);
+  const formalOpenByStrategy = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const row of rows) {
+      if (row.exit == null && row.strategyId) counts[row.strategyId] = (counts[row.strategyId] ?? 0) + 1;
+    }
+    return counts;
+  }, [rows]);
+  const genomePaperCandidates = genomeCandidates.filter((candidate) => candidate.status === "promoted" || candidate.paperStatus != null);
   // 全量台账要现价算浮动收益——持仓行从快照取价，口径与上面 buildRows 完全一致。
   const ledgerPriceById = useMemo(
     () => new Map((universe?.quotes ?? []).flatMap((q) => (q.price != null ? [[q.id, q.price] as const] : []))),
@@ -799,6 +882,32 @@ function Positions() {
   const holdTab = (
     <div className="flex flex-col gap-2">
 
+        {urgent.length > 0 ? (          <Panel
+            title={
+              <span className="flex items-baseline gap-2">
+                需处理 <span className="num text-warn">{urgent.length}</span>
+              </span>
+            }
+            note={<span>到价了能卖的排最前，跌停卖不出的也列出来</span>}
+            bodyClassName="px-3.5 py-3"
+          >
+            {/*
+              左边一条警示色，和消息页「利好 / 利空」两栏同一个手法：
+              不读标题、只看色条就知道这块是要动手的，不是回顾用的。
+              色条放在内容上而不是标题上——表格才是要被注意的东西，标题只是个名字。
+            */}
+            <div className="border-l-2 pl-3.5" style={{ borderLeftColor: "var(--color-warn)" }}>
+              <TradeTable
+                rows={urgent}
+                rules={rules}
+                variants={chal as never}
+                caption={`需要现在处理的持仓，共 ${urgent.length} 笔`}
+              />
+            </div>
+          </Panel>
+        ) : null}
+
+
         {/* 合计用一格一格的排法：分隔线是 1px 的 gap 垫出来的（gap-px + bg-line），
             不加阴影。和「资金」页概览、策略卡同一套版式。 */}
         <Panel
@@ -871,34 +980,42 @@ function Positions() {
           </div>
         </Panel>
 
-        {urgent.length > 0 ? (          <Panel
-            title={
-              <span className="flex items-baseline gap-2">
-                需处理 <span className="num text-warn">{urgent.length}</span>
-              </span>
-            }
-            note={<span>到价了能卖的排最前，跌停卖不出的也列出来</span>}
-            bodyClassName="px-3.5 py-3"
-          >
-            {/*
-              左边一条警示色，和消息页「利好 / 利空」两栏同一个手法：
-              不读标题、只看色条就知道这块是要动手的，不是回顾用的。
-              色条放在内容上而不是标题上——表格才是要被注意的东西，标题只是个名字。
-            */}
-            <div className="border-l-2 pl-3.5" style={{ borderLeftColor: "var(--color-warn)" }}>
-              <TradeTable
-                rows={urgent}
-                rules={rules}
-                variants={chal as never}
-                caption={`需要现在处理的持仓，共 ${urgent.length} 笔`}
-              />
-            </div>
-          </Panel>
-        ) : null}
-
-        {genomeRows.length > 0 || deepValleyPaper ? (
-          <Panel title="策略版本 · 独立纸面试验" note={`${new Set(genomeRows.map((row) => row.strategyId)).size} 个版本 · 不计入正式模拟盘战绩`}>
+        {genomePaperCandidates.length > 0 || genomeRows.length > 0 || deepValleyPaper ? (
+          <Panel title="策略候选 · 独立纸面验证" note="回测候选、纸面成交与正式模拟盘分开统计">
             <div className="space-y-1 px-3 py-2">
+              <div className="grid grid-cols-2 gap-px border border-line bg-line sm:grid-cols-4">
+                <Stat label="通过策略回测" value={genomePaperCandidates.filter((c) => c.status === "promoted").length} className="bg-surface" />
+                <Stat label="纸面排队 / 验证中" value={genomePaperCandidates.filter((c) => c.paperStatus === "queued" || c.paperStatus === "running").length} className="bg-surface" />
+                <Stat label="纸面持仓" value={genomeRows.filter((row) => row.exit == null).length} className="bg-surface" />
+                <Stat label="正式模拟盘持仓" value={openCount} className="bg-surface" />
+              </div>
+              {genomePaperCandidates.length > 0 ? (
+                <div className="border-b border-line py-2">
+                  <div className="mb-1 text-[12px] font-medium">候选去向</div>
+                  <ul className="space-y-1">
+                    {genomePaperCandidates.map((candidate) => {
+                      const paper = candidate.paperStatus
+                        ? PAPER_STATUS_LABEL[candidate.paperStatus] ?? candidate.paperStatus
+                        : "等待纸面验证状态";
+                      const paperCounts = genomePaperCounts[candidate.id] ?? { open: 0, closed: 0 };
+                      const formalOpen = formalOpenByStrategy[candidate.id] ?? 0;
+                      return (
+                        <li key={candidate.id} className="flex flex-wrap items-baseline gap-x-2 gap-y-1 border-t border-line py-1.5 text-xs first:border-0">
+                          <span className="font-medium">{candidate.name ?? candidate.id}</span>
+                          <span className="text-muted">{GENOME_STATUS_LABEL[candidate.status ?? ""] ?? candidate.status ?? "候选状态未知"}</span>
+                          <span className="rounded bg-surface-2 px-1.5 py-0.5">{paper}</span>
+                          <span className="ml-auto tabular-nums text-muted">
+                            纸面 {paperCounts.open} 持仓 / {paperCounts.closed} 已平 · 正式模拟盘 {formalOpen} 持仓
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  <Link to="/strategies/genome" className="mt-1 inline-flex text-[12px] text-brand hover:underline">
+                    查看全部候选、回测判决与纸面判决 →
+                  </Link>
+                </div>
+              ) : null}
               {deepValleyPaper ? (
                 <div className="mb-2 flex flex-wrap items-center gap-2 border-b border-line pb-2 text-xs">
                   <Tag tone={deepValleyPaper.status === "qualified" ? "up" : deepValleyPaper.status === "rejected" ? "down" : "warn"}>
@@ -1294,7 +1411,8 @@ function Positions() {
           体检与战绩 = 体检 + 战绩（都是「回头看的统计」）
           内容一个没删，只重新归组。 */}
       <PageTabs
-        storageKey="chiheng-pos-tab"
+        storageKey={urgent.length > 0 ? undefined : "chiheng-pos-tab"}
+        initial={urgent.length > 0 ? "hold" : undefined}
         tabs={[
           {
             key: "board",

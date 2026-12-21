@@ -31,6 +31,8 @@ import { PixelHeader } from "@/components/pixel-header";
 import { PixelSummary } from "@/components/pixel-summary";
 import { CollapsibleSection } from "@/components/collapsible";
 import { StateBlock } from "@/components/state-block";
+import { formatShanghaiDateTime } from "@/lib/market/format";
+import { shanghaiDate } from "@/lib/market/session";
 
 export const Route = createFileRoute("/ai/config")({
   loader: async () => {
@@ -82,8 +84,11 @@ function AIConfigPage() {
   };
 
   // 近 7 天按模型聚合：成功率 / 平均耗时（调用过才有数）
-  const sevenIso = new Date(serverNow - 7 * 86_400_000).toISOString();
-  const recent = usage.entries.filter((e) => e.at >= sevenIso);
+  const sevenDaysAgo = shanghaiDate(serverNow - 6 * 86_400_000);
+  const recent = usage.entries.filter((e) => {
+    const timestamp = Date.parse(e.at);
+    return Number.isFinite(timestamp) && shanghaiDate(timestamp) >= sevenDaysAgo;
+  });
   const byModel = new Map<string, { calls: number; ok: number; ms: number }>();
   for (const e of recent) {
     const m = byModel.get(e.model) ?? { calls: 0, ok: 0, ms: 0 };
@@ -235,7 +240,7 @@ function AIConfigPage() {
           <div className="px-3.5 py-3">
             {vt.status.online ? (
               <div>
-                <p className="mb-2 text-xs text-muted">Vibe-Trading 的 MCP server（stdio 子进程随用随起），检测于 {vt.status.checkedAt.slice(11, 19)}。</p>
+                <p className="mb-2 text-xs text-muted">Vibe-Trading 的 MCP server（stdio 子进程随用随起），检测于 {formatShanghaiDateTime(vt.status.checkedAt)}。</p>
                 <div className="grid grid-cols-1 gap-x-4 gap-y-0.5 sm:grid-cols-2 lg:grid-cols-3">
                   {vt.status.tools.slice(0, 24).map((t: { name: string; description?: string }) => (
                     <p key={t.name} className="truncate text-[12px] text-muted" title={t.description}>
@@ -256,7 +261,7 @@ function AIConfigPage() {
       )}
 
       {ai.configured ? null : <p className="mt-2 text-[12px] text-warn">当前没有启用中的档案——闭环和自动进化都不会跑，先启用一套。</p>}
-      {message ? <p className="mt-2 text-xs text-muted">{message}</p> : null}
+      {message ? <p className="mt-2 text-xs text-muted" role="status" aria-live="polite">{message}</p> : null}
       {modal ? <ProfileModal editing={modal === "new" ? null : modal} onClose={() => setModal(null)} /> : null}
     </Frame>
   );

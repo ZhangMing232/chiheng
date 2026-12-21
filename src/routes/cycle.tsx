@@ -97,31 +97,23 @@ function CyclePage() {
   const fmtRet = (v: number | null) => (v == null ? "—" : `${v >= 0 ? "+" : ""}${(v * 100).toFixed(2)}%`);
 
   return (
-    <Frame decorHeader={false}
+    <Frame
+      decorHeader={false}
       wide
-      aside={
-        /* 顶栏这一行放真实状态，不重复页名（页名在第一行页头里已经有了） */
-        <span className="num text-xs text-muted">
-    <PixelHeader label="CYCLE // MOOD" meta="情绪周期 · 周期阶段六档：冰点/修复/升温/高潮/降温/退潮" />
-    <PixelSummary
-      label="CYCLE // NOW"
-      note={
-        <span>
-          截至 <b className="text-fg">{last.date} 收盘</b> · 盘中不更新，15:12 收盘后才重算
-        </span>
-      }
-      stats={[
-        { label: "周期阶段", value: last.phase, tone: "brand", hero: true },
-        { label: "涨停", value: last.limitUp ?? null, tone: "up" },
-        { label: "连板", value: last.ladder ?? null },
-        { label: "最高板", value: last.maxStreak, tone: "warn" },
-      { label: "周期温度", value: last.temp?.toFixed?.(0) ?? last.temp, tone: "brand", hint: last.tempDelta5 != null ? `5日 ${last.tempDelta5 > 0 ? "+" : ""}${last.tempDelta5.toFixed(0)}` : undefined },
-      ]}
-    />
-          {last.date} · 温度 {last.temp.toFixed(1)} · {todayPhase}
-        </span>
-      }
+      aside={<span className="num text-xs text-muted">{last.date} · 温度 {last.temp.toFixed(1)} · {todayPhase}</span>}
     >
+      <PixelHeader label="CYCLE // MOOD" meta="情绪周期 · 周期阶段六档：冰点/修复/升温/高潮/降温/退潮" />
+      <PixelSummary
+        label="CYCLE // NOW"
+        note={<span>截至 <b className="text-fg">{last.date} 收盘</b> · 盘中不更新，15:12 收盘后才重算</span>}
+        stats={[
+          { label: "周期阶段", value: last.phase, tone: "brand", hero: true },
+          { label: "涨停", value: last.limitUp ?? null, tone: "up" },
+          { label: "连板", value: last.ladder ?? null },
+          { label: "最高板", value: last.maxStreak, tone: "warn" },
+          { label: "周期温度", value: last.temp.toFixed(0), tone: "brand", hint: last.tempDelta5 != null ? `5日 ${last.tempDelta5 > 0 ? "+" : ""}${last.tempDelta5.toFixed(0)}` : undefined },
+        ]}
+      />
       <div className="flex flex-col gap-3">
         {/* 口径说明：和 /today 的「今日情绪档」不是同一个指标。原来只藏在
             PixelSummary 的 title 里，用户看不见，才会拿「温和」对「冰点」说矛盾。 */}

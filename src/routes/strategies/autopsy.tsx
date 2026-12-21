@@ -20,7 +20,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Frame } from "@/components/screener/nav";
 import { ACTIVE_STYLES } from "@/lib/market/strategies";
-import { Panel, Prog, Stat, Tag} from "@/components/terminal";
+import { Panel, Prog, Tag } from "@/components/terminal";
 import { SectionTabs } from "@/components/section-tabs";
 import { BACKTEST_SUB_TABS } from "@/lib/ui/strategy-tabs";
 import { StateBlock } from "@/components/state-block";
@@ -49,6 +49,12 @@ export const Route = createFileRoute("/strategies/autopsy")({
   },
   component: AutopsyPage,
 });
+
+const VERDICT_ACTION_META: Record<ChallengerVerdict["action"], { label: string; tone: "up" | "down" | "muted" }> = {
+  promote: { label: "已转正", tone: "up" },
+  reject: { label: "已淘汰", tone: "down" },
+  inconclusive: { label: "已停跑 · 未分胜负", tone: "muted" },
+};
 
 function pctClass(v: number): string {
   return v >= 0 ? "text-up" : "text-down";
@@ -112,11 +118,13 @@ function StyleRow({ item }: { item: StyleLossSummary }) {
 
 function AutopsyPage() {
   const { summary, verdicts } = Route.useLoaderData();
+  const promotedVerdicts = verdicts.filter((v) => v.action === "promote").length;
+  const rejectedVerdicts = verdicts.filter((v) => v.action === "reject").length;
+  const inconclusiveVerdicts = verdicts.filter((v) => v.action === "inconclusive").length;
 
   return (
     <Frame aside="策略" wide decorHeader={false}>
-      <Panel title="失败归因" note="亏在哪、为什么亏——按退出原因拆，用因果解释，不给买卖建议。">
-        <div className="flex flex-col gap-4 px-4 py-3">
+      <div className="flex flex-col gap-4">
           <PixelHeader label="STRATEGY // AUTOPSY" meta="失败归因 · 亏在哪一步" />
           <PixelSummary
             label="STRATEGY // AUTOPSY"
@@ -128,22 +136,6 @@ function AutopsyPage() {
             ]}
           />
           <SectionTabs tabs={BACKTEST_SUB_TABS} ariaLabel="回测审计" />
-
-          <div className="grid grid-cols-2 gap-px bg-line sm:grid-cols-4">
-            <Stat label="已平仓亏损" value={String(summary.losses)} hint="笔（net<0）" className="bg-surface" />
-            <Stat label="亏损原因类别" value={String(summary.byCause.length)} hint="按退出原因分" className="bg-surface" />
-            <Stat label="挑战者判决档案" value={String(verdicts.length)} hint="转正/淘汰/停跑" className="bg-surface" />
-            <Stat
-              label="亏损最集中的策略"
-              value={summary.byStyle[0]?.styleName ?? "—"}
-              hint={
-                summary.byStyle[0]
-                  ? `${summary.byStyle[0].count} 笔 · 占 ${Math.round(summary.byStyle[0].share * 100)}%`
-                  : "还没有"
-              }
-              className="bg-surface"
-            />
-          </div>
 
           {summary.byStyle.length > 0 ? (
             <Panel
@@ -213,7 +205,7 @@ function AutopsyPage() {
             </Panel>
           ) : null}
 
-          <Panel title="挑战者判决归因" note="为什么转正 / 为什么淘汰——判决规则现在从 data/challenger-rule.json 读，不再写死。">
+          <Panel title="策略实验判决记录" note="与已平仓亏损分开：这里记录挑战者为什么转正、淘汰或停跑。">
             {verdicts.length === 0 ? (
               <div className="px-3.5 py-4">
                 <StateBlock
@@ -223,20 +215,27 @@ function AutopsyPage() {
                 />
               </div>
             ) : (
-              <ul className="divide-y divide-line">
-                {verdicts
-                  .slice()
-                  .sort((a, b) => b.at.localeCompare(a.at))
-                  .slice(0, 20)
-                  .map((v, i) => (
+              <>
+                <div className="grid grid-cols-3 gap-px border-b border-line bg-line">
+                  <div className="bg-surface px-3.5 py-2 text-xs"><span className="text-muted">已转正 </span><span className="tabular-nums text-up">{promotedVerdicts}</span></div>
+                  <div className="bg-surface px-3.5 py-2 text-xs"><span className="text-muted">已淘汰 </span><span className="tabular-nums text-down">{rejectedVerdicts}</span></div>
+                  <div className="bg-surface px-3.5 py-2 text-xs"><span className="text-muted">停跑未决 </span><span className="tabular-nums">{inconclusiveVerdicts}</span></div>
+                </div>
+                <ul className="divide-y divide-line">
+                  {verdicts
+                    .slice()
+                    .sort((a, b) => b.at.localeCompare(a.at))
+                    .slice(0, 20)
+                    .map((v, i) => (
                     <li key={`${v.id}-${v.at}-${i}`} className="px-3.5 py-2.5 text-xs">
                       <div className="flex flex-wrap items-baseline justify-between gap-2">
                         <span className="font-medium">
                           {v.name} <span className="text-[12px] text-muted">{v.style}</span>
                         </span>
-                        <span className="rounded bg-surface2 px-1.5 py-0.5 text-[12px]">
-                          {VERDICT_CAUSE_LABEL[v.cause]}
-                        </span>
+                        <div className="flex flex-wrap gap-1.5">
+                          <Tag tone={VERDICT_ACTION_META[v.action].tone}>{VERDICT_ACTION_META[v.action].label}</Tag>
+                          <span className="rounded bg-surface2 px-1.5 py-0.5 text-[12px]">{VERDICT_CAUSE_LABEL[v.cause]}</span>
+                        </div>
                       </div>
                       <div className="mt-0.5 flex flex-wrap gap-x-3 tabular-nums text-muted">
                         <span>{v.params}</span>
@@ -246,8 +245,9 @@ function AutopsyPage() {
                       </div>
                       <p className="mt-1 leading-relaxed text-muted">{v.causal}</p>
                     </li>
-                  ))}
-              </ul>
+                    ))}
+                </ul>
+              </>
             )}
           </Panel>
 
@@ -255,8 +255,7 @@ function AutopsyPage() {
             归因是「复盘失败」不是「自动改策略」。下一步动作走 AI 诊断的建议 + 优化闭环：
             tunable 规则（提前否决时间盒）自动生效并留审计，核心阈值（起判笔数 / Welch t）只进待确认、你拍板才改。
           </p>
-        </div>
-      </Panel>
+      </div>
     </Frame>
   );
 }

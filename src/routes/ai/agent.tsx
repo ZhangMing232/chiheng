@@ -13,7 +13,7 @@
  *   这页只管派活和看账，权力边界写在员工守则（agent-charter.ts）里。
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { Frame } from "@/components/screener/nav";
 import { Table, thClass, Tag } from "@/components/terminal";
@@ -24,6 +24,8 @@ import { PixelSummary } from "@/components/pixel-summary";
 import { dispatchAgentJob, getAgentJobs, getAgentSchedules, saveAgentBudget, saveAgentSchedule } from "@/lib/market/quotes.functions";
 import type { AgentJob } from "@/lib/market/agent-jobs";
 import type { AgentSchedule } from "@/lib/market/agent-schedules";
+import { formatShanghaiDateTime } from "@/lib/market/format";
+import { shanghaiDate } from "@/lib/market/session";
 
 export const Route = createFileRoute("/ai/agent")({
   loader: async () => {
@@ -47,14 +49,20 @@ function ScheduleRow({ s }: { s: AgentSchedule }) {
   const [busy, setBusy] = useState(false);
   const [hour, setHour] = useState(String(s.hourLocal));
   const [budget, setBudget] = useState(String(s.budgetCny));
+  const [message, setMessage] = useState<string | null>(null);
 
   const save = async (enabled: boolean) => {
+    if (busy) return;
     setBusy(true);
+    setMessage(null);
     try {
       await saveAgentSchedule({
         data: { id: s.id, enabled, hourLocal: Number(hour), budgetCny: Number(budget) },
       });
       await router.invalidate();
+      setMessage("已保存");
+    } catch (error) {
+      setMessage(error instanceof Error ? `保存失败：${error.message}` : "保存失败");
     } finally {
       setBusy(false);
     }
@@ -68,6 +76,7 @@ function ScheduleRow({ s }: { s: AgentSchedule }) {
           checked={s.enabled}
           disabled={busy}
           onChange={(e) => void save(e.target.checked)}
+          aria-label={`${s.id} 定时任务开关`}
           className="accent-brand"
         />
         <span className="font-medium">{s.id}</span>
@@ -82,6 +91,7 @@ function ScheduleRow({ s }: { s: AgentSchedule }) {
           value={hour}
           onChange={(e) => setHour(e.target.value)}
           onBlur={() => void save(s.enabled)}
+          aria-label={`${s.id} 每天运行时间，小时`}
           className="w-14 rounded border border-line bg-surface-2 px-1.5 py-0.5 text-center font-mono text-[12px] text-fg focus:border-brand focus:outline-none"
         />
         点 · ≤¥
@@ -92,6 +102,7 @@ function ScheduleRow({ s }: { s: AgentSchedule }) {
           value={budget}
           onChange={(e) => setBudget(e.target.value)}
           onBlur={() => void save(s.enabled)}
+          aria-label={`${s.id} 单次预算上限，元`}
           className="w-16 rounded border border-line bg-surface-2 px-1.5 py-0.5 text-center font-mono text-[12px] text-fg focus:border-brand focus:outline-none"
         />
       </span>
@@ -105,6 +116,7 @@ function ScheduleRow({ s }: { s: AgentSchedule }) {
       ) : (
         <span className="text-[12px] text-muted">还没跑过</span>
       )}
+      {message ? <span className="basis-full text-[12px] text-muted" role="status" aria-live="polite">{message}</span> : null}
     </div>
   );
 }
@@ -120,15 +132,29 @@ function AgentPage() {
   const [budgetDraft, setBudgetDraft] = useState<string>(
     d.res.budget ? `${d.res.budget.perTaskCny},${d.res.budget.perDayCny},${d.res.budget.perMonthCny}` : "",
   );
+  const [budgetBusy, setBudgetBusy] = useState(false);
   const [budgetMsg, setBudgetMsg] = useState<string | null>(null);
 
   const running = d.res.jobs.filter((j) => j.status === "running");
   const done = d.res.jobs.filter((j) => j.status !== "running");
+  // 岗位页主要用于看小机是否还在执行；保持任务账本新鲜，不依赖手动刷新。
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void router.invalidate();
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [router]);
+  const today = shanghaiDate(d.serverNow);
+  const month = today.slice(0, 7);
+  const dayOf = (at: string) => {
+    const timestamp = Date.parse(at);
+    return Number.isFinite(timestamp) ? shanghaiDate(timestamp) : "";
+  };
   const spentToday = done
-    .filter((j) => j.at.slice(0, 10) === new Date(d.serverNow).toISOString().slice(0, 10))
+    .filter((j) => dayOf(j.at) === today)
     .reduce((a, j) => a + (j.cost?.cny ?? 0), 0);
   const spentMonth = done
-    .filter((j) => j.at.slice(0, 7) === new Date(d.serverNow).toISOString().slice(0, 7))
+    .filter((j) => dayOf(j.at).startsWith(month))
     .reduce((a, j) => a + (j.cost?.cny ?? 0), 0);
 
   const dispatch = async () => {
@@ -153,18 +179,22 @@ function AgentPage() {
   };
 
   const saveBudget = async () => {
+    if (budgetBusy) return;
     setBudgetMsg(null);
     const parts = budgetDraft.split(",").map((s) => Number(s.trim()));
-    if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) {
+    if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n) || n <= 0)) {
       setBudgetMsg("格式：单任务,单日,单月（三个正数，逗号分隔）");
       return;
     }
+    setBudgetBusy(true);
     try {
       const res = await saveAgentBudget({ data: { perTaskCny: parts[0], perDayCny: parts[1], perMonthCny: parts[2] } });
       setBudgetMsg(res.ok ? "预算已生效" : (res.error ?? "保存失败"));
       await router.invalidate();
     } catch (err) {
       setBudgetMsg(err instanceof Error ? err.message : "保存失败");
+    } finally {
+      setBudgetBusy(false);
     }
   };
 
@@ -225,7 +255,7 @@ function AgentPage() {
           </div>
           {busy && running.length > 0 ? (
             <p className="text-[12px] text-muted">
-              正在跑：{running[0].task.slice(0, 60)}…（派出于 {running[0].at.slice(11, 19)}，跑完这页自动刷新）
+              正在跑：{running[0].task.slice(0, 60)}…（派出于 {formatShanghaiDateTime(running[0].at)}，跑完这页自动刷新）
             </p>
           ) : null}
           {error ? <p className="text-xs text-down">{error}</p> : null}
@@ -245,17 +275,19 @@ function AgentPage() {
             type="text"
             value={budgetDraft}
             onChange={(e) => setBudgetDraft(e.target.value)}
+            aria-label="小机预算，依次为单任务、单日、单月上限（元）"
             className="w-52 rounded border border-line bg-surface-2 px-2.5 py-1.5 font-mono text-sm text-fg focus:border-brand focus:outline-none"
             placeholder="2,5,100"
           />
           <button
             type="button"
             onClick={() => void saveBudget()}
-            className="rounded border border-brand px-2.5 py-1.5 text-xs font-medium text-brand transition hover:bg-brand hover:text-white"
+            disabled={budgetBusy}
+            className="rounded border border-brand px-2.5 py-1.5 text-xs font-medium text-brand transition hover:bg-brand hover:text-white disabled:opacity-50"
           >
-            保存
+            {budgetBusy ? "保存中…" : "保存"}
           </button>
-          {budgetMsg ? <span className="text-[12px] text-muted">{budgetMsg}</span> : null}
+          {budgetMsg ? <span className="text-[12px] text-muted" role="status" aria-live="polite">{budgetMsg}</span> : null}
         </div>
       </Section>
 
@@ -283,7 +315,7 @@ function AgentPage() {
               <tbody>
                 {[...d.res.jobs].reverse().slice(0, 30).map((j, i) => (
                   <tr key={`${j.at}-${i}`} className="border-b border-line last:border-b-0">
-                    <td data-l="时间" className="whitespace-nowrap px-2.5 py-1.5 text-[12px] text-muted">{j.at.slice(5, 16).replace("T", " ")}</td>
+                    <td data-l="时间" className="whitespace-nowrap px-2.5 py-1.5 text-[12px] text-muted">{formatShanghaiDateTime(j.at)}</td>
                     <td data-l="触发" className="px-2.5 py-1.5 text-[12px] text-muted">{j.trigger === "manual" ? "手动" : "定时"}</td>
                     <td data-l="状态" className="px-2.5 py-1.5"><Tag tone={statusTone(j.status)}>{statusLabel(j.status)}</Tag></td>
                     <td data-l="花费" className="px-2.5 py-1.5 font-mono text-[12px] text-fg">

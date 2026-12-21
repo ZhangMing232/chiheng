@@ -97,3 +97,23 @@ export function fmtMoney(value: number | null | undefined): string {
   if (abs >= 1e4) return `${(value / 1e4).toFixed(2)} 万`;
   return value.toLocaleString("zh-CN", { maximumFractionDigits: 2 });
 }
+
+/**
+ * AI 与任务账本的绝对时间统一显示为上海时间。
+ * 入参是 ISO 时间或毫秒时间戳；无效值返回「—」，避免裸切 ISO 字符串把 UTC 当本地时间。
+ */
+export function formatShanghaiDateTime(value: string | number): string {
+  const date = typeof value === "number" ? new Date(value) : new Date(value);
+  if (!Number.isFinite(date.getTime())) return "—";
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? "";
+  return `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")}`;
+}

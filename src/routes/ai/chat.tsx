@@ -101,6 +101,8 @@ function ChatPage() {
   );
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [clearBusy, setClearBusy] = useState(false);
+  const [historyMessage, setHistoryMessage] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
@@ -124,13 +126,18 @@ function ChatPage() {
   }
 
   async function clearAll() {
-    if (busy) return;
+    if (busy || clearBusy) return;
+    setClearBusy(true);
+    setHistoryMessage(null);
     try {
       await clearButlerHistory();
-    } catch {
-      /* 清不掉也不阻塞界面 */
+      setMessages([{ role: "butler", text: WELCOME }]);
+      setHistoryMessage("对话历史已清空");
+    } catch (error) {
+      setHistoryMessage(`清空失败：${error instanceof Error ? error.message : "请稍后重试"}`);
+    } finally {
+      setClearBusy(false);
     }
-    setMessages([{ role: "butler", text: WELCOME }]);
   }
 
   const styleRows = STYLES.map((s) => {
@@ -165,12 +172,13 @@ function ChatPage() {
         <button
           type="button"
           onClick={() => void clearAll()}
-          disabled={busy}
+          disabled={busy || clearBusy}
           className="rounded-lg border border-line px-2.5 py-1 text-[12px] text-muted transition hover:border-ai-line hover:text-ai disabled:opacity-40"
         >
-          清空对话
+          {clearBusy ? "清空中…" : "清空对话"}
         </button>
       </div>
+      {historyMessage ? <p className="mt-2 text-[12px] text-muted" role="status" aria-live="polite">{historyMessage}</p> : null}
 
       <div className="mt-3 grid items-start gap-3 xl:grid-cols-[1fr_300px]">
         {/* 对话主列 */}
@@ -227,6 +235,7 @@ function ChatPage() {
                   ref={inputRef}
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
+                  aria-label="给小机发送消息"
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && !e.shiftKey) {
                       e.preventDefault();

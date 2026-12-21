@@ -133,8 +133,6 @@ function SideCard({ side }: { side: DebateSide }) {
       title={<span className={tone}>{side.label}</span>}
       note={<span className="text-xs text-muted">{side.role === "bull" ? "只看支持面的证据" : "只看反对面的证据"}</span>}
     >
-      <h1 className="font-display text-xl font-medium tracking-wide">研究</h1>
-      <SectionTabs ariaLabel="研究" tabs={RESEARCH_TABS} />
       {side.status === "ok" ? (
         <>
           <div className="px-3 py-2">
@@ -221,13 +219,15 @@ function DebatePage() {
         )
       }
     >
+      <h1 className="font-display text-xl font-medium tracking-wide">研究</h1>
+      <SectionTabs ariaLabel="研究" tabs={RESEARCH_TABS} />
       <Panel title="多空辩论" note={<span className="text-xs text-muted">同一份证据 · 双方都只给观察点</span>}>
         <div className="p-3">
           <form
             className="flex gap-2"
             onSubmit={(event) => {
               event.preventDefault();
-              void navigate({ to: "/debate", search: { q: value.trim() } });
+              void navigate({ to: "/research/debate", search: { q: value.trim() } });
             }}
           >
             <input
@@ -282,8 +282,8 @@ function DebatePage() {
       {shownSides.length === 2 ? (
         <>
           <div className="grid gap-2 lg:grid-cols-2">
-            <SideCard side={data.sides[0]!} />
-            <SideCard side={data.sides[1]!} />
+            <SideCard side={shownSides[0]!} />
+            <SideCard side={shownSides[1]!} />
           </div>
           <p className="px-1 text-xs leading-relaxed text-muted">
             双方共用 {data.evidenceCount} 条证据（和个股研判页同一份）。

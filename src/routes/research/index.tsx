@@ -192,6 +192,8 @@ function ResearchPage() {
     setValue(search.q);
     setAi(null);       // 换股票时清掉上一只的 AI 结果
     setAiError(null);
+    setSaved(null);
+    setSaveError(null);
   }, [search.q]);
 
   /** AI 综合要点按钮才跑（2026-11-16 根治：GET loader 不花钱）。 */
@@ -366,24 +368,16 @@ function ResearchPage() {
         </div>
       ) : null}
 
-      {saved ? (
+      {saved || saveError ? (
         <div className="rounded border border-line bg-surface px-3 py-2 text-xs leading-relaxed text-muted">
-          已存成本机报告（id {saved}）。<Link to="/reports" className="text-accent hover:underline">去「我的报告」看</Link>
-          {saveError ? <span className="text-warn"> · {saveError}</span> : null}
+          {saved ? (
+            <>已存成本机报告（id {saved}）。<Link to="/reports" className="text-accent hover:underline">去「我的报告」看</Link></>
+          ) : null}
+          {saveError ? <span className="text-warn">保存失败：{saveError}</span> : null}
         </div>
       ) : null}
 
-      {data.q ? (
-        <StepFlow
-          stages={report.stages}
-          onSelect={() => {
-            setTab("structured");
-            requestAnimationFrame(() =>
-              document.getElementById("research-structured")?.scrollIntoView({ behavior: "smooth", block: "center" }),
-            );
-          }}
-        />
-      ) : null}
+      {data.q ? <StepFlow stages={report.stages} /> : null}
 
       {data.q ? (
         <div className="flex flex-col gap-3">
@@ -742,8 +736,8 @@ function ResearchLog({ ai, report, saved, knownIds }: { ai: AiSynthesis | null; 
  * 七步研判流程条（效果图签名元素）。完全由真实 report.stages 派生，
  * 不编任何「当前步」——每步状态按该阶段 evidence+findings+derived 与 gaps 算：
  * 有数据无缺口=已核验，有数据有缺口=有缺口，无数据有缺口=缺数据，全空=未触及。
- * active 指向第一个还没 done 的阶段（分析前沿）。点任一步跳到对应阶段卡
- * （StageCard 根挂了 id=stage-<id> 锚点）。
+ * active 指向第一个还没 done 的阶段（分析前沿）。这条只展示各阶段状态；
+ * 当前结构化视图按事实/推断/待验证分栏，不假装每个阶段节点都能展开。
  */
 /** 每个阶段的节点图标（重设计效果图：圆节点 + 阶段专属图标 + 虚线连接）。 */
 const STAGE_ICONS: Record<string, typeof Fingerprint> = {
@@ -755,7 +749,7 @@ const STAGE_ICONS: Record<string, typeof Fingerprint> = {
   verdict: Gavel,
 };
 
-function StepFlow({ stages, onSelect }: { stages: StageResult[]; onSelect?: () => void }) {
+function StepFlow({ stages }: { stages: StageResult[] }) {
   if (stages.length === 0) return null;
   const statusOf = (s: StageResult): "done" | "partial" | "gap" | "empty" => {
     const hasContent = s.evidence.length + s.findings.length + s.derived.length > 0;
@@ -776,10 +770,6 @@ function StepFlow({ stages, onSelect }: { stages: StageResult[]; onSelect?: () =
     gap: "border-up/50 bg-surface text-up",
     empty: "border-line bg-surface text-muted",
   };
-  const jump = (_id: string) => {
-    onSelect?.();
-    document.getElementById("research-structured")?.scrollIntoView({ behavior: "smooth", block: "center" });
-  };
   return (
     <nav className="flex items-start rounded border border-line bg-surface px-3 pb-3 pt-3.5" aria-label="研判流程">
       {stages.map((s, i) => {
@@ -787,10 +777,8 @@ function StepFlow({ stages, onSelect }: { stages: StageResult[]; onSelect?: () =
         const isActive = i === activeIdx;
         const Icon = STAGE_ICONS[s.id] ?? Fingerprint;
         return (
-          <button
+          <div
             key={s.id}
-            type="button"
-            onClick={() => jump(s.id)}
             className="relative flex min-w-0 flex-1 flex-col items-center gap-1.5"
             aria-current={isActive ? "step" : undefined}
           >
@@ -815,7 +803,7 @@ function StepFlow({ stages, onSelect }: { stages: StageResult[]; onSelect?: () =
               {s.title}
             </span>
             <span className={"text-[12px] leading-none " + (isActive ? "text-brand-text" : "text-muted")}>{label[st]}</span>
-          </button>
+          </div>
         );
       })}
     </nav>

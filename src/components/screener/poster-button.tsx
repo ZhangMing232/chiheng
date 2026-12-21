@@ -28,6 +28,10 @@ export function PosterButton({ draw }: { draw: () => { canvas: HTMLCanvasElement
   }
 
   function make() {
+    drop(poster);
+    setPoster(null);
+    setError(null);
+    setHint(null);
     try {
       const drawn = draw();
       drawn.canvas.toBlob((blob) => {
@@ -48,22 +52,26 @@ export function PosterButton({ draw }: { draw: () => { canvas: HTMLCanvasElement
 
   async function save() {
     if (!poster) return;
-    const file = new File([poster.blob], poster.filename, { type: "image/png" });
-    const share = navigator.share?.bind(navigator);
-    const canShare = navigator.canShare?.({ files: [file] }) ?? false;
-    if (share && canShare) {
-      try {
-        await share({ files: [file] });
-        return;
-      } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") return;
+    try {
+      const file = new File([poster.blob], poster.filename, { type: "image/png" });
+      const share = navigator.share?.bind(navigator);
+      const canShare = navigator.canShare?.({ files: [file] }) ?? false;
+      if (share && canShare) {
+        try {
+          await share({ files: [file] });
+          return;
+        } catch (err) {
+          if (err instanceof DOMException && err.name === "AbortError") return;
+        }
       }
+      const link = document.createElement("a");
+      link.href = poster.url;
+      link.download = poster.filename;
+      link.click();
+      setHint("若没有开始下载，长按图片，选存储到照片。");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "图片保存失败");
     }
-    const link = document.createElement("a");
-    link.href = poster.url;
-    link.download = poster.filename;
-    link.click();
-    setHint("若没有开始下载，长按图片，选存储到照片。");
   }
 
   return (
@@ -83,7 +91,7 @@ export function PosterButton({ draw }: { draw: () => { canvas: HTMLCanvasElement
           </>
         ) : null}
       </div>
-      {error ? <p className="text-sm text-up">{error}</p> : null}
+      {error ? <p role="alert" className="text-sm text-warn">{error}</p> : null}
       {hint ? <p className="text-xs text-muted">{hint}</p> : null}
       {poster ? <img src={poster.url} alt="汇总图" className="w-full rounded border border-line" /> : null}
     </div>

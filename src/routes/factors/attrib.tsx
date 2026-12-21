@@ -14,7 +14,7 @@ import { StateBlock } from "@/components/state-block";
 import { getFactorDiag } from "@/lib/market/quotes.functions";
 import { ShrinkFlipPanel } from "@/components/screener/factor-diag-panels";
 import type { FactorDiagPayload } from "@/lib/market/factor-runs-file";
-import { FactorSectionTabs, messageOf, Section } from "@/components/factor-sections";
+import { FactorSectionTabs, messageOf, RERUN_HINT, Section } from "@/components/factor-sections";
 import { PixelHeader } from "@/components/pixel-header";
 import { PixelSummary } from "@/components/pixel-summary";
 
@@ -59,10 +59,7 @@ function FactorAttribPage() {
             <StateBlock
               kind="empty"
               title="归因诊断还没跑"
-              hint={
-                "在本机跑：BT_FACTOR=1 BT_N=10 BT_DIAG=shrinkDays BT_NO_LOG=1 node --experimental-strip-types --import ./scripts/alias.mjs scripts/backtest.ts" +
-                "（BT_NO_LOG=1 必须带，否则会往因子日志里多塞一批）"
-              }
+              hint={`${RERUN_HINT} 这不表示缩量因子未通过；诊断产物缺失时不会给出结论。`}
             />
           </div>
         )}

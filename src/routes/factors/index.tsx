@@ -99,7 +99,7 @@ function TestControls({ defaults }: { defaults: { n: number; buckets: number } }
       <span className="font-medium">检验参数</span>
       <label className="flex items-center gap-1 text-muted">
         持有
-        <select value={n} onChange={(e) => setN(Number(e.target.value))} className={selectCls}>
+        <select disabled={busy} value={n} onChange={(e) => setN(Number(e.target.value))} className={selectCls}>
           {PARAM_BOUNDS.n.options.map((o) => (
             <option key={o} value={o}>{o} 天</option>
           ))}
@@ -107,7 +107,7 @@ function TestControls({ defaults }: { defaults: { n: number; buckets: number } }
       </label>
       <label className="flex items-center gap-1 text-muted">
         分
-        <select value={buckets} onChange={(e) => setBuckets(Number(e.target.value))} className={selectCls}>
+        <select disabled={busy} value={buckets} onChange={(e) => setBuckets(Number(e.target.value))} className={selectCls}>
           {PARAM_BOUNDS.buckets.options.map((o) => (
             <option key={o} value={o}>{o} 档</option>
           ))}
@@ -115,7 +115,7 @@ function TestControls({ defaults }: { defaults: { n: number; buckets: number } }
       </label>
       <label className="flex items-center gap-1 text-muted">
         样本
-        <select value={sample} onChange={(e) => setSample(Number(e.target.value))} className={selectCls}>
+        <select disabled={busy} value={sample} onChange={(e) => setSample(Number(e.target.value))} className={selectCls}>
           {PARAM_BOUNDS.sample.options.map((o) => (
             <option key={o} value={o}>{o} 只</option>
           ))}
@@ -123,7 +123,7 @@ function TestControls({ defaults }: { defaults: { n: number; buckets: number } }
       </label>
       <label className="flex items-center gap-1 text-muted">
         换样本
-        <select value={offset} onChange={(e) => setOffset(Number(e.target.value))} className={selectCls}>
+        <select disabled={busy} value={offset} onChange={(e) => setOffset(Number(e.target.value))} className={selectCls}>
           {PARAM_BOUNDS.offset.options.map((o) => (
             <option key={o} value={o}>{o === 0 ? "原样本" : `第 ${o} 批`}</option>
           ))}
@@ -137,7 +137,7 @@ function TestControls({ defaults }: { defaults: { n: number; buckets: number } }
       >
         {busy ? "检验运行中…（约 2-5 分钟）" : "按此参数重跑检验"}
       </button>
-      {msg ? <span className="w-full whitespace-pre-wrap text-[12px] text-muted">{msg}</span> : null}
+      {msg ? <span aria-live="polite" className="w-full whitespace-pre-wrap text-[12px] text-muted">{msg}</span> : null}
       <span className="w-full text-[12px] leading-relaxed text-muted">
         只调采样参数；6 关判据和因子注册表预登记在代码里，这里碰不到。跑完自动追加为最新一批，批次选择器里能和老批次对比。
       </span>
@@ -404,10 +404,36 @@ function FactorsIndexPage() {
       <PixelHeader label="FACTORS // LAB" meta="研究层验证，不产生实盘信号" />
       <h1 className="font-display text-xl font-medium tracking-wide">因子实验室</h1>
       <div className="rounded border border-line bg-surface px-3 py-2 text-xs leading-relaxed text-muted">
-        研究层 · 不进实盘：这里的 40 个因子 + 92 个坟墓只用于挖矿与回测，<b className="text-fg">从不驱动任何实盘信号</b>。
-        现役决策只有「低估值」一个策略，看「今日决策」。因子→策略的桥（复合因子）样本外 +1.07 未过线，仍在研究。
+        研究层 · 不进实盘：这里展示的是因子统计和策略实验结果。因子通过统计检验不代表策略已验证，也不表示可以跟单；组合策略的去向和后续判决见下方。
       </div>
       <FactorSectionTabs />
+      <Panel
+        title="本批结论"
+        note={runAt ? `数据时间 ${runAt} · 本机时区` : "尚无可用批次"}
+        bodyClassName="px-3.5 py-3"
+      >
+        {runs.batch ? (
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <div className="text-xs text-muted">单因子通过全部 6 关</div>
+              <p className="mt-1 font-display text-2xl font-medium tabular-nums">
+                {summary.passed}<span className="text-muted"> / {summary.total}</span>
+              </p>
+              <p className="mt-1 max-w-[64ch] text-xs leading-relaxed text-muted">
+                {summary.passed > 0
+                  ? "有因子通过这轮统计检验；这不代表策略已验证或可以交易。下一步还要检查样本外和策略层判决。"
+                  : "这轮没有因子通过全部 6 关。先看各因子具体卡在哪一关，再决定是否补数据或重跑。"}
+                {summary.unmeasured > 0 ? `另有 ${summary.unmeasured} 个因子未测，不计入分母。` : ""}
+              </p>
+            </div>
+            <Tag tone={summary.passed > 0 ? "up" : "warn"}>
+              {summary.passed > 0 ? `${summary.passed} 个通过` : "本批无通过项"}
+            </Tag>
+          </div>
+        ) : (
+          <StateBlock kind="empty" title="暂无因子判决批次" hint={RERUN_HINT} />
+        )}
+      </Panel>
       {runs.batch ? <GateCards rows={runs.batch.rows} /> : null}
       {runs.batch ? <FactorLabCard summary={summary} tombstones={tombstones} batchIndex={runs.batchIndex} /> : null}
 

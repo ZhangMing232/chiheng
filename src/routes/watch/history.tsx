@@ -14,7 +14,7 @@
  * 4. 首板默认折叠。
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { Frame } from "@/components/screener/nav";
 import { SectionTabs, WATCH_TABS } from "@/components/section-tabs";
@@ -61,15 +61,23 @@ function Spark({ data }: { data: { date: string; c: number }[] }) {
 }
 
 function StockModal({ detail, onClose }: { detail: StockDetailPayload; onClose: () => void }) {
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
-      <div className="w-full max-w-md rounded-lg border border-line bg-surface p-4 shadow-xl" onClick={(e) => e.stopPropagation()}>
+      <div role="dialog" aria-modal="true" aria-label={`${detail.name}个股详情`} className="max-h-[85vh] w-full max-w-md overflow-y-auto rounded-lg border border-line bg-surface p-4 shadow-xl" onClick={(e) => e.stopPropagation()}>
         <div className="mb-2 flex items-baseline justify-between">
           <div className="flex items-baseline gap-2">
             <span className="text-base font-medium">{detail.name}</span>
             <span className="num text-xs text-muted">{detail.id}</span>
           </div>
-          <button type="button" onClick={onClose} className="text-sm text-muted hover:text-fg">✕</button>
+          <button type="button" aria-label="关闭个股详情" onClick={onClose} className="text-sm text-muted hover:text-fg">✕</button>
         </div>
         {detail.concept ? (
           <div className="mb-2">
@@ -114,6 +122,7 @@ function WatchHistoryPage() {
   const [hl, setHl] = useState<string | null>(null);
   const [detail, setDetail] = useState<StockDetailPayload | null>(null);
   const [loading, setLoading] = useState<string | null>(null);
+  const [detailError, setDetailError] = useState<string | null>(null);
 
   const dates = [...ladder.dates].reverse();
   if (dates.length === 0) {
@@ -137,8 +146,11 @@ function WatchHistoryPage() {
 
   const openDetail = async (id: string) => {
     setLoading(id);
+    setDetailError(null);
     try {
       setDetail(await getStockDetail({ data: { id } }));
+    } catch (error) {
+      setDetailError(error instanceof Error ? error.message : "个股详情读取失败");
     } finally {
       setLoading(null);
     }
@@ -150,6 +162,7 @@ function WatchHistoryPage() {
       <PixelHeader label="WATCH // 3-DAY" meta="三日演变 · 哪一档在加厚、哪一档在断档" />
       <div className="flex flex-col gap-3">
         <Panel title="三日板位演变" note={dates.join(" / ")}>
+          {detailError ? <p role="alert" className="border-b border-line px-3 py-2 text-xs text-warn">{detailError}</p> : null}
           <div className="px-3 py-2 text-[12px] leading-relaxed text-muted">
             最新在左 · 横看一行即该板位 3 日演变 · 点股名弹 K 线/涨停史，点行高亮它在 3 天出现的位置。
             <span className="text-fg">今天那一列只列名字</span>——封单额、开板次数、题材标签在{" "}
@@ -198,6 +211,7 @@ function WatchHistoryPage() {
                                       key={r.id}
                                       type="button"
                                       onClick={() => { setHl((v) => (v === r.id ? null : r.id)); void openDetail(r.id); }}
+                                      title={`查看${r.name}详情并在三日表中定位`}
                                       className={`rounded px-1 text-[12px] leading-snug ${active ? "bg-up-soft text-up" : "text-fg hover:bg-surface-2"}`}
                                     >
                                       {loading === r.id ? "…" : r.name}
@@ -207,10 +221,18 @@ function WatchHistoryPage() {
                                 return (
                                   <div
                                     key={r.id}
-                                    onClick={() => setHl((v) => (v === r.id ? null : r.id))}
-                                    className={`flex cursor-pointer items-baseline gap-1 rounded px-1 text-[12px] ${active ? "bg-up-soft" : "hover:bg-surface-2"}`}
+                                    className={`flex items-baseline gap-1 rounded px-1 text-[12px] ${active ? "bg-up-soft" : "hover:bg-surface-2"}`}
                                     title={reasons.reasons[bare]?.reason?.slice(0, 100) || undefined}
                                   >
+                                    <button
+                                      type="button"
+                                      aria-label={`${active ? "取消高亮" : "高亮"}${r.name}三日轨迹`}
+                                      aria-pressed={active}
+                                      onClick={() => setHl((v) => (v === r.id ? null : r.id))}
+                                      className={`shrink-0 text-[11px] ${active ? "text-brand" : "text-muted hover:text-brand"}`}
+                                    >
+                                      {active ? "●" : "○"}
+                                    </button>
                                     <button
                                       type="button"
                                       onClick={(e) => { e.stopPropagation(); void openDetail(r.id); }}

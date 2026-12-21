@@ -79,12 +79,11 @@ export function AgentPet() {
     } catch { /* 隐私模式存不了就算了 */ }
   };
 
-  // 气泡可见性：error/off 常驻；calling/done 悬停或 10 秒内新状态才显示；sleep 只悬停
+  // 气泡可见性：error 常驻；停用和待命状态需悬停/点击；calling/done 只短暂提示
   const bubbleVisible =
     st.state === "error" ||
-    st.state === "off" ||
     (st.state !== "sleep" && (hover || Date.now() - (q.dataUpdatedAt ?? 0) < 10_000)) ||
-    (st.state === "sleep" && hover);
+    ((st.state === "sleep" || st.state === "off") && hover);
 
   const goTo = st.state === "error" || st.state === "calling" || st.state === "done" ? "/ai/agent" : "/ai";
 

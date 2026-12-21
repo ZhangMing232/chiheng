@@ -8,6 +8,7 @@
  */
 
 import { useNavigate } from "@tanstack/react-router";
+import { MoreHorizontal } from "lucide-react";
 import { PosterButton } from "@/components/screener/poster-button";
 import { RowMenuPortal, useRowMenu, type RowMenuItem } from "@/components/row-menu";
 import { fmtPrice, signedPct } from "@/lib/market/format";
@@ -271,14 +272,28 @@ export function Picks({
                     onContextMenu={(event) => rowMenu.openFor(event, menuFor(pick))}
                   >
                     <td data-l="名称" className="sticky left-0 bg-surface px-2.5 py-1.5 text-left">
-                      <button type="button" onClick={() => onOpen(pick.quote.id)} className="block max-w-48 text-left">
-                        <div className="truncate font-medium">{pick.quote.name}</div>
-                        <div className="truncate text-xs text-muted">
-                          {pick.quote.code} ·{" "}
-                          <Tag tone={badge === "已到买入价" || badge === "追踪中" ? "brand" : "muted"}>{badge}</Tag>
-                          {elsewhere.length > 0 ? ` ${elsewhere.join("、")}` : ""}
-                        </div>
-                      </button>
+                      <div className="flex items-start justify-between gap-2">
+                        <button type="button" onClick={() => onOpen(pick.quote.id)} className="block min-w-0 max-w-48 text-left">
+                          <div className="truncate font-medium">{pick.quote.name}</div>
+                          <div className="truncate text-xs text-muted">
+                            {pick.quote.code} ·{" "}
+                            <Tag tone={badge === "已到买入价" || badge === "追踪中" ? "brand" : "muted"}>{badge}</Tag>
+                            {elsewhere.length > 0 ? ` ${elsewhere.join("、")}` : ""}
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`${pick.quote.name}更多操作`}
+                          aria-haspopup="menu"
+                          onClick={(event) => {
+                            const rect = event.currentTarget.getBoundingClientRect();
+                            rowMenu.openAt(rect.right, rect.bottom, menuFor(pick));
+                          }}
+                          className="shrink-0 rounded p-1 text-muted hover:bg-surface-2 hover:text-fg"
+                        >
+                          <MoreHorizontal className="size-4" aria-hidden />
+                        </button>
+                      </div>
                     </td>
                     <td data-l="现价 / 涨跌幅" className={tdClass("font-medium")}>
                       <div>{fmtPrice(pick.quote.price)}</div>

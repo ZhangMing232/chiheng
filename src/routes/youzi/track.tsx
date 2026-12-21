@@ -31,7 +31,16 @@ import { useStockDetail } from "@/components/stock-detail-modal";
 import { PixelHeader } from "@/components/pixel-header";
 
 export const Route = createFileRoute("/youzi/track")({
-  loader: () => getHotMoney().catch(() => ({ date: "", seats: [] })),
+  loader: async () => {
+    try {
+      return { data: await getHotMoney(), why: null as string | null };
+    } catch (error) {
+      return {
+        data: { date: "", seats: [] },
+        why: error instanceof Error ? error.message : "龙虎榜读取失败",
+      };
+    }
+  },
   component: HotMoneyPage,
 });
 
@@ -45,10 +54,12 @@ function tierOf(name: string): { label: string; tone: "warn" | "up" | "muted" } 
 }
 
 function HotMoneyPage() {
-  const { date, seats } = Route.useLoaderData();
+  const { data, why } = Route.useLoaderData();
+  const { date, seats } = data;
   const { openDetail, modal } = useStockDetail();
-  const buyers = seats.filter((s) => s.netWan > 0).slice(0, 12);
-  const sellers = seats.filter((s) => s.netWan < 0).slice(0, 6);
+  const allBuyers = seats.filter((s) => s.netWan > 0).sort((a, b) => b.netWan - a.netWan);
+  const buyers = allBuyers.slice(0, 12);
+  const sellers = seats.filter((s) => s.netWan < 0).sort((a, b) => a.netWan - b.netWan).slice(0, 6);
 
   return (
     <>
@@ -58,17 +69,17 @@ function HotMoneyPage() {
       <PosterButton draw={() => drawHotPoster({ date, seats })} />
       <div className="flex flex-col gap-3">
         <div className="px-mod4 mb-3 border border-line bg-surface px-4 py-3">
-          <div className="px-num text-[12px] tracking-widest text-brand">SEAT_SUMMARY</div>
+          <div className="px-num text-[12px] tracking-widest text-brand">龙虎榜席位概览</div>
           <div className="mt-1 flex flex-wrap items-baseline gap-x-6 gap-y-1">
-            <span className="px-num text-[13px] text-muted">买方席位 <b className="text-2xl text-up">{seats.filter((x) => x.netWan > 0).length}</b></span>
+            <span className="px-num text-[13px] text-muted">买方席位 <b className="text-2xl text-up">{allBuyers.length}</b></span>
             <span className="px-num text-[13px] text-muted">卖方席位 <b className="text-2xl text-down">{seats.filter((x) => x.netWan < 0).length}</b></span>
-            <span className="px-num text-[13px] text-muted">净买入额 <b className="text-2xl text-brand">{(buyers.reduce((n, x) => n + x.netWan, 0) / 10000).toFixed(2)}亿</b></span>
+            <span className="px-num text-[13px] text-muted">买方合计 <b className="text-2xl text-brand">{(allBuyers.reduce((n, x) => n + x.netWan, 0) / 10000).toFixed(2)}亿</b></span>
           </div>
         </div>
 
-        <Panel title="席位净买卖" note={date ? `${date} 龙虎榜 · 席位按游资名号聚合` : "龙虎榜还没出"}>
+        <Panel id="seat-flows" className="scroll-mt-24 md:scroll-mt-16" title="席位净买卖" note={date ? `${date} 龙虎榜 · 席位按游资名号聚合` : "龙虎榜还没出"}>
           {seats.length === 0 ? (
-            <StateBlock kind="empty" title="今天还没龙虎榜" hint="东财龙虎榜收盘后 ~17:00 才更新，盘中/早盘是空的。" />
+            <StateBlock kind={why ? "error" : "empty"} title={why ? "龙虎榜读取失败" : "今天还没龙虎榜"} hint={why ?? "东财龙虎榜收盘后 ~17:00 才更新，盘中/早盘是空的。"} />
           ) : (
             <div className="grid gap-3 lg:grid-cols-2">
               <div>
@@ -131,8 +142,8 @@ function HotMoneyPage() {
         </Panel>
       </div>
       <div className="px-mobile-bar">
-        <div className="px-num text-[12px] text-muted">游资 · 跟买 5 日</div>
-        <div className="px-num text-[12px] text-brand">看席位 ▾</div>
+        <div className="px-num text-[12px] text-muted">买方 {allBuyers.length} · 卖方 {seats.filter((s) => s.netWan < 0).length}</div>
+        <a href="#seat-flows" className="px-num text-[12px] text-brand">看席位 ↓</a>
       </div>
 
     </Frame>

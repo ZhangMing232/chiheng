@@ -80,8 +80,8 @@ function BacktestPage() {
           tone: "neutral",
         }}
       >
-        <SectionTabs tabs={BACKTEST_SUB_TABS} ariaLabel="回测审计" />
         <PixelHeader label="BACKTEST // AUDIT" meta="运行 / 比较 / 稳健性 / 审计 · 判决只认 |t|≥2" />
+        <SectionTabs tabs={BACKTEST_SUB_TABS} ariaLabel="回测审计" />
         <Panel title="回测" note="还没有运行记录">
           <StateBlock
             kind="empty"
@@ -109,7 +109,6 @@ function BacktestPage() {
         // rows 已经按当前排序排好了，rows[0] 就是当前排序下的第一。
         rows.length > 0 ? (
           <span className="text-[12px] tabular-nums">
-      <PixelHeader label="BACKTEST // AUDIT" meta="运行 / 比较 / 稳健性 / 审计 · 判决只认 t≥2" />
             {rows[0]!.label} 超额 {rows[0]!.alpha >= 0 ? "+" : ""}
             {(rows[0]!.alpha * 100).toFixed(2)}% · t {rows[0]!.tStat.toFixed(2)}
           </span>
@@ -118,6 +117,8 @@ function BacktestPage() {
         )
       }
     >
+      <PixelHeader label="BACKTEST // AUDIT" meta="运行 / 比较 / 稳健性 / 审计 · 判决只认 t≥2" />
+      <SectionTabs tabs={BACKTEST_SUB_TABS} ariaLabel="回测审计" />
       <Panel title="回测运行" note={`${runs.length} 次记录 · 新的在前`}>
         <table className="data-table w-full">
           <caption className="sr-only">回测运行历史：日期、口径摘要、与当前选中运行的可比性</caption>

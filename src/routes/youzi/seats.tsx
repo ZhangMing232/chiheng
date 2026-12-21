@@ -14,7 +14,7 @@
  * 实际是东北证券）。历史数据无法复原，所以按名字精确分组、不做合并、不猜全称。
  */
 
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { Frame } from "@/components/screener/nav";
 import { SectionTabs, YOUZI_TABS } from "@/components/section-tabs";
@@ -26,7 +26,7 @@ import { StockName } from "@/components/screener/stock-name";
 import { idFromSixDigit } from "@/lib/market/markets";
 
 export const Route = createFileRoute("/youzi/seats")({
-  loader: async () => await getSeats(),
+  loader: async () => await getSeats().catch(() => null),
   component: SeatsPage,
 });
 
@@ -54,6 +54,12 @@ function SeatsPage() {
   const seats = kw ? data.seats.filter((s) => s.name.includes(kw)) : data.seats;
   const active = data.seats.filter((s) => s.n5 >= 20);
   const ranked = [...active].sort((a, b) => (b.avg5 ?? -9) - (a.avg5 ?? -9));
+  const rankedRows = ranked.length > 50
+    ? [
+        ...ranked.slice(0, 40).map((seat, index) => ({ seat, rank: index + 1, separator: false })),
+        ...ranked.slice(-10).map((seat, index) => ({ seat, rank: ranked.length - 9 + index, separator: index === 0 })),
+      ]
+    : ranked.map((seat, index) => ({ seat, rank: index + 1, separator: false }));
   const today = data.latest;
 
   return (
@@ -101,7 +107,7 @@ function SeatsPage() {
 
         <Panel
           title="跟买战绩"
-          note={<span className="text-[12px]">≥20 笔可结算才进榜 · 按 {data.hold} 日平均收益排</span>}
+          note={<span className="text-[12px]">共 {active.length} 个达标席位 · ≥20 笔才进榜 · 按 {data.hold} 日平均收益排</span>}
         >
           <div className="overflow-x-auto px-3 py-2 scroll-slim">
             <table className="data-table w-full min-w-[640px] text-xs">
@@ -117,22 +123,25 @@ function SeatsPage() {
                 </tr>
               </thead>
               <tbody>
-                {ranked.slice(0, 40).concat(ranked.slice(-10)).map((s, i) => (
-                  <tr key={s.name}>
-                    <td className="num text-right text-muted">{i < 40 ? i + 1 : "…"}</td>
-                    <td className="max-w-[220px] truncate">{s.name}</td>
-                    <td className="num text-right text-muted">{s.n5}</td>
-                    <td className={"num text-right " + (s.avg1 == null ? "text-muted" : s.avg1 >= 0 ? "text-up" : "text-down")}>{pct(s.avg1)}</td>
-                    <td className={"num text-right font-medium " + (s.avg5 == null ? "text-muted" : s.avg5 >= 0 ? "text-up" : "text-down")}>{pct(s.avg5)}</td>
-                    <td className="num text-right text-muted">{s.win5 == null ? "—" : `${(s.win5 * 100).toFixed(0)}%`}</td>
-                    <td className={"num text-right " + (s.netWan >= 0 ? "text-up" : "text-down")}>{yi(s.netWan)}</td>
-                  </tr>
+                {rankedRows.map(({ seat: s, rank, separator }) => (
+                  <Fragment key={s.name}>
+                    {separator ? <tr><td colSpan={7} className="border-y border-line bg-surface-2 px-2 py-1 text-left text-[12px] text-muted">… 以下是样本达标席位中收益最低的 10 个</td></tr> : null}
+                    <tr>
+                      <td className="num text-right text-muted">{rank}</td>
+                      <td className="max-w-[220px] truncate">{s.name}</td>
+                      <td className="num text-right text-muted">{s.n5}</td>
+                      <td className={"num text-right " + (s.avg1 == null ? "text-muted" : s.avg1 >= 0 ? "text-up" : "text-down")}>{pct(s.avg1)}</td>
+                      <td className={"num text-right font-medium " + (s.avg5 == null ? "text-muted" : s.avg5 >= 0 ? "text-up" : "text-down")}>{pct(s.avg5)}</td>
+                      <td className="num text-right text-muted">{s.win5 == null ? "—" : `${(s.win5 * 100).toFixed(0)}%`}</td>
+                      <td className={"num text-right " + (s.netWan >= 0 ? "text-up" : "text-down")}>{yi(s.netWan)}</td>
+                    </tr>
+                  </Fragment>
                 ))}
               </tbody>
             </table>
           </div>
           <div className="border-t border-line px-3 py-2 text-[12px] leading-relaxed text-muted">
-            榜尾那 10 个是同一批里最差的（表里用「…」隔开），不是另一份名单。
+            {ranked.length > 50 ? "只展示前 40 和后 10 个样本达标席位，中间部分折叠；表尾是同一批里收益最低的 10 个。" : "样本达标席位不超过 50 个，表中完整展示。"}
             「次日均」= 次日开盘买入、当日收盘卖出；「{data.hold} 日均」= 持有 {data.hold} 个交易日。
             两个都是<strong>次日开盘价</strong>成交，因为席位是收盘后才公布的。
           </div>
@@ -141,12 +150,17 @@ function SeatsPage() {
         <Panel
           title="席位明细"
           note={
-            <input
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder="搜席位名（营业部简称）"
-              className="w-52 rounded border border-line bg-surface px-2 py-1 text-[12px]"
-            />
+            <div className="flex flex-wrap items-center gap-1.5">
+              <input
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder="搜席位名（营业部简称）"
+                aria-label="搜索席位名称"
+                className="w-52 rounded border border-line bg-surface px-2 py-1 text-[12px]"
+              />
+              {q ? <button type="button" onClick={() => setQ("")} className="rounded border border-line px-2 py-1 text-[12px] text-muted hover:text-fg">清空</button> : null}
+              <span className="text-[12px] text-muted">{seats.length} 个</span>
+            </div>
           }
         >
           {seats.length === 0 ? (
@@ -158,6 +172,8 @@ function SeatsPage() {
                   <button
                     type="button"
                     onClick={() => setOpen(open === s.name ? null : s.name)}
+                    aria-expanded={open === s.name}
+                    aria-controls={`seat-detail-${encodeURIComponent(s.name)}`}
                     className="flex w-full items-baseline justify-between gap-2 px-3 py-1.5 text-left text-xs hover:bg-surface-2"
                   >
                     <span className="flex min-w-0 items-baseline gap-2">
@@ -170,7 +186,7 @@ function SeatsPage() {
                     </span>
                   </button>
                   {open === s.name ? (
-                    <div className="bg-surface-2 px-3 py-2">
+                    <div id={`seat-detail-${encodeURIComponent(s.name)}`} className="bg-surface-2 px-3 py-2">
                       {s.recs.length === 0 ? (
                         <div className="text-[12px] text-muted">这个席位的买入记录都没对上代码，明细为空。</div>
                       ) : (
