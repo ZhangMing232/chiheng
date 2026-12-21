@@ -18,6 +18,7 @@ import { articleLine, drawSymbolPoster } from "@/lib/market/page-posters";
 import { shanghaiDate } from "@/lib/market/session";
 import { getKline, getSymbolNews } from "@/lib/market/quotes.functions";
 import { qParam } from "@/lib/search-params";
+import { PixelHeader } from "@/components/pixel-header";
 import type { NewsTone, StockArticle } from "@/lib/market/news";
 
 const TONE_LABEL: Record<NewsTone, string> = { good: "利好", bad: "利空", flat: "未表态" };
@@ -60,6 +61,7 @@ function SymbolPage() {
         )
       }
     >
+      <PixelHeader label="STOCK // SYMBOL" meta="个股详情 · 行情 / 研判 / 持仓 / 相关消息" />
       <form
         className="flex gap-2"
         onSubmit={(event) => {
@@ -89,6 +91,14 @@ function SymbolPage() {
             {" · "}
             <Link to="/research/debate" search={{ q: data.picked.code }} className="text-accent hover:underline">
               去多空辩论 →
+            </Link>
+            {" · "}
+            <Link to="/strategies/positions" className="text-accent hover:underline">
+              策略账本看持仓 →
+            </Link>
+            {" · "}
+            <Link to="/today" className="text-accent hover:underline">
+              回今日行动 →
             </Link>
           </>
         ) : null}
@@ -193,7 +203,9 @@ function SymbolKline({ id, name }: { id: string | null; name: string | null }) {
         ) : bars.length < 2 ? (
           <span className="text-xs text-muted">走势暂时没有返回</span>
         ) : (
-          <span className="text-xs text-muted">不复权 · 蜡烛红涨绿跌</span>
+          <span className="text-xs text-muted">
+            截至 {bars[bars.length - 1]!.date} · 不复权 · 蜡烛红涨绿跌
+          </span>
         )}
       </div>
       {bars.length >= 2 ? (
