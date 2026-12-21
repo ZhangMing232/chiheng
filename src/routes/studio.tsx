@@ -14,6 +14,7 @@ import { useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { Frame } from "@/components/screener/nav";
 import { Panel } from "@/components/terminal";
+import { PixelHeader } from "@/components/pixel-header";
 import { generateStudioCaption, getBreadth, getFlow, getHotMoney, getIndices, getNews } from "@/lib/market/quotes.functions";
 import { getSignals } from "@/lib/market/limit-up.functions";
 import { buildStudioSpec, defaultTitle, genreOf, titleFromCaption, GENRES, type StudioData, type StudioGenre, type StudioPlatform, type StudioTopic } from "@/lib/market/studio";
@@ -317,7 +318,7 @@ function StudioPage() {
   }
 
   return (
-    <Frame wide
+    <Frame decorHeader={false} wide
       aside="自媒体图文"
       ornamentContent={
         // **真实数据**：体裁和风格都是用户当前选中的（组件 state）。
@@ -328,6 +329,7 @@ function StudioPage() {
         </span>
       }
     >
+      <PixelHeader label="STUDIO // CREATE" meta="体裁 × 数据 · 真实数据出图 · 不荐股不编数" />
       <Panel title="自媒体图文" note="选体裁 → 选数据 → 生成图+文 · 不荐股不编数">
         {/* 第一级：体裁 */}
         <div className="border-b border-line px-3.5 py-2">
@@ -484,7 +486,7 @@ function StudioPage() {
           {/* 进度可见：阶段 + 秒表。AI 设计 1–2 分钟是正常的，但不能让用户对着
               一个静止按钮死等——每秒跳的秒表就是「它还在跑」的证据。 */}
           {busy ? (
-            <div className="flex items-center gap-2 rounded border border-line bg-surface px-3 py-2">
+            <div role="status" aria-live="polite" className="flex items-center gap-2 rounded border border-line bg-surface px-3 py-2">
               <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-brand border-t-transparent" />
               <span className="text-xs text-fg">{stage ?? "处理中…"}</span>
               <span className="ml-auto text-xs tabular-nums text-muted">{elapsed}s</span>
@@ -546,8 +548,8 @@ function StudioPage() {
             </div>
           ) : null}
 
-          {error ? <p className="text-sm text-up">{error}</p> : null}
-          {renderNote ? <p className="text-xs text-warn">{renderNote}</p> : null}
+          {error ? <p role="alert" className="text-sm text-warn">{error}</p> : null}
+          {renderNote ? <p role="status" aria-live="polite" className="text-xs text-warn">{renderNote}</p> : null}
           {renderPath ? (
             <p className="text-[12px] text-muted">
               渲染路径：{renderPath === "svg" ? "服务端 SVG 模板" : "浏览器 canvas（回退）"}
@@ -588,7 +590,7 @@ function StudioPage() {
               >
                 {pushBusy ? "推送中…" : "推到手机（微信）"}
               </button>
-              <span className="text-xs text-muted">{pushNote || "推送到你绑定 PushPlus 的微信，手机上直接看图发文。"}</span>
+              <span role="status" aria-live="polite" className="text-xs text-muted">{pushNote || "推送到你绑定 PushPlus 的微信，手机上直接看图发文。"}</span>
             </div>
           ) : null}
         </div>

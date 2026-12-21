@@ -15,6 +15,7 @@ import { useState } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Frame } from "@/components/screener/nav";
 import { Panel } from "@/components/terminal";
+import { PixelHeader } from "@/components/pixel-header";
 import { authClient, signOut } from "@/lib/auth/client";
 import { planLabel } from "@/lib/auth/plan";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
@@ -38,7 +39,8 @@ function LoginPage() {
 
   if (user) {
     return (
-      <Frame wide aside="账号">
+      <Frame decorHeader={false} wide aside="账号">
+        <PixelHeader label="ACCOUNT // LOGIN" meta="账号 · 注册 / 登录 / 退出 · 免费版起步" />
         <Panel title="当前账号" note={planLabel(user.plan)}>
           <div className="space-y-3 px-3.5 py-3 text-sm">
             <p>
@@ -52,6 +54,7 @@ function LoginPage() {
               </Link>
               。
             </p>
+            {error ? <p role="alert" className="text-xs text-warn">{error}</p> : null}
             <button
               type="button"
               disabled={busy}
@@ -62,6 +65,8 @@ function LoginPage() {
                   // signOut() 是 client.ts 的完整封装（清 bearer token + 跳首页），
                   // 比裸调 authClient.signOut() 干净——后者会留下 token 导致"退而不掉"。
                   await signOut("/");
+                } catch (e) {
+                  setError(e instanceof Error ? e.message : String(e));
                 } finally {
                   setBusy(false);
                 }
@@ -102,7 +107,8 @@ function LoginPage() {
   };
 
   return (
-    <Frame wide aside="账号">
+    <Frame decorHeader={false} wide aside="账号">
+      <PixelHeader label="ACCOUNT // LOGIN" meta="账号 · 注册 / 登录 / 退出 · 免费版起步" />
       <Panel title={mode === "signIn" ? "登录赤轨" : "注册赤轨"} note="邮箱 + 密码">
         <form
           className="mx-auto flex w-full max-w-sm flex-col gap-3 px-3.5 py-4 text-sm"
@@ -142,7 +148,7 @@ function LoginPage() {
               autoComplete={mode === "signIn" ? "current-password" : "new-password"}
             />
           </label>
-          {error && <p className="text-xs text-red-500">{error}</p>}
+          {error ? <p role="alert" className="text-xs text-warn">{error}</p> : null}
           <button
             type="submit"
             disabled={busy}

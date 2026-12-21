@@ -42,14 +42,15 @@ function MembershipPage() {
   const currentTier = tierOf(plan);
   const quotaLine = (() => {
     const q = quota.data;
-    if (!q) return null;
+    // 读取失败和「还没登录 / 还在加载」分开：额度是付费权益，不能静默消失。
+    if (!q) return quota.isError ? "今日额度读取失败，请刷新重试" : null;
     const fmt = (used: number, limit: number | null) => `${used}/${limit === null ? "∞" : limit}`;
     return `今日额度：AI 进化 ${fmt(q.used.evolve, q.limit.evolve)} · 全局诊断 ${fmt(q.used.diagnose, q.limit.diagnose)}`;
   })();
 
   return (
     <Frame decorHeader={false} wide aside="会员">
-    <PixelHeader label="MY // PLAN" meta="档位与配额 · 只影响 AI 用量，不影响数据" />
+      <PixelHeader label="MY // PLAN" meta="档位与配额 · 只影响 AI 用量，不影响数据" />
       {/* 当前档位 */}
       <Panel title="当前档位" bodyClassName="px-3.5 py-3">
         {user ? (
@@ -67,7 +68,11 @@ function MembershipPage() {
                 {isPaidPlan(plan) ? "档位已在词表外（数据异常，找店主）" : "免费版——下方升级支持项目开发"}
               </span>
             )}
-            {quotaLine ? <span className="w-full text-xs tabular-nums text-muted">{quotaLine}</span> : null}
+            {quotaLine ? (
+              <span role="status" aria-live="polite" className="w-full text-xs tabular-nums text-muted">
+                {quotaLine}
+              </span>
+            ) : null}
           </div>
         ) : (
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
