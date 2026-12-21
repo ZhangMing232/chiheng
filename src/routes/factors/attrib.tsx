@@ -57,9 +57,12 @@ function FactorAttribPage() {
         ) : (
           <div className="px-3.5 py-4">
             <StateBlock
-              kind="empty"
-              title="归因诊断还没跑"
-              hint={`${RERUN_HINT} 这不表示缩量因子未通过；诊断产物缺失时不会给出结论。`}
+              kind={diag.missing ? "error" : "empty"}
+              title={diag.missing ? "归因诊断读取失败" : "归因诊断还没跑"}
+              hint={
+                diag.missing ??
+                `${RERUN_HINT} 这不表示缩量因子未通过；诊断产物缺失时不会给出结论。`
+              }
             />
           </div>
         )}

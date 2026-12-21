@@ -103,7 +103,11 @@ function FactorBucketsPage() {
           </Table>
         ) : (
           <div className="px-3.5 py-4">
-            <StateBlock kind="empty" title="没有分档数据" hint={runs.missing ?? RERUN_HINT} />
+            <StateBlock
+              kind={runs.missing ? "error" : "empty"}
+              title={runs.missing ? "分档数据读取失败" : "没有分档数据"}
+              hint={runs.missing ?? RERUN_HINT}
+            />
           </div>
         )}
       </Section>

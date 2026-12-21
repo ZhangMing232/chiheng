@@ -60,9 +60,12 @@ function FactorFlowPage() {
         ) : (
           <div className="px-3.5 py-4">
             <StateBlock
-              kind="empty"
-              title="资金流探路还没跑"
-              hint="这份分析要用到资金流缓存，以及 5 / 10 / 20 日窗口的回测结果，目前都还没生成。数据准备好后，这里会自动出现对比图。"
+              kind={diag.missing ? "error" : "empty"}
+              title={diag.missing ? "资金流探路读取失败" : "资金流探路还没跑"}
+              hint={
+                diag.missing ??
+                "这份分析要用到资金流缓存，以及 5 / 10 / 20 日窗口的回测结果，目前都还没生成。数据准备好后，这里会自动出现对比图。"
+              }
             />
           </div>
         )}

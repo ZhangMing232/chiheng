@@ -55,7 +55,11 @@ function FactorBaselinePage() {
           </details>
         ) : (
           <div className="px-3.5 py-4">
-            <StateBlock kind="empty" title="没有基线文本" hint={baseline.missing ?? "跑一次回测后会写 baseline-*.txt"} />
+            <StateBlock
+              kind={baseline.missing ? "error" : "empty"}
+              title={baseline.missing ? "基线文本读取失败" : "没有基线文本"}
+              hint={baseline.missing ?? "跑一次回测后会写 baseline-*.txt"}
+            />
           </div>
         )}
       </Section>

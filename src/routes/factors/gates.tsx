@@ -92,7 +92,11 @@ function FactorGatesPage() {
           </div>
         ) : (
           <div className="px-3.5 py-4">
-            <StateBlock kind="empty" title="没有可展示的判决" hint={runs.missing ?? RERUN_HINT} />
+            <StateBlock
+              kind={runs.missing ? "error" : "empty"}
+              title={runs.missing ? "判决数据读取失败" : "没有可展示的判决"}
+              hint={runs.missing ?? RERUN_HINT}
+            />
           </div>
         )}
       </Section>
