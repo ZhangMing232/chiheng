@@ -30,7 +30,7 @@ function MyStocksPage() {
   const rows = Route.useLoaderData();
   const qc = useQueryClient();
   const [q, setQ] = useState("");
-  const [hint, setHint] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ text: string; tone: "ok" | "warn" } | null>(null);
   const { data, isFetching } = useQuery({
     queryKey: ["watchlist"],
     queryFn: () => getWatchlistFn(),
@@ -47,30 +47,37 @@ function MyStocksPage() {
   async function add() {
     const term = q.trim();
     if (!term) return;
-    setHint(null);
+    setNotice(null);
     try {
       // 在全市场快照里找这只票：不让用户手打 id，打错一个字符就加到不存在的票
       const uni = await getUniverse({ data: { refresh: false } });
       const hit = uni?.quotes.find((row) => row.code === term || row.name === term || row.id === term) ?? null;
       if (!hit) {
-        setHint(`没找到「${term}」。填六位代码或完整名称，例如 600519 或 贵州茅台`);
+        setNotice({ text: `没找到「${term}」。填六位代码或完整名称，例如 600519 或 贵州茅台`, tone: "warn" });
+        return;
+      }
+      if (items.some((row) => row.id === hit.id)) {
+        setNotice({ text: `「${hit.name}」已在自选里，不用重复添加`, tone: "warn" });
         return;
       }
       await addWatchFn({ data: { id: hit.id, code: hit.code, name: hit.name } });
       await qc.invalidateQueries({ queryKey: ["watchlist"] });
       setQ("");
+      setNotice({ text: `已添加「${hit.name}」`, tone: "ok" });
     } catch (error) {
-      setHint(error instanceof Error ? error.message : "添加失败");
+      setNotice({ text: error instanceof Error ? error.message : "添加失败", tone: "warn" });
     }
   }
 
   async function remove(id: string) {
-    setHint(null);
+    setNotice(null);
+    const target = items.find((row) => row.id === id);
     try {
       await removeWatchFn({ data: { id } });
       await qc.invalidateQueries({ queryKey: ["watchlist"] });
+      setNotice({ text: target ? `已移除「${target.name}」` : "已移除", tone: "ok" });
     } catch (error) {
-      setHint(error instanceof Error ? error.message : "移除失败");
+      setNotice({ text: error instanceof Error ? error.message : "移除失败", tone: "warn" });
     }
   }
 
@@ -120,7 +127,11 @@ function MyStocksPage() {
             加自选
           </button>
         </div>
-        {hint ? <p className="px-3 pb-2 text-xs text-warn">{hint}</p> : null}
+        {notice ? (
+          <p role="status" aria-live="polite" className={`px-3 pb-2 text-xs ${notice.tone === "ok" ? "text-up" : "text-warn"}`}>
+            {notice.text}
+          </p>
+        ) : null}
       </Panel>
 
       <Panel title="我的自选" note={<span className="text-xs text-muted">{items.length} / {rows.limit}</span>}>

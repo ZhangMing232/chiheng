@@ -126,8 +126,8 @@ function OverviewPage() {
       }
       decorHeader={false}
     >
-      <SectionTabs ariaLabel="复盘" tabs={REVIEW_TABS} />
       <PixelHeader label="REVIEW // BREADTH" meta="涨跌分布 · 广度回答的是『多数票在涨还是多数在跌』" />
+      <SectionTabs ariaLabel="复盘" tabs={REVIEW_TABS} />
       <PixelSummary
         label="BREADTH // NOW"
         note={breadth ? `样本 ${breadth.total} 只` : "没数据"}

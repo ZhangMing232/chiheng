@@ -46,8 +46,8 @@ function SignalsPage() {
   // 2026-10-21 整合：信号并入了「复盘」区（/review 下两个子页面），顶部和复盘页同一组 tab。
   const tabs = (
     <>
-      <SectionTabs ariaLabel="复盘" tabs={REVIEW_TABS} />
       <PixelHeader label="REVIEW // SIGNALS" meta="收盘信号 · 当日涨停与异动汇总" />
+      <SectionTabs ariaLabel="复盘" tabs={REVIEW_TABS} />
     </>
   );
 

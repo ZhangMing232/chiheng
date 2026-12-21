@@ -141,11 +141,11 @@ function Review() {
     >
       {/* 2026-10-21 整合：复盘和信号同属「复盘」区（/review 下两个子页面），
           顶部给二级 tab，和信号子页是同一组。 */}
+      <PixelHeader label="REVIEW // DAILY" meta="收盘后的事实核对 · 不打分不做预测" />
       <SectionTabs
         ariaLabel="复盘"
         tabs={REVIEW_TABS}
       />
-      <PixelHeader label="REVIEW // DAILY" meta="收盘后的事实核对 · 不打分不做预测" />
 
         {/* 像素摘要带：复盘先给四个数，再往下看明细 */}
         <div className="px-mod4 mb-3 border border-line bg-surface px-4 py-3">

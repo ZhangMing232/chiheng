@@ -39,11 +39,11 @@ function ReviewEventsPage() {
   const { forecasts, holders, surveys, buybacks, pledges, ipos } = Route.useLoaderData();
   return (
     <Frame wide aside="公司事件" decorHeader={false}>
+      <PixelHeader label="REVIEW // EVENTS" meta="公司事件 · 业绩/增减持/中标/停牌" />
       <SectionTabs
         ariaLabel="复盘"
         tabs={REVIEW_TABS}
       />
-      <PixelHeader label="REVIEW // EVENTS" meta="公司事件 · 业绩/增减持/中标/停牌" />
       <PixelSummary
         label="EVENTS // COUNT"
         note="业绩预告 / 增减持 / 调研 / 回购 / 质押 / 新股"
