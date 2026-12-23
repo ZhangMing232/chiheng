@@ -108,6 +108,8 @@ async function main() {
     }
     if (missingCandidateNoticeDue(noticeState)) {
       let sent = false;
+      let pushError: string | null = null;
+      const pushStartedAt = new Date().toISOString();
       try {
         const { sendPushPlus } = await import("../src/lib/market/push.ts");
         sent = await sendPushPlus(
@@ -120,8 +122,18 @@ async function main() {
           "txt",
         );
       } catch (e) {
-        console.log(`PushPlus 推送失败: ${e instanceof Error ? e.message : String(e)}`);
+        pushError = e instanceof Error ? e.message : String(e);
+        console.log(`PushPlus 推送失败: ${pushError}`);
       }
+      // 账本只记事实，不改 stamp / 不重试 / 不影响非零退出。
+      const { notePushDelivery } = await import("../src/lib/market/push-delivery.ts");
+      await notePushDelivery({
+        task: "auction-buys",
+        planDate: today,
+        startedAt: pushStartedAt,
+        result: sent ? "sent" : "failed",
+        reason: sent ? "候选文件缺失提示" : pushError ?? "候选文件缺失提示发送失败",
+      });
       try {
         await mkdir(`${DATA}/signals`, { recursive: true });
         await writeFile(noticePath, JSON.stringify(nextMissingCandidateNoticeState(noticeState, sent), null, 2));
@@ -303,29 +315,44 @@ async function main() {
             : ladderCount < 5
               ? "冰点 —— 情绪冷，冰点不抄底，观望"
               : "温和 —— 中性，只做有题材支撑的票";
-    const out = ["【市场在玩什么】"];
+    const out: string[] = [];
     out.push(
-      `涨停 ${snap?.limitUp?.length ?? 0} · 连板 ${ladderCount} · 最高 ${maxStreak}板 · 跌停 ${snap?.limitDown?.length ?? 0} · 炸板率 ${br != null ? (br * 100).toFixed(0) + "%" : "—"}`,
+      `涨停 ${snap?.limitUp?.length ?? 0} 只　连板 ${ladderCount} 只　最高 ${maxStreak} 板\n跌停 ${snap?.limitDown?.length ?? 0} 只　炸板率 ${br != null ? (br * 100).toFixed(0) + "%" : "—"}`,
     );
     out.push(`情绪：${mood}`);
     for (const t of (th?.hot ?? []).slice(0, 6)) {
-      out.push(`  · ${t.name}｜${t.limitUp}涨停｜均${t.avg > 0 ? "+" : ""}${t.avg.toFixed(1)}%｜龙头${t.leader?.name ?? "—"}`);
+      out.push(`· ${t.name}\n  涨停 ${t.limitUp} 只　均涨幅 ${t.avg > 0 ? "+" : ""}${t.avg.toFixed(1)}%　龙头 ${t.leader?.name ?? "—"}`);
     }
     return out;
   })();
 
   let pushSent = await wasLegPushed(executionDay, "long"); // 沿用 long stamp 去重（同一天一条）
+  const { notePushAttempt, notePushSkip, notePushDelivery } = await import("../src/lib/market/push-delivery.ts");
+  if (sendPushes && pushSent) {
+    // 真实自动任务被去重 stamp 挡下——「今天已推过」不是失败，也不写 new stamp。
+    await notePushSkip({ task: "auction-buys", planDate: executionDay, reason: "今日已推送，去重跳过" });
+  }
 
   // ── PushPlus：一条推送，按具体策略分组（2026-12-20 去掉「腿」概念）。
   //    短线腿（relay/题材补涨）已被白皮书封禁，不再有第二条推送。
   //    每天必响——无候选也推「今日无候选」，静默只留给「服务没开」。────────
+  const buyPushStartedAt = new Date().toISOString();
+  let buyPushError: string | null = null;
   if (sendPushes && !pushSent) try {
     const { sendPushPlus } = await import("../src/lib/market/push.ts");
+    const { renderPushSections } = await import("../src/lib/market/push-layout.ts");
     const held = await heldCodes();
     const gapText = (r: (typeof reviewed)[number]) =>
       r.auctionGap != null ? `${r.auctionGap > 0 ? "+" : ""}${r.auctionGap}%` : "--";
-    const fmt = (r: (typeof reviewed)[number], mark: string) =>
-      `${mark} ${r.name} ${r.code} | ${orderFieldsOf({ ...r, auctionPrice: r.auctionPrice, atrPct: atrMap.get(r.id) ?? null })} | 竞价${r.auctionPrice} ${gapText(r)}`;
+    const fmt = (r: (typeof reviewed)[number], mark: string) => {
+      const order = orderFieldsOf({ ...r, auctionPrice: r.auctionPrice, atrPct: atrMap.get(r.id) ?? null });
+      const orderLines = order.split(" | ").map((field) => `   ${field}`);
+      return [
+        `${mark} ${r.name}（${r.code}）`,
+        ...orderLines,
+        `   竞价审核价：${r.auctionPrice ?? "—"}　偏离昨收 ${gapText(r)}`,
+      ].join("\n");
+    };
 
     // 已持仓挡 + 只保留在跑策略的候选（relay 封禁后 reviewed 里理论无 short，双保险）
     const fresh = longRows.filter((r) => !held.has(r.code));
@@ -348,30 +375,55 @@ async function main() {
       groups.set(r.strategy, g);
     }
 
-    const lines: string[] = [];
+    const sections: { title: string; lines: string[] }[] = [];
     for (const [strategy, list] of groups) {
-      lines.push(`【${strategyLabel(strategy)}】`);
-      for (const r of list.slice(0, 10)) lines.push(fmt(r, r.verdict === "ok" ? "🟢" : "🟡"));
+      sections.push({
+        title: `${strategyLabel(strategy)} · ${list.length} 只`,
+        lines: [list.slice(0, 10).map((r) => fmt(r, r.verdict === "ok" ? "🟢" : "🟡")).join("\n\n")],
+      });
     }
     const total = lok.length + lwarn.length;
     const title = `买入单 ${executionDay}${total ? ` · ${total}只` : " · 无候选"}`;
-    const sent = await sendPushPlus(title, [
-      dayLine,
-      ...marketLines,
-      "──────────────────",
-      ...(lines.length ? lines : ["今天没有可新挂的票——不买就是今天的操作。"]),
-      ...(heldRows.length ? [`🔒 已持有 ${heldRows.length} 只（不重复挂）：${heldRows.map((r) => r.name).join("、")}`] : []),
-      ...(lskip.length ? [`⚪ ${lskip.length} 只竞价数据缺失没审成（不是没信号）`] : []),
-      "──────────────────",
-      "怎么走：买入日算第 1 日，行末「走 第N日」那天收盘卖；止损/目标先到先走 · 买入当天不卖",
-      "挂单价打到才买。单笔不保证，30 笔一批算期望；连亏是这套打法的常态。",
-      ...(lok.length === 0 && lwarn.length > 0 ? ["今天没有到买点的票——🟡 就是不买，等明天。"] : []),
-    ].join("\n"), "txt");
+    if (!sections.length) sections.push({ title: "审核结果", lines: ["今天没有可新挂的票——不买就是今天的操作。"] });
+    if (heldRows.length) sections.push({ title: `已持仓 · ${heldRows.length} 只`, lines: [`不重复挂：${heldRows.map((r) => r.name).join("、")}`] });
+    if (lskip.length) sections.push({ title: "未完成审核", lines: [`${lskip.length} 只竞价数据缺失没审成（不是没信号）`] });
+    sections.push({
+      title: "执行说明",
+      lines: [
+        "买入日算第 1 日，行末「走 第N日」那天收盘卖；止损/目标先到先走 · 买入当天不卖",
+        "挂单价打到才买。单笔不保证，30 笔一批算期望；连亏是这套打法的常态。",
+        ...(lok.length === 0 && lwarn.length > 0 ? ["今天没有到买点的票——🟡 就是不买，等明天。"] : []),
+      ],
+    });
+    const body = renderPushSections({
+      intro: [tag ? `${tag}${dayLine}` : dayLine],
+      sections: [
+        ...(marketLines.length ? [{ title: "市场概览", lines: marketLines }] : []),
+        ...sections,
+      ],
+    });
+    const sent = await sendPushPlus(title, body, "txt");
     pushSent = sent;
+    // 发送函数返回 true 才记成功；账本失败不影响 stamp 和审核落盘。
+    await notePushAttempt({
+      task: "auction-buys",
+      planDate: executionDay,
+      startedAt: buyPushStartedAt,
+      sent,
+      errorSummary: "买入单发送函数返回失败",
+    });
     if (sent) await markLegPushed(executionDay, "long");
     console.log(sent ? "买入单推送已发送（按策略分组）" : "买入单没推出去（看上一行的原因），审核结果已落盘不影响页面");
   } catch (e) {
-    console.log(`PushPlus 推送失败: ${e instanceof Error ? e.message : String(e)}`);
+    buyPushError = e instanceof Error ? e.message : String(e);
+    console.log(`PushPlus 推送失败: ${buyPushError}`);
+    await notePushDelivery({
+      task: "auction-buys",
+      planDate: executionDay,
+      startedAt: buyPushStartedAt,
+      result: "failed",
+      reason: buyPushError ?? "买入单推送异常",
+    });
     // 保留已成功腿的 stamp；下一轮只补失败的腿。
   } else {
     console.log("当前不在竞价审核窗口：仅保存独立预演归档，不推送订单、不覆盖正式审核结果");

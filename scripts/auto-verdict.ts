@@ -37,6 +37,30 @@ const scheduledDay = process.env.CHIHENG_AUTO_VERDICT_DAY || null;
 const scheduledRunId = process.env.CHIHENG_AUTO_VERDICT_RUN_ID || null;
 const stampDir = resolveAutoVerdictDir();
 
+/**
+ * 判决提醒的发送 + 账本记录。没有 token 记「跳过」，发送函数拒绝记「失败」；
+ * 不改变原来「何时才通知」的判断，也不重试。
+ */
+async function notifyVerdict(title: string, content: string, category: string): Promise<boolean> {
+  const { notePushSend, notePushDelivery } = await import("@/lib/market/push-delivery");
+  const startedAt = new Date().toISOString();
+  const hasToken = Boolean(await readPushToken());
+  try {
+    const sent = hasToken ? await sendPushPlus(title, content, "txt") : false;
+    await notePushSend({ task: "system-alert", startedAt, sent, hasToken, category });
+    return sent;
+  } catch (error) {
+    await notePushDelivery({
+      task: "system-alert",
+      startedAt,
+      result: "failed",
+      reason: `${category}推送异常：${error instanceof Error ? error.message : String(error)}`,
+    });
+    // 账本只记录，不能把发送/读配置异常吞成「没发出去」。
+    throw error;
+  }
+}
+
 // 跑一轮回测子进程，返回退出码（spawn 异常或 kill 兜底均算失败）。
 function runChildScript(label: string, args: string[], env: Record<string, string | undefined>): Promise<number> {
   return new Promise((resolve) => {
@@ -174,7 +198,7 @@ async function main(): Promise<number> {
   if (!audit.pass) {
     const lines = audit.blocks.map((c) => `${c.id} ${c.label}：${c.detail}`);
     if (shouldNotifyFailure && (await readPushToken())) {
-      await sendPushPlus("赤轨数据审计熔断", ["今晚因子判决回测已阻断：", ...lines, "修复后将自动重试或手动重跑 auto-verdict"].join("\n"));
+      await notifyVerdict("赤轨数据审计熔断", ["今晚因子判决回测已阻断：", ...lines, "修复后将自动重试或手动重跑 auto-verdict"].join("\n"), "数据审计熔断");
     }
     console.error(`[auto-verdict] 失败：数据审计未过，判决回测阻断：\n${lines.map((l) => `  ${l}`).join("\n")}`);
     recordFailure(2, "数据审计未过");
@@ -201,7 +225,7 @@ async function main(): Promise<number> {
     if (exitCode !== 0) {
       const msg = `今晚因子判决回测失败（退出码 ${exitCode}，已内置重试 ${MAX_ATTEMPTS} 次），多半是行情接口网络抖动。`;
       if (shouldNotifyFailure && (await readPushToken())) {
-        await sendPushPlus("赤轨因子判决失败", `${msg} 已达到当日重试上限，请手动重跑 auto-verdict。`);
+        await notifyVerdict("赤轨因子判决失败", `${msg} 已达到当日重试上限，请手动重跑 auto-verdict。`, "因子判决失败");
       }
       console.error(`[auto-verdict] 失败：${msg}`);
       recordFailure(exitCode, `因子判决回测失败（退出码 ${exitCode}）`);
@@ -228,8 +252,8 @@ async function main(): Promise<number> {
       ...passed.map((e) => `✅ 过 6 关：${e.name}（${e.id}）——进入实盘候选`),
       ...tombstoned.map((e) => `❌ 淘汰：${e.name}（${e.id}）`),
     ];
-    await sendPushPlus("赤轨因子判决", lines.join("\n"));
-    console.log(`[auto-verdict] 已推送 ${lines.length} 条判决`);
+    const sent = await notifyVerdict("赤轨因子判决", lines.join("\n"), "因子判决");
+    console.log(sent ? `[auto-verdict] 已推送 ${lines.length} 条判决` : "[auto-verdict] 判决推送未发出，结果已落盘");
   } else {
     console.log(`[auto-verdict] 无过关/淘汰，不打扰`);
   }
@@ -238,7 +262,7 @@ async function main(): Promise<number> {
     const errMsg = `策略/基因组判决回测失败（退出码 ${verdictExit}）`;
     console.error(`[auto-verdict] 失败：${errMsg}，保留因子结果并等待下轮受控重试（或手动跑 scripts/strategy-verdict.ts）。`);
     if (shouldNotifyFailure && (await readPushToken())) {
-      await sendPushPlus("赤轨策略判决失败", `${errMsg}（已达重试上限），请手动排查或重跑 strategy-verdict.ts。`);
+      await notifyVerdict("赤轨策略判决失败", `${errMsg}（已达重试上限），请手动排查或重跑 strategy-verdict.ts。`, "策略判决失败");
     }
     recordFailure(verdictExit, errMsg);
     return 1;
@@ -259,8 +283,8 @@ async function main(): Promise<number> {
       ...genomePromoted.map((c) => `✅ 策略站住了：${c.name}（${c.id}）——${c.verdict?.reason ?? ""}`),
       ...genomeRejected.map((c) => `❌ 策略判死：${c.name}（${c.id}）——${c.verdict?.reason ?? ""}`),
     ];
-    await sendPushPlus("赤轨策略判决", lines.join("\n"));
-    console.log(`[auto-verdict] 已推送 ${lines.length} 条策略判决`);
+    const sent = await notifyVerdict("赤轨策略判决", lines.join("\n"), "策略判决");
+    console.log(sent ? `[auto-verdict] 已推送 ${lines.length} 条策略判决` : "[auto-verdict] 策略判决推送未发出，结果已落盘");
   } else {
     console.log(`[auto-verdict] 无策略判决变化，不打扰`);
   }

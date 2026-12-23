@@ -12,7 +12,8 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { shanghaiDate, shanghaiMinutes } from "@/lib/market/session";
-import { sendPushPlus } from "@/lib/market/push";
+import { readPushToken, sendPushPlus } from "@/lib/market/push";
+import { notePushDelivery, notePushSend, notePushSkip } from "@/lib/market/push-delivery";
 import { OWNER_ID, readUserBook } from "@/lib/market/book-file";
 import {
   classifyOpenStatus,
@@ -62,6 +63,10 @@ async function main(): Promise<void> {
 
   const day = shanghaiDate();
   const stamp = await readStamp(userId);
+  // 调度器每分钟拉起；这里只记录真实走到发送决策的事实，stamp / 重试口径不变。
+  if (!FORCE && stamp.sent && stamp.tradingDate === day) {
+    await notePushSkip({ task: "market-scan", planDate: day, reason: "无新仓说明：今日已推送，去重跳过" });
+  }
   // 2026-12-16 修：stamp 原来没有日期键——昨天 sent:true 会把今天整条挡掉，
   // 无新仓说明永远不会再推。按任务书 003「键=tradingDate」，同一天发过才跳过。
   if (!FORCE && stamp.sent && stamp.tradingDate === day) return;
@@ -72,10 +77,12 @@ async function main(): Promise<void> {
     reviewed = JSON.parse(await readFile("data/signals/reviewed.json", "utf8"));
   } catch {
     console.log("[push-no-open] reviewed.json 读不到，跳过");
+    await notePushDelivery({ task: "market-scan", planDate: day, result: "unknown", reason: "审核名单读不到，未走到发送" });
     return;
   }
   if (reviewed.date !== day) {
     console.log(`[push-no-open] reviewed.json 是 ${reviewed.date}，不是今天 ${day}，跳过`);
+    await notePushSkip({ task: "market-scan", planDate: day, reason: "审核名单不是今天，去重跳过" });
     return;
   }
   const { countFollowTrades, countOpenSince, heldFollowCodes } = await import("../src/lib/market/follow-plan.ts");
@@ -85,6 +92,7 @@ async function main(): Promise<void> {
   } catch (error) {
     // 不能把账本损坏或权限错误当成「0 笔成交/没有新仓」继续发结论。
     console.error(`[push-no-open] 账本读不到，跳过本次推送并留给调度器重试: ${error instanceof Error ? error.message : String(error)}`);
+    await notePushDelivery({ task: "market-scan", planDate: day, result: "unknown", reason: "账本读不到，未走到发送" });
     process.exitCode = 1;
     return;
   }
@@ -112,6 +120,7 @@ async function main(): Promise<void> {
   const todayOpened = countFollowTrades(book.days ?? [], day, "any");
   if (!FORCE && todayOpened > 0) {
     console.log(`[push-no-open] ${day} 已有 ${todayOpened} 笔新仓，不推无新仓说明`);
+    await notePushSkip({ task: "market-scan", planDate: day, reason: "今天已有新仓，不推无新仓说明" });
     return;
   }
 
@@ -134,9 +143,19 @@ async function main(): Promise<void> {
 
   const hhmm = `${String(Math.floor(now / 60)).padStart(2, "0")}:${String(now % 60).padStart(2, "0")}`;
   const msg = formatNoOpenNotice(finalStatus, hhmm, day, budgetLine);
-  const sent = await sendPushPlus(msg.title, msg.body).catch((e) => {
+  const pushStartedAt = new Date().toISOString();
+  const hasToken = Boolean(await readPushToken());
+  const sent = hasToken ? await sendPushPlus(msg.title, msg.body).catch((e) => {
     console.error("[push-no-open] 推送异常（不影响主流程）:", e);
     return false;
+  }) : false;
+  await notePushSend({
+    task: "market-scan",
+    planDate: day,
+    startedAt: pushStartedAt,
+    sent,
+    hasToken,
+    category: "无新仓说明",
   });
 
   // stamp 真发出才写；失败留空下一分钟重试。

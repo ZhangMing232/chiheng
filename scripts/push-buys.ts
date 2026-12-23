@@ -137,11 +137,14 @@ function shanghaiWeekday(): number {
 }
 
 async function main() {
+  // 账本只做观测：下面的 stamp / 名单 / 重试语义一行都不改。
+  const { notePushAttempt, notePushSkip } = await import("../src/lib/market/push-delivery.ts");
   let reviewed: Reviewed;
   try {
     reviewed = JSON.parse(readFileSync(dataPath("signals", "reviewed.json"), "utf8"));
   } catch {
     console.log("[push-buys] reviewed.json 读不到，跳过");
+    await notePushSkip({ task: "auction-buys", reason: "审核结果未就绪（reviewed.json 读不到）" });
     return;
   }
   const day = reviewed.date;
@@ -150,11 +153,13 @@ async function main() {
   const stampDay = shanghaiDate();
   if (!reviewedForExecutionDay(day, stampDay)) {
     console.log(`[push-buys] 审核结果日期 ${day} 与执行日 ${stampDay} 不一致，等待今日审核完成`);
+    await notePushSkip({ task: "auction-buys", planDate: stampDay, reason: "审核结果日期与执行日不一致，等待今日审核" });
     process.exitCode = 1;
     return;
   }
   if (shouldSkip(stampDay)) {
     console.log(`[push-buys] 今日已推过或重试未到点，跳过`);
+    await notePushSkip({ task: "auction-buys", planDate: stampDay, reason: "今日已推送或重试节流，去重跳过" });
     return;
   }
 
@@ -194,6 +199,7 @@ async function main() {
   }
   if (buys.length === 0) {
     console.log("[push-buys] 今天没有通过A股规则闸门的买单");
+    await notePushSkip({ task: "auction-buys", planDate: stampDay, reason: "无通过规则闸门的买单" });
     return;
   }
   const todayCodes = buys.map((s) => s.code).sort();
@@ -272,7 +278,15 @@ async function main() {
     } catch { /* 预算读不到不影响简报主体 */ }
     brief.push("每天这条简报=系统在运转；名单有变化会另推详情。");
     const { sendPushPlus } = await import("../src/lib/market/push.ts");
+    const briefStartedAt = new Date().toISOString();
     const sent = await sendPushPlus(`今日简报 ${day}`, brief.join("\n"), "txt");
+    await notePushAttempt({
+      task: "auction-buys",
+      planDate: stampDay,
+      startedAt: briefStartedAt,
+      sent,
+      errorSummary: "轻量简报发送函数返回失败",
+    });
     writeStamp(stampDay, sent);
     if (sent) writeFileSync(LAST_LIST, JSON.stringify({ date: day, codes: todayCodes }, null, 2));
     console.log(`[push-buys] 轻量简报（名单未变），${sent ? "已推送" : "推送失败"}`);
@@ -471,18 +485,26 @@ async function main() {
           lines.push(`【今日跟单方案不可执行】冻结快照${frozen.kind === "corrupt" ? "损坏" : "读不到"}，本次不显示可跟数量。`);
         }
         if (plan) {
-          lines.push(
-            `【今日跟单方案 · 预算模式】可跟 ${plan.executableCount}/${plan.orders.length} 只 · 合计 ¥${Math.round(plan.totalAmount)} · 最大亏损 ¥${Math.round(plan.totalMaxLoss)}（总资金 ¥${budget.totalCapital} · 单笔上限 ¥${budget.perTrade} · 持仓 ${plan.openPositions}/${budget.maxOpenPositions}）`,
-          );
-          for (const o of plan.orders) {
-            lines.push(`  ${o.name}：${o.allowed ? formatFollowOrderLine(o) : (o.blockReason ?? "被拦")}`);
-          }
+          lines.push([
+            "【今日跟单方案 · 预算模式】",
+            `可跟：${plan.executableCount} / ${plan.orders.length} 只`,
+            `计划金额：¥${Math.round(plan.totalAmount)} · 最大亏损：¥${Math.round(plan.totalMaxLoss)}`,
+            `账户：总资金 ¥${budget.totalCapital} · 单笔上限 ¥${budget.perTrade}`,
+            `持仓：${plan.openPositions} / ${budget.maxOpenPositions}`,
+          ].join("\n"));
+          const orderBlocks = plan.orders.map((o) => {
+            if (!o.allowed) return `• ${o.name}\n   暂不可跟：${o.blockReason ?? "被拦"}`;
+            const details = formatFollowOrderLine(o).split(" · ").map((field) => `   ${field}`);
+            return [`• ${o.name}`, ...details].join("\n");
+          });
+          if (orderBlocks.length) lines.push("", orderBlocks.join("\n\n"));
         }
       }
     }
   } catch {
     lines.push("【今日跟单方案不可执行】预算或计划数据未知；本次不显示可跟数量。");
   }
+  lines.push("");
   lines.push("注：低估值是长期固定股票池（本质银行beta），不是每日新机会——名单不变就不推。");
   lines.push("注：挂单/止损/目标/持有期均为策略计划价（quoteOrder 单一出处）；竞价审核价仅作审核参考，不是执行价。");
   // 挂单预期管理（任务书 003）：change/weekly/first 三种都走这里（同一 lines 数组），
@@ -492,8 +514,17 @@ async function main() {
   const title = pushType === "change" ? `🔄 买单变化 ${day} +${added.length}` :
     pushType === "weekly" ? `📅 本周底仓 ${day}` : `🟢 今日买单 ${day}`;
   const { sendPushPlus } = await import("../src/lib/market/push.ts");
+  const { preserveMarkdownLineBreaks } = await import("../src/lib/market/push-layout.ts");
   // 2026-12-17：票卡带颜色（重点跟绿/稳着跟蓝/别跟红/底仓观察灰）→ markdown 模板。
-  const sent = await sendPushPlus(title, lines.join("\n"), "markdown");
+  const orderStartedAt = new Date().toISOString();
+  const sent = await sendPushPlus(title, preserveMarkdownLineBreaks(lines.join("\n")), "markdown");
+  await notePushAttempt({
+    task: "auction-buys",
+    planDate: stampDay,
+    startedAt: orderStartedAt,
+    sent,
+    errorSummary: "买单发送函数返回失败",
+  });
   if (sent) writeFileSync(LAST_LIST, JSON.stringify({ date: day, codes: todayCodes }, null, 2));
   writeStamp(stampDay, sent);
   console.log(`[push-buys] ${pushType}｜新增${added.length}移出${removed.length}｜${sent ? "已推送" : "推送失败"}`);

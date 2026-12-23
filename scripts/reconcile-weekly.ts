@@ -21,6 +21,7 @@
  */
 import { readFile } from "node:fs/promises";
 import { sendPushPlus } from "@/lib/market/push";
+import { notePushAttempt } from "@/lib/market/push-delivery";
 
 const DATA = process.env.CHIHENG_DATA_DIR ?? "data";
 const KLINE = `${DATA}/backtest/kline`;
@@ -199,7 +200,9 @@ async function main() {
   }
 
   const title = `周对账 · ${today}${driftAlert ? " · ⚠️ 有预警" : ""}`;
+  const pushStartedAt = new Date().toISOString();
   const sent = await sendPushPlus(title, lines.join("\n"), "txt");
+  await notePushAttempt({ task: "weekly-reconcile", planDate: today, startedAt: pushStartedAt, sent });
   console.log(lines.join("\n"));
   console.log(sent ? "\n周对账已推送微信" : "\n推送未发出");
 }

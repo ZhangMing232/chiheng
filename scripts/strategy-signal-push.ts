@@ -6,7 +6,9 @@
  * 与 push-buys（低估值底仓/跟单方案）解耦，独立快照去重。
  *
  * 用法：node --experimental-strip-types --import ./scripts/alias.mjs scripts/strategy-signal-push.ts
- * 调度：home-server 盘中定时拉起（9:26~14:55）；DRY_RUN=1 只预览不推。
+ * 调度状态（2026-12-20 核实）：home-server 已停掉本脚本的盘中调度，选股提醒统一走
+ * review-auction 的竞价审核推送。本脚本仅保留手动/兼容运行；投递账本只在真实运行时记录，
+ * 不应在设置页被当作正在自动运行的任务。DRY_RUN=1 只预览不推、不记账。
  */
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -40,7 +42,9 @@ function fmt(s: Signal): string {
 }
 
 const rv = loadReviewed();
+const { notePushSend, notePushSkip } = await import("../src/lib/market/push-delivery.ts");
 if (!rv || !rv.signals?.length) {
+  if (!DRY) await notePushSkip({ task: "market-scan", reason: "策略选股提醒：无审核通过名单" });
   console.log("[strategy-signal-push] 无选股数据，跳过");
   process.exit(0);
 }
@@ -51,6 +55,7 @@ const prev = loadSnapshot();
 const changed = !prev || prev.date !== rv.date || JSON.stringify(prev.codes) !== JSON.stringify(codes);
 
 if (!changed && !DRY) {
+  await notePushSkip({ task: "market-scan", planDate: rv.date, reason: "策略选股提醒：名单未变，去重跳过" });
   console.log("[strategy-signal-push] 名单未变，跳过");
   process.exit(0);
 }
@@ -108,7 +113,17 @@ if (DRY) {
   console.log(`【预览】${title}\n${lines.join("\n")}`);
   process.exit(0);
 }
-const { sendPushPlus } = await import("../src/lib/market/push.ts");
-const sent = await sendPushPlus(title, lines.join("\n"), "txt");
+const { readPushToken, sendPushPlus } = await import("../src/lib/market/push.ts");
+const pushStartedAt = new Date().toISOString();
+const hasToken = Boolean(await readPushToken());
+const sent = hasToken ? await sendPushPlus(title, lines.join("\n"), "txt") : false;
+await notePushSend({
+  task: "market-scan",
+  planDate: rv.date,
+  startedAt: pushStartedAt,
+  sent,
+  hasToken,
+  category: "策略选股提醒",
+});
 if (sent) writeFileSync(SNAPSHOT, JSON.stringify({ date: rv.date, codes }, null, 2));
 console.log(sent ? `[strategy-signal-push] 已推送（${signals.length}只）` : "[strategy-signal-push] 推送未发出，下轮重试");

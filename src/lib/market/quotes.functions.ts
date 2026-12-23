@@ -489,15 +489,27 @@ export const getSymbolNews = createServerFn({ method: "GET" })
   })
   .handler(async ({ data }) => {
     if (data.q) {
-      const matches = await searchStocks(data.q).catch(() => [] as StockHit[]);
+      let searchFailed = false;
+      let articlesFailed = false;
+      const matches = await searchStocks(data.q).catch(() => {
+        searchFailed = true;
+        return [] as StockHit[];
+      });
       const picked = matches[0] ?? null;
-      const articles = picked ? await loadStockArticles(picked.id).catch(() => [] as StockArticle[]) : [];
+      const articles = picked
+        ? await loadStockArticles(picked.id).catch(() => {
+            articlesFailed = true;
+            return [] as StockArticle[];
+          })
+        : [];
       const chg = picked ? ((await stockChg([picked.id])).get(picked.id) ?? null) : null;
       return {
         q: data.q,
         matches,
         picked: picked ? { ...picked, chg } : null,
         articles,
+        searchFailed,
+        articlesFailed,
         groups: [] as { id: string; name: string; code: string; chg: number | null; articles: StockArticle[] }[],
       };
     }
@@ -532,7 +544,15 @@ export const getSymbolNews = createServerFn({ method: "GET" })
     const withChg = groups
       .map((group) => ({ ...group, chg: moves.get(group.id) ?? null }))
       .sort((a, b) => countTone(b.articles, "bad") - countTone(a.articles, "bad"));
-    return { q: "", matches: [] as StockHit[], picked: null, articles: [] as StockArticle[], groups: withChg };
+    return {
+      q: "",
+      matches: [] as StockHit[],
+      picked: null,
+      articles: [] as StockArticle[],
+      searchFailed: false,
+      articlesFailed: false,
+      groups: withChg,
+    };
   });
 
 /** 给页面用的资金账。没有参数。金额在账里是万元。 */
@@ -2267,12 +2287,18 @@ export const getSignalReviewed = createServerFn({ method: "GET" }).handler(async
         }
       }),
     );
-    return { date: parsed.date, ok: parsed.ok ?? 0, warn: parsed.warn ?? 0, skip: parsed.skip ?? 0, signals };
+    return { date: parsed.date, ok: parsed.ok ?? 0, warn: parsed.warn ?? 0, skip: parsed.skip ?? 0, signals, issue: null as string | null };
   } catch (e) {
     // reviewed.json 由竞价审核脚本生成，当天还没跑时读不到（ENOENT）是预期内，不刷日志
-    if ((e as NodeJS.ErrnoException)?.code !== "ENOENT")
+    const code = (e as NodeJS.ErrnoException)?.code;
+    if (code !== "ENOENT")
       console.error("getSignalReviewed 读文件失败:", e instanceof Error ? e.message : String(e));
-    return { date: "", ok: 0, warn: 0, skip: 0, signals: [] as SignalReviewed[] };
+    const issue = code === "ENOENT"
+      ? "今天的竞价审核名单尚未生成。"
+      : e instanceof SyntaxError
+        ? "竞价审核名单格式无效，无法读取。"
+        : "竞价审核名单读取失败，暂不能确认今天是否有信号。";
+    return { date: "", ok: 0, warn: 0, skip: 0, signals: [] as SignalReviewed[], issue };
   }
 });
 
@@ -2460,8 +2486,18 @@ export const dispatchAgentJob = createServerFn({ method: "POST" })
     budget,
     jobsForGate,
     onRejected: async (reason) => {
-      const { sendPushPlus } = await import("@/lib/market/push");
-      await sendPushPlus("小机派活被预算闸拦下", reason).catch(() => false);
+      const { readPushToken, sendPushPlus } = await import("@/lib/market/push");
+      const { notePushSend } = await import("@/lib/market/push-delivery");
+      const startedAt = new Date().toISOString();
+      const hasToken = Boolean(await readPushToken());
+      const sent = hasToken ? await sendPushPlus("小机派活被预算闸拦下", reason).catch(() => false) : false;
+      await notePushSend({
+        task: "system-alert",
+        startedAt,
+        sent,
+        hasToken,
+        category: "AI 派活预算闸提醒",
+      });
     },
     onStarted: async (job) => {
       await appendAgentJob(job);

@@ -344,9 +344,12 @@ async function main() {
   if (thermometer) {
     const t = thermometer;
     const formsToday = SHORT_FORMS.map((f) => `${f} ${latest.get(f)!.length}`).join(" · ");
+    const pushStartedAt = new Date().toISOString();
     try {
-      const { sendPushPlus } = await import("@/lib/market/push");
-      const sent = await sendPushPlus(
+      const { readPushToken, sendPushPlus } = await import("@/lib/market/push");
+      const { notePushSend, notePushDelivery } = await import("@/lib/market/push-delivery");
+      const hasToken = Boolean(await readPushToken());
+      const sent = hasToken ? await sendPushPlus(
         `盘面温度计 ${t.score.toFixed(0)}/100 · ${t.date}`,
         [
           `涨停 ${t.limitUps} 只 · 炸板率 ${t.blastRate == null ? "—" : t.blastRate + "%"} · 连板高度 ${t.maxStreak} · 昨涨停今表现 ${t.prevLuRet == null ? "—" : (t.prevLuRet >= 0 ? "+" : "") + t.prevLuRet + "%"}`,
@@ -357,10 +360,21 @@ async function main() {
           "温度是状态参考不是信号——追情绪/追板已被判决死（板越高次日越亏）。",
         ].join("\n"),
         "txt",
-      );
+      ) : false;
+      await notePushSend({
+        task: "market-scan",
+        planDate: t.date,
+        startedAt: pushStartedAt,
+        sent,
+        hasToken,
+        category: "盘面温度计",
+      });
       console.log(sent ? "盘面温度计已推送微信" : "温度计推送未发出");
     } catch (e) {
-      console.log(`温度计推送失败: ${e instanceof Error ? e.message : String(e)}`);
+      const err = e instanceof Error ? e.message : String(e);
+      console.log(`温度计推送失败: ${err}`);
+      const { notePushDelivery } = await import("@/lib/market/push-delivery");
+      await notePushDelivery({ task: "market-scan", planDate: t.date, startedAt: pushStartedAt, result: "failed", reason: err });
     }
   } else {
     console.log("温度计没算出来（数据天数不足 40），今天不推。");

@@ -29,6 +29,7 @@ import { barAfter, limitPct, loadAllKlines, tradingDates, type Bar } from "./lib
 import { boardLimitRatio } from "../src/lib/market/model.ts";
 import { nextSessionLabel, shanghaiDate } from "../src/lib/market/session.ts";
 import { isPeriodForExecution, previousTradingDay } from "../src/lib/market/forecast-period-date.ts";
+import { renderPushSections } from "../src/lib/market/push-layout.ts";
 import { runCli } from "./lib/run-cli.mjs";
 
 const OUT = "data/history/forecast";
@@ -440,29 +441,31 @@ async function logToday() {
  * 用 --no-push 可以只打印不推送（排障用）。
  */
 async function pushTomorrow(picks: Pick[], day: string) {
-  const lines: string[] = [];
-  lines.push(`选股日 ${day} 收盘 · 下一个交易日开盘买入、当日收盘结算`);
-  lines.push("──────────────────");
-  for (const p of picks) {
-    lines.push(`${p.rule}｜${p.name} ${p.code}｜选股价 ${p.basis.close}｜${p.basis.streak}板`);
-  }
-  lines.push("──────────────────");
-  lines.push("怎么买：开盘价买。开盘就在涨停价、且当天没低过涨停价＝一字板，挂单排不进，直接放弃，不要追。");
-  lines.push("怎么卖：当日收盘卖（这套是隔日口径，不留过夜）。");
-  lines.push("诚实提示：60 天 180 笔里 15 笔（8.3%）买不进；方向命中 49.1%，全市场基准 46.0%；追买 87.9% 跑输基准 94.4%。买不到的最强，能买到的更弱。");
-  const body = lines.join("\n");
+  const body = renderPushSections({
+    intro: [`选股日 ${day} 收盘 · 下一个交易日开盘买入、当日收盘结算`],
+    sections: [
+      { title: `观察名单 · ${picks.length} 只`, lines: [picks.map((p) => `📍 ${p.name}（${p.code}）\n   ${p.rule}　·　选股价 ${p.basis.close}　·　${p.basis.streak} 板`).join("\n\n")] },
+      { title: "原有执行口径", lines: ["怎么买：开盘价买。开盘就在涨停价、且当天没低过涨停价＝一字板，挂单排不进，直接放弃，不要追。", "怎么卖：当日收盘卖（这套是隔日口径，不留过夜）。"] },
+      { title: "历史表现参考", lines: ["60 天 180 笔里，15 笔（8.3%）买不进。", "方向命中 49.1%，全市场基准 46.0%；追买 87.9% 跑输基准 94.4%。", "买不到的最强，能买到的更弱。"] },
+    ],
+  });
   if (process.argv.includes("--no-push")) {
     console.log("[forecast] --no-push，只打印不推送：");
     console.log(body);
     return;
   }
+  const { notePushAttempt, notePushDelivery } = await import("../src/lib/market/push-delivery.ts");
+  const startedAt = new Date().toISOString();
   try {
     const { sendPushPlus } = await import("../src/lib/market/push.ts");
     const sent = await sendPushPlus(`📌 前瞻观察 · 下个交易日${nextSessionLabel()}（观察台账，非买入单）· 选股日 ${day}`, body, "txt");
+    await notePushAttempt({ task: "forecast-morning", planDate: day, startedAt, sent, errorSummary: "前瞻观察（落档后）发送函数返回失败" });
     console.log(sent ? "前瞻观察已推送微信" : "前瞻观察没推出去（没配 token 或被接口拒绝）");
     if (!sent) process.exitCode = 1;
   } catch (e) {
-    console.log(`前瞻观察推送失败: ${e instanceof Error ? e.message : String(e)}`);
+    const err = e instanceof Error ? e.message : String(e);
+    console.log(`前瞻观察推送失败: ${err}`);
+    await notePushDelivery({ task: "forecast-morning", planDate: day, startedAt, result: "failed", reason: err });
     process.exitCode = 1;
   }
 }
@@ -574,49 +577,60 @@ async function pushMorning() {
   const expectedPickDate = previousTradingDay(today);
   if (!expectedPickDate || !isPeriodForExecution({ date: expectedPickDate }, today)) {
     console.log(`[forecast] ${today} 不是可执行的交易日，跳过早上前瞻观察`);
+    const { notePushSkip } = await import("../src/lib/market/push-delivery.ts");
+    await notePushSkip({ task: "forecast-morning", planDate: today, reason: "休市或不可执行交易日，跳过" });
     return;
   }
   if (existsSync(morningStamp(today))) {
     console.log(`[forecast] 执行日 ${today} 的前瞻观察已发送，跳过重复推送`);
+    const { notePushSkip } = await import("../src/lib/market/push-delivery.ts");
+    await notePushSkip({ task: "forecast-morning", planDate: today, reason: "今日已推送，去重跳过" });
     return;
   }
   const expectedFile = join(OUT, `${expectedPickDate}.json`);
   if (!existsSync(expectedFile)) {
     console.log(`[forecast] 缺少上一交易日 ${expectedPickDate} 的落档，拒绝推送旧的观察清单`);
+    const { notePushSkip } = await import("../src/lib/market/push-delivery.ts");
+    await notePushSkip({ task: "forecast-morning", planDate: today, reason: "无内容：缺少上一交易日落档" });
     process.exitCode = 1;
     return;
   }
   const p = JSON.parse(readFileSync(expectedFile, "utf8")) as Period;
   if (!isPeriodForExecution(p, today)) {
     console.log(`[forecast] 落档 ${p.date}（结算日 ${p.nextDate ?? "未记录"}）与执行日 ${today} 不匹配，拒绝推送`);
+    const { notePushSkip } = await import("../src/lib/market/push-delivery.ts");
+    await notePushSkip({ task: "forecast-morning", planDate: today, reason: "落档与执行日不匹配，拒绝推送旧清单" });
     process.exitCode = 1;
     return;
   }
-  const lines: string[] = [];
-  lines.push(`选股日 ${p.date} · 执行日 ${today}（前瞻观察，非买入单）`);
-  lines.push("──────────────────");
-  for (const k of p.picks) {
-    lines.push(`${k.rule}｜${k.name} ${k.code}｜选股价 ${k.basis.close}｜${k.basis.streak}板`);
-  }
-  lines.push("──────────────────");
-  lines.push("验证口径：历史回验以 9:30 开盘价作为模拟买入价；一字涨停视为不可成交，不构成下单建议。");
-  lines.push("结算口径：以执行日收盘价统计观察结果，不留过夜。");
-  lines.push("诚实提示：60 天 180 笔里 15 笔（8.3%）买不进；方向命中 49.1%，全市场基准 46.0%；追买 87.9% 跑输基准 94.4%。买不到的最强，能买到的更弱。");
-  const body = lines.join("\n");
+  const body = renderPushSections({
+    intro: [`选股日 ${p.date} · 执行日 ${today}（前瞻观察，非买入单）`],
+    sections: [
+      { title: `观察名单 · ${p.picks.length} 只`, lines: [p.picks.map((k) => `📍 ${k.name}（${k.code}）\n   ${k.rule}　·　选股价 ${k.basis.close}　·　${k.basis.streak} 板`).join("\n\n")] },
+      { title: "验证与结算口径", lines: ["历史回验以 9:30 开盘价作为模拟买入价；一字涨停视为不可成交，不构成下单建议。", "以执行日收盘价统计观察结果，不留过夜。"] },
+      { title: "历史表现参考", lines: ["60 天 180 笔里，15 笔（8.3%）买不进。", "方向命中 49.1%，全市场基准 46.0%；追买 87.9% 跑输基准 94.4%。", "买不到的最强，能买到的更弱。"] },
+    ],
+  });
   if (process.argv.includes("--no-push")) {
     console.log(body);
     return;
   }
+  const pushStartedAt = new Date().toISOString();
   try {
     const { sendPushPlus } = await import("../src/lib/market/push.ts");
+    const { notePushAttempt } = await import("../src/lib/market/push-delivery.ts");
     const sent = await sendPushPlus(`📌 前瞻观察 · 执行日 ${today} · 验证3只（非买入单）`, body, "txt");
+    await notePushAttempt({ task: "forecast-morning", planDate: today, startedAt: pushStartedAt, sent });
     console.log(sent ? "早上前瞻观察已推送微信" : "早上前瞻观察没推出去（没配 token 或被接口拒绝）");
     if (sent) {
       mkdirSync(join("data", "signals"), { recursive: true });
       writeFileSync(morningStamp(today), new Date().toISOString());
     } else process.exitCode = 1;
   } catch (e) {
-    console.log(`早上前瞻观察推送失败: ${e instanceof Error ? e.message : String(e)}`);
+    const err = e instanceof Error ? e.message : String(e);
+    console.log(`早上前瞻观察推送失败: ${err}`);
+    const { notePushDelivery } = await import("../src/lib/market/push-delivery.ts");
+    await notePushDelivery({ task: "forecast-morning", planDate: today, startedAt: pushStartedAt, result: "failed", reason: err });
     process.exitCode = 1;
   }
 }

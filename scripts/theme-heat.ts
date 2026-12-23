@@ -11,6 +11,8 @@
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { sendPushPlus } from "@/lib/market/push";
+import { notePushAttempt } from "@/lib/market/push-delivery";
+import { renderPushSections } from "@/lib/market/push-layout";
 
 type Quote = { id: string; code?: string; name?: string; price: number; chg: number | null; st?: boolean };
 type Concepts = { boards: { code: string; name: string; members: string[] }[] };
@@ -74,19 +76,22 @@ mkdirSync(`data/history/theme-heat/${today.slice(0, 7)}`, { recursive: true });
 writeFileSync(`data/history/theme-heat/${today.slice(0, 7)}/${today}.json`, JSON.stringify(themeData, null, 2));
 
 const lines = hot.map((r) => {
-  const li = r.leader ? `｜龙头 ${r.leader.name} ${r.leader.chg > 0 ? "+" : ""}${r.leader.chg.toFixed(1)}%` : "";
-  return `🔥 ${r.name}｜涨停 ${r.limitUp} 只｜均 ${r.avg >= 0 ? "+" : ""}${r.avg.toFixed(1)}%｜涨 ${r.up} 跌 ${r.down}${li}`;
+  const leader = r.leader ? `\n   龙头：${r.leader.name}（${r.leader.chg > 0 ? "+" : ""}${r.leader.chg.toFixed(1)}%）` : "";
+  return `🔥 ${r.name}\n   涨停 ${r.limitUp} 只　平均 ${r.avg >= 0 ? "+" : ""}${r.avg.toFixed(1)}%　上涨 ${r.up} / 下跌 ${r.down}${leader}`;
 });
-const sent = await sendPushPlus(`题材热度榜 ${today}`, [
-  `概念 ${rows.length} 个（题材板 ${themed.length}，标签板已滤），今日有涨停的题材 ${themed.filter((r) => r.limitUp > 0).length} 个`,
-  "──────────────────",
-  ...(lines.length ? lines : ["今日无题材涨停。"]),
-  "──────────────────",
-  ...(families.length
-    ? ["名字梯队（玄学炒作，概念榜看不见的市场语言）：", ...families.map(([k, g]) => `🪄 ${k}系｜涨停 ${g.limitUp} 只/${g.total}｜${g.names.join("、")}`)]
-    : ["今日无名字梯队异动。"]),
-  "──────────────────",
-  "看热榜是知道市场在干什么，不是买入信号——连板追入已被判死（板越高次日越亏）。",
-].join("\n"), "txt");
+const pushStartedAt = new Date().toISOString();
+const body = renderPushSections({
+  intro: [`概念 ${rows.length} 个 · 题材板 ${themed.length} 个 · 今日有涨停题材 ${themed.filter((r) => r.limitUp > 0).length} 个`],
+  sections: [
+    { title: "题材热度", lines: [lines.length ? lines.join("\n\n") : "今日无题材涨停。"] },
+    { title: "名字梯队", lines: families.length
+      ? [families.map(([k, g]) => `🪄 ${k}系\n   涨停 ${g.limitUp} 只 / ${g.total} 只观察\n   ${g.names.join("、")}`).join("\n\n")]
+      : ["今日无名字梯队异动。"] },
+  ],
+  footer: ["看热榜是了解市场，不是买入信号；连板追入已被判死（板越高次日越亏）。"],
+});
+const sent = await sendPushPlus(`题材热度榜 ${today}`, body, "txt");
+// 账本写入永不抛、不改 stamp：发送函数返回成功才记成功（纪律见 push-delivery.ts）。
+await notePushAttempt({ task: "theme-heat", planDate: today, startedAt: pushStartedAt, sent });
 console.log(sent ? "热榜已推送微信" : "推送未发出");
 for (const r of hot) console.log(`  ${r.name} 涨停${r.limitUp} 均${r.avg.toFixed(1)}% ${r.leader ? "龙头 " + r.leader.name : ""}`);

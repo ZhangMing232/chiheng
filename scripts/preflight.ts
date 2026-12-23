@@ -517,8 +517,12 @@ async function main() {
     const { checks, trading, level } = await checkAll();
     if (pushMode) {
       // 推微信 + 写去重标记（home-server 9:20 每交易日跑一次）
+      const { notePushSend, notePushDelivery } = await import("../src/lib/market/push-delivery.ts");
+      const pushStartedAt = new Date().toISOString();
+      let pushError: string | null = null;
       try {
-        const { sendPushPlus } = await import("../src/lib/market/push.ts");
+        const { readPushToken, sendPushPlus } = await import("../src/lib/market/push.ts");
+        const hasToken = Boolean(await readPushToken());
         const mark = (l: Level) => (l === "ok" ? "✅" : l === "block" ? "❌" : l === "warn" ? "⚠️" : "·");
         const blocks = checks.filter((c) => c.level === "block").length;
         const warns = checks.filter((c) => c.level === "warn").length;
@@ -532,10 +536,26 @@ async function main() {
               ? "管道齐件，9:26 两腿买入单正常推送。"
               : "今天休市，无买入单（结算照跑）。",
         ];
-        const sent = await sendPushPlus(title, body.join("\n"), "txt");
+        const sent = hasToken ? await sendPushPlus(title, body.join("\n"), "txt") : false;
+        await notePushSend({
+          task: "preflight",
+          planDate: shanghaiDate(Date.now()),
+          startedAt: pushStartedAt,
+          sent,
+          hasToken,
+          category: "开市自检结果",
+        });
         console.log(sent ? "自检已推送微信" : "自检推送未发出");
       } catch (e) {
-        console.log(`自检推送失败: ${e instanceof Error ? e.message : String(e)}`);
+        pushError = e instanceof Error ? e.message : String(e);
+        console.log(`自检推送失败: ${pushError}`);
+        await notePushDelivery({
+          task: "preflight",
+          planDate: shanghaiDate(Date.now()),
+          startedAt: pushStartedAt,
+          result: "failed",
+          reason: pushError ?? "开市自检推送异常",
+        });
       }
       await mkdir(join("data", "signals"), { recursive: true });
       await writeFile(

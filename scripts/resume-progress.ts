@@ -169,8 +169,19 @@ async function main() {
     console.log(`【预览】${title}\n${lines.join("\n")}`);
     return;
   }
-  const { sendPushPlus } = await import("@/lib/market/push");
-  const sent = await sendPushPlus(title, lines.join("\n"), "txt");
+  const { readPushToken, sendPushPlus } = await import("@/lib/market/push");
+  const { notePushSend } = await import("@/lib/market/push-delivery");
+  const pushStartedAt = new Date().toISOString();
+  const hasToken = Boolean(await readPushToken());
+  const sent = hasToken ? await sendPushPlus(title, lines.join("\n"), "txt") : false;
+  await notePushSend({
+    task: "system-alert",
+    planDate: today,
+    startedAt: pushStartedAt,
+    sent,
+    hasToken,
+    category: "D-RESUME 进度推送",
+  });
   console.log(sent ? `[resume-progress] 已推送` : "[resume-progress] 推送未发出");
 }
 

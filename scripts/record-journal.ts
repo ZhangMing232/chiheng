@@ -67,7 +67,14 @@ import { loadAvoidIndex } from "../src/lib/market/lhb-avoid-index.server.ts";
 import { loadRelay } from "../src/lib/market/sectors.ts";
 import { formatClock, isTradingDay, sessionPhase, dayBarReady, shanghaiMinutes } from "../src/lib/market/session.ts";
 import { intradayFill } from "../src/lib/market/intraday-fill.ts";
-import { sendPushPlus } from "../src/lib/market/push.ts";
+import { readPushToken, sendPushPlus } from "../src/lib/market/push.ts";
+import {
+  channelFromDigest,
+  notePushDelivery,
+  notePushSend,
+  notePushSkip,
+  type PushDeliveryTask,
+} from "../src/lib/market/push-delivery.ts";
 import { readAIPrefs } from "../src/lib/market/ai-prefs.ts";
 import { readAILog } from "../src/lib/market/ai-log.ts";
 import { readFactorRuns } from "../src/lib/market/factor-runs-file.ts";
@@ -291,15 +298,72 @@ async function appendNav(userId: string, point: NavPoint) {
  * 所以：一律 await、返回是否真发出、绝不因为推送异常把记账带崩。
  */
 const pendingPushes: Promise<boolean>[] = [];
-function pushBestEffort(title: string, content: string, template: "txt" | "markdown" = "txt"): Promise<boolean> {
-  const p = sendPushPlus(title, content, template)
-    .then((sent) => {
-      if (!sent) console.error(`${time} 推送未发出（未配置或接口失败）：${title}`);
-      return sent;
-    })
-    .catch((e) => {
-      console.error(`${time} 推送异常（不影响记账）：${title}`, e);
-      return false;
+type DeliveryHint = { task: PushDeliveryTask; failureReason: string; successReason?: string };
+function pushBestEffort(
+  title: string,
+  content: string,
+  template: "txt" | "markdown" = "txt",
+  delivery?: DeliveryHint,
+): Promise<boolean> {
+  const startedAt = new Date().toISOString();
+  // 非六类的「赤轨…」提醒也进账本，统一归为系统提醒；有明确分类的调用优先。
+  const effectiveDelivery: DeliveryHint | undefined = delivery ?? (
+    title.startsWith("赤轨")
+      ? { task: "system-alert", failureReason: `${title}推送失败`, successReason: title }
+      : undefined
+  );
+  const category = effectiveDelivery?.successReason ?? effectiveDelivery?.failureReason ?? "系统提醒";
+  const noteFailed = async (reason: string | null) => {
+    if (!effectiveDelivery) return;
+    await notePushDelivery({
+      task: effectiveDelivery.task,
+      planDate: time.slice(0, 10),
+      startedAt,
+      result: "failed",
+      channel: "wechat",
+      reason: reason ?? effectiveDelivery.failureReason,
+    });
+  };
+  const p = readPushToken()
+    .catch(() => null)
+    .then(async (token) => {
+      const hasToken = Boolean(token);
+      if (!hasToken) {
+        console.error(`${time} 推送未发出（未配置 token）：${title}`);
+        if (effectiveDelivery) {
+          await notePushSend({
+            task: effectiveDelivery.task,
+            planDate: time.slice(0, 10),
+            startedAt,
+            sent: false,
+            hasToken: false,
+            category,
+            failureReason: effectiveDelivery.failureReason,
+          });
+        }
+        return false;
+      }
+      try {
+        const sent = await sendPushPlus(title, content, template);
+        if (!sent) console.error(`${time} 推送未发出（接口失败）：${title}`);
+        // 发送函数返回 true 才算送达；账本写在 await 链里，短命进程不会截断。
+        if (effectiveDelivery) {
+          await notePushSend({
+            task: effectiveDelivery.task,
+            planDate: time.slice(0, 10),
+            startedAt,
+            sent,
+            hasToken: true,
+            category,
+            failureReason: effectiveDelivery.failureReason,
+          });
+        }
+        return sent;
+      } catch (e) {
+        console.error(`${time} 推送异常（不影响记账）：${title}`, e);
+        await noteFailed(effectiveDelivery?.failureReason ?? "推送异常（原因未知）");
+        return false;
+      }
     });
   pendingPushes.push(p);
   return p;
@@ -418,7 +482,11 @@ async function pushNewOpens(userId: string, days: Day[]): Promise<void> {
       } catch {
         /* 预算读不到就按旧文案推送，绝不因此漏推 */
       }
-      const ok = await pushBestEffort(title, body, "markdown");
+      const ok = await pushBestEffort(title, body, "markdown", {
+        task: "open-event",
+        failureReason: "开仓事件发送函数返回失败或异常",
+        successReason: "开仓事件",
+      });
       if (ok) for (const p of pending) sent.add(p.key);
     }
     if (fresh || seeded.size > 0 || pending.some((p) => sent.has(p.key))) await writePushStamp(stampPath, sent, fresh);
@@ -464,7 +532,11 @@ async function pushNewExits(userId: string, days: Day[]): Promise<void> {
       const msg = pending.length === 1
         ? formatExit(pending[0]!, nameOf)
         : formatExitsBatch(pending, nameOf);
-      const ok = await pushBestEffort(msg.title, msg.body);
+      const ok = await pushBestEffort(msg.title, msg.body, "txt", {
+        task: "exit-event",
+        failureReason: "卖出事件发送函数返回失败或异常",
+        successReason: "卖出事件",
+      });
       if (ok) for (const p of pending) sent.add(p.key);
     }
     if (fresh || seeded.size > 0 || pending.some((p) => sent.has(p.key))) await writePushStamp(stampPath, sent, fresh);
@@ -1603,6 +1675,12 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
         ]
           .filter((line): line is string => line != null)
           .join("\n"),
+        "txt",
+        {
+          task: "daily-digest",
+          failureReason: "日终流水推送失败",
+          successReason: "日终流水推送（区别于复盘日报分发）",
+        },
       );
       // 真发出去才写 stamp；没配通道或发送失败都保持「未推」，下分钟重试（和日报口径一致）。
       if (sent) await writeFile(stampPath, JSON.stringify({ date: phase.date }));
@@ -1939,21 +2017,48 @@ if (phase.sealed && phase.date && isTradingDay(phase.date)) {
         ...day,
         trades: day.trades.filter((trade) => !trade.strategyId),
       }));
+      const digestStartedAt = new Date().toISOString();
       const result = await sendDailyDigest({ date, days: digestDays });
       if (result.sent) {
         await mkdir(join(process.cwd(), "data"), { recursive: true });
         await writeFile(digestStamp, String(Date.now()));
         console.log(`${time} 每日复盘日报已发（${date}）通道：${result.channels.join("+")}`);
         await noteDelivery("sent", result.channels);
+        await notePushDelivery({
+          task: "daily-digest",
+          planDate: date,
+          startedAt: digestStartedAt,
+          result: "sent",
+          channel: channelFromDigest(result.channels),
+          reason: "复盘日报分发",
+        });
       } else if (result.status === "failed") {
         // 配了却发不出去要显眼——每分钟一条直到发出去或人来看
         console.error(`${time} 每日复盘日报发送失败（不影响记账，下分钟重试）: ${result.reason ?? ""}`);
         await noteDelivery("failed", [], result.reason);
+        await notePushDelivery({
+          task: "daily-digest",
+          planDate: date,
+          startedAt: digestStartedAt,
+          result: "failed",
+          channel: "none",
+          reason: result.reason ?? "日报发送函数返回失败（原因未知）",
+        });
+      } else {
+        // status === "none" 是没配通道的常态：静默，也不写状态（保持「还没发过」）。
+        // 账本里记一条跳过，和「已送达」明确分开；同日同原因只留一条。
+        await notePushSkip({ task: "daily-digest", planDate: date, reason: "未配置微信/邮件通道，跳过" });
       }
-      // status === "none" 是没配通道的常态：静默，也不写状态（保持「还没发过」）
     }
   } catch (error) {
     console.error(`${time} 每日复盘日报失败（不影响记账）:`, error);
+    await notePushDelivery({
+      task: "daily-digest",
+      planDate: phase.date ?? null,
+      result: "failed",
+      channel: "none",
+      reason: error instanceof Error ? error.message : String(error),
+    });
   }
 }
 
