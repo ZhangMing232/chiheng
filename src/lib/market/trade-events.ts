@@ -11,6 +11,8 @@
  * 只要账本写了 exit，就是一个卖出事件——不再各路径各写一段推送。
  */
 
+import { isFollowAccountTrade } from "./follow-plan.ts";
+
 /** 账本一笔的最小形状（与 record-journal 的 Trade 兼容）。 */
 export type EventTrade = {
   id: string;
@@ -78,7 +80,7 @@ export function collectPendingOpens(
   const pending: PendingOpen[] = [];
   for (const d of days) {
     for (const t of d.trades) {
-      if (t.exit != null) continue; // 还在持仓 = 开仓事件
+      if (t.exit != null || !isFollowAccountTrade(t)) continue; // 仅正式跟单账户的未结仓报开仓
       const key = keyOf(d.date, t);
       if (sent.has(key) || sent.has(legacyKeyOf(d.date, t.id)) || seeded.has(key)) continue;
       pending.push({ day: d.date, trade: t, key });
@@ -115,7 +117,7 @@ export function collectPendingExits(
   const pending: PendingExit[] = [];
   for (const d of days) {
     for (const t of d.trades) {
-      if (t.exit == null) continue; // 未平仓不是卖出事件
+      if (t.exit == null || !isFollowAccountTrade(t)) continue; // 仅正式跟单账户的已结仓报卖出
       const key = keyOf(d.date, t);
       if (sent.has(key) || sent.has(legacyKeyOf(d.date, t.id)) || seeded.has(key)) continue;
       pending.push({ day: d.date, trade: t, key });

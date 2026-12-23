@@ -9,14 +9,19 @@
  * 输出分类计数和文案。数据都带出处，不编。
  */
 
+import { validateBuySignals } from "./a-share-rules.ts";
+import { legOf } from "../../../scripts/lib/signal-legs.ts";
+
 export type ReviewedSignal = {
   code: string;
   name: string;
   verdict?: string;
   auctionPrice?: number | null;
   buyPrice?: number;
-  leg?: string;
+  leg?: "short" | "long";
   strategy?: string;
+  id?: string;
+  price?: number;
 };
 
 export type GateBlockLite = {
@@ -61,11 +66,22 @@ export function classifyOpenStatus(
   // 只认 verdict=ok 的挂单候选（verdict 来自 9:26 竞价审核）。
   const ok = reviewed.filter((s) => s.verdict === "ok");
 
-  // 已持仓挡：候选里 code 在账本未结持仓里的，不重复开仓。
-  const heldBlocked = ok.filter((s) => held.has(sixOf(s.code))).length;
+  // 对齐 push-buys：只保留中长线、合法限价、过 A 股规则闸的候选。
+  const actionable = ok
+    .filter((s) => !held.has(sixOf(s.code)) && legOf(s) === "long")
+    .filter((s) => s.auctionPrice != null && s.auctionPrice > 0)
+    .map((s) => ({ ...s, id: s.id || s.code, price: s.auctionPrice! }));
+  const { valid } = validateBuySignals(
+    actionable,
+    new Date(`${tradingDate}T09:26:00+08:00`),
+    (s) => (typeof s.buyPrice === "number" ? s.buyPrice : null),
+    { skipTimeCheck: true },
+  );
 
-  // 已剔除已持仓后，剩下的才是今日挂单。
-  const actionable = ok.filter((s) => !held.has(sixOf(s.code)));
+  // 已持仓挡：按跟单腿候选与 held 交集计数。
+  const heldBlocked = ok.filter((s) => legOf(s) === "long" && held.has(sixOf(s.code))).length;
+  const validIds = new Set(valid.map((s) => sixOf(s.code)));
+  const executable = actionable.filter((s) => validIds.has(sixOf(s.code)));
 
   // 触价成交：盘中若已有成交（不在本函数输入里），由调用方从账本传入 filledCount。
   // 这里先看 auctionPrice —— 若审核名单带 auctionPrice 且已经成交，由调用方覆盖；
@@ -86,9 +102,9 @@ export function classifyOpenStatus(
   }
 
   return {
-    orders: actionable.length,
+    orders: executable.length,
     filled: 0, // 调用方按当日账本成交回填
-    waiting: actionable.length, // 调用方回填 filled 后重算 waiting = orders - filled
+    waiting: executable.length, // 调用方回填 filled 后重算 waiting = orders - filled
     heldBlocked,
     gateBlocked: blockedIds.size,
     gateDetails: gateDetails.slice(0, 3), // 文案只列前三，避免刷屏

@@ -150,9 +150,12 @@ type Day = {
 
 type Book = StoredBook<Day>;
 
-const pulsePath = join(process.cwd(), "data", "recorder.json");
-const alertPath = join(process.cwd(), "data", "sell-alerts.json");
-const navPath = join(process.cwd(), "data", "nav-history.json");
+const dataRoot = process.env.CHIHENG_DATA_DIR ?? join(process.cwd(), "data");
+const dataPath = (...parts: string[]) => join(dataRoot, ...parts);
+
+const pulsePath = dataPath("recorder.json");
+const alertPath = dataPath("sell-alerts.json");
+const navPath = dataPath("nav-history.json");
 const backupDir = join(homedir(), "chiheng-backup");
 
 /**
@@ -178,7 +181,7 @@ async function runForesightCatchup(userId: string, days: Day[], bookDate: string
   if (!bookDate) return { days, changed: false };
   try {
     const { readFile, readdir } = await import("node:fs/promises");
-    const fdir = join(process.cwd(), "data", "history", "forecast");
+    const fdir = dataPath("history", "forecast");
     const files = (await readdir(fdir).catch(() => [] as string[]))
       .filter((f) => /^\d{4}-\d{2}-\d{2}\.json$/.test(f))
       .sort()
@@ -283,7 +286,7 @@ async function appendNav(userId: string, point: NavPoint) {
   all[userId] = [...mine.filter((item) => item.date !== point.date), point]
     .sort((a, b) => a.date.localeCompare(b.date))
     .slice(-500);
-  await mkdir(join(process.cwd(), "data"), { recursive: true });
+  await mkdir(dataRoot, { recursive: true });
   await writeFile(navPath, JSON.stringify(all));
 }
 
@@ -567,12 +570,12 @@ async function readAlerts(): Promise<Set<string>> {
 }
 
 async function writeAlerts(sells: Set<string>) {
-  await mkdir(join(process.cwd(), "data"), { recursive: true });
+  await mkdir(dataRoot, { recursive: true });
   await writeFile(alertPath, JSON.stringify({ sells: [...sells] }));
 }
 
 async function mark(ok: boolean) {
-  await mkdir(join(process.cwd(), "data"), { recursive: true });
+  await mkdir(dataRoot, { recursive: true });
   await writeFile(pulsePath, JSON.stringify({ at: Date.now(), ok }));
 }
 
@@ -661,7 +664,7 @@ if (phase.date) {
     let dresExempt = new Set<string>();
     let dresSince: string | null = null;
     try {
-      const allowRaw = JSON.parse(await readFile(join(process.cwd(), "data", "experiment-allowlist.json"), "utf8")) as { variants?: unknown; at?: string };
+      const allowRaw = JSON.parse(await readFile(dataPath("experiment-allowlist.json"), "utf8")) as { variants?: unknown; at?: string };
       if (Array.isArray(allowRaw.variants)) dresExempt = new Set(allowRaw.variants.filter((v): v is string => typeof v === "string"));
       dresSince = allowRaw.at ?? null;
     } catch { /* 无文件=无豁免 */ }
@@ -878,7 +881,7 @@ if (phase.date && isTradingDay(phase.date) && phase.matching) {
   // 出不了新票。这种降级不打断记账（结算照跑），但主人不在电脑前时只看到
   // 「今天没开仓」会误判成市场问题，所以每个交易日最多推一条微信说清原因。
   if (universe.source === "sina" && phase.date) {
-    const stampPath = join(process.cwd(), "data", ".source-degrade-push.json");
+    const stampPath = dataPath(".source-degrade-push.json");
     let notified = "";
     try {
       notified = (JSON.parse(await readFile(stampPath, "utf8")) as { date?: string }).date ?? "";
@@ -1587,7 +1590,7 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
     // stamp 去重：快照一天一份就够（收盘后账本基本定型）。没 stamp 的话记账进程
     // 每分钟重读 reviewed.json + 重写 10KB 文件，一天 240 次纯浪费（2026-11-14 全仓过一遍发现）。
     try {
-      const recStamp = join(process.cwd(), "data", `.reconcile-snap-${phase.date}.stamp`);
+      const recStamp = dataPath(`.reconcile-snap-${phase.date}.stamp`);
       let reconciled = false;
       try {
         await access(recStamp);
@@ -1601,7 +1604,7 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
       const { writeReconcileSnapshot } = await import("../src/lib/market/reconcile-snapshot.ts");
       let signals: Parameters<typeof writeReconcileSnapshot>[0]["signals"] = null;
       try {
-        const raw = JSON.parse(await readFile(join(process.cwd(), "data", "signals", "reviewed.json"), "utf8")) as {
+        const raw = JSON.parse(await readFile(dataPath("signals", "reviewed.json"), "utf8")) as {
           date?: string;
           signals?: { code: string; name: string; leg?: "long" | "short"; verdict?: "ok" | "warn" | "skip"; order?: { price?: number }; fill?: { status?: "filled" | "missed" | "pending" } }[];
         };
@@ -1859,7 +1862,7 @@ if (phase.sealed && phase.date && isTradingDay(phase.date)) {
 // 「先于下面 auto-verdict」的顺序，异步起进程就得处理竞态。
 if (phase.sealed && phase.date && isTradingDay(phase.date)) {
   try {
-    const stampDir = join(process.cwd(), "data", "backtest");
+    const stampDir = dataPath("backtest");
     const capStamp = join(stampDir, `.caps-${phase.date}.stamp`);
     try {
       await access(capStamp);
@@ -1997,7 +2000,7 @@ if (phase.sealed && phase.date && isTradingDay(phase.date)) {
 if (phase.sealed && phase.date && isTradingDay(phase.date)) {
   try {
     // 文件名沿用 .daily-mail-*.stamp：语义变了但历史 stamp 得继续认，否则会重复发。
-    const digestStamp = join(process.cwd(), "data", `.daily-mail-${phase.date}.stamp`);
+    const digestStamp = dataPath(`.daily-mail-${phase.date}.stamp`);
     try {
       await access(digestStamp);
     } catch {
@@ -2020,7 +2023,7 @@ if (phase.sealed && phase.date && isTradingDay(phase.date)) {
       const digestStartedAt = new Date().toISOString();
       const result = await sendDailyDigest({ date, days: digestDays });
       if (result.sent) {
-        await mkdir(join(process.cwd(), "data"), { recursive: true });
+        await mkdir(dataRoot, { recursive: true });
         await writeFile(digestStamp, String(Date.now()));
         console.log(`${time} 每日复盘日报已发（${date}）通道：${result.channels.join("+")}`);
         await noteDelivery("sent", result.channels);
@@ -2080,7 +2083,7 @@ if (phase.sealed && phase.date && isTradingDay(phase.date)) {
 // 只读账本 + 只写回验报告，不改任何规则——回滚仍需人拍板。
 if (phase.sealed && phase.date && isTradingDay(phase.date)) {
   try {
-    const stamp = join(process.cwd(), "data", `rule-effect-${phase.date}.stamp`);
+    const stamp = dataPath(`rule-effect-${phase.date}.stamp`);
     let done = false;
     try {
       await access(stamp);

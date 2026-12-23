@@ -23,7 +23,9 @@ import {
   type GateBlockLite,
 } from "../src/lib/market/open-status.ts";
 
-const FORCE = process.argv.includes("--force");
+const DATA_ROOT = process.env.CHIHENG_DATA_DIR ?? join(process.cwd(), "data");
+
+
 
 type Stamp = { sent?: boolean; tradingDate?: string; at?: string; attempts?: number };
 type NoOpenBookDay = {
@@ -39,7 +41,7 @@ type NoOpenBookDay = {
 };
 
 function stampPath(userId: string): string {
-  return join("data", `no-open-push-${userId}.json`);
+  return join(DATA_ROOT, `no-open-push-${userId}.json`);
 }
 
 async function readStamp(userId: string): Promise<Stamp> {
@@ -74,7 +76,7 @@ async function main(): Promise<void> {
   // 数据三路：reviewed.json（今日挂单）、账本未结持仓（已持仓挡）、gate-blocks（被闸）。
   let reviewed: { date?: string; signals?: ReviewedSignal[] };
   try {
-    reviewed = JSON.parse(await readFile("data/signals/reviewed.json", "utf8"));
+    reviewed = JSON.parse(await readFile(join(DATA_ROOT, "signals", "reviewed.json"), "utf8"));
   } catch {
     console.log("[push-no-open] reviewed.json 读不到，跳过");
     await notePushDelivery({ task: "market-scan", planDate: day, result: "unknown", reason: "审核名单读不到，未走到发送" });
@@ -99,7 +101,7 @@ async function main(): Promise<void> {
   const held = heldFollowCodes(book.days ?? []);
   let gates: GateBlockLite[] = [];
   try {
-    const rows = (await readFile("data/gate-blocks.jsonl", "utf8")).split("\n").filter(Boolean);
+    const rows = (await readFile(join(DATA_ROOT, "gate-blocks.jsonl"), "utf8")).split("\n").filter(Boolean);
     gates = rows.flatMap((line) => {
       try {
         return [JSON.parse(line) as GateBlockLite];

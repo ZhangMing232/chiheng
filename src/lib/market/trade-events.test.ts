@@ -171,7 +171,17 @@ test("2026-12-16：开仓文案带跟单标记 + 变体中文名；老调用（�
   assert.match(batch.body, /\[重点跟/);
 });
 
-test("一事一报：同一笔若同时在开仓与卖出 pending 里，不会出现两条同事件微信（开仓只认 exit==null）", () => {
+test("研究仓和前瞻仓不进入正式跟单开平仓推送", () => {
+  const d: EventDay[] = [{ date: "2026-12-14", trades: [
+    T({ id: "follow", name: "正式跟单", entry: 10, exit: null }),
+    T({ id: "foresight", name: "前瞻", entry: 10, exit: null, variant: "foresight" }),
+    T({ id: "research", name: "研究", entry: 10, exit: 11, strategyId: "challenger-x" }),
+  ] }];
+  assert.deepEqual(collectPendingOpens(d, new Set(), "2026-12-14", false).pending.map((x) => x.trade.id), ["follow"]);
+  assert.deepEqual(collectPendingExits(d, new Set(), "2026-12-14", false).pending.map((x) => x.trade.id), []);
+});
+
+test("一事一报：已卖仓不再出现在开仓事件", () => {
   const d: EventDay[] = [{ date: "2026-12-14", trades: [T({ id: "x", name: "当天买当天卖（T+1 不应发生）", entry: 10, exit: 11, exitDate: "2026-12-14" })] }];
   const opens = collectPendingOpens(d, new Set(), "2026-12-14", false);
   const exits = collectPendingExits(d, new Set(), "2026-12-14", false);

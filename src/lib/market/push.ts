@@ -11,12 +11,14 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
+const dataDir = () => process.env.CHIHENG_DATA_DIR ?? join(process.cwd(), "data");
+
 export type PushConfig = { token: string | null; baseUrl: string | null };
 
 /** 读 PushPlus 配置；token/baseUrl 没配返回 null。导出给调用方用——它们想区分「推了」和「没 token 静默跳过」。 */
 export async function readPushConfig(): Promise<PushConfig> {
   try {
-    const parsed = JSON.parse(await readFile(join(process.cwd(), "data", "push-config.json"), "utf8"));
+    const parsed = JSON.parse(await readFile(join(dataDir(), "push-config.json"), "utf8"));
     const token = typeof parsed.token === "string" && parsed.token.trim() ? parsed.token.trim() : null;
     const baseUrl = typeof parsed.baseUrl === "string" && parsed.baseUrl.trim() ? parsed.baseUrl.trim().replace(/\/$/, "") : null;
     return { token, baseUrl };
