@@ -21,8 +21,9 @@
 
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { Frame } from "@/components/screener/nav";
+import { StockName } from "@/components/screener/stock-name";
 import { SectionTabs, WATCH_TABS } from "@/components/section-tabs";
 import { Panel, Tag } from "@/components/terminal";
 import { StateBlock } from "@/components/state-block";
@@ -39,11 +40,19 @@ import { usePageVisible, useVisibleInterval } from "@/lib/ui/use-visible-interva
 import { shanghaiDate } from "@/lib/market/session";
 
 export const Route = createFileRoute("/watch/")({
+  validateSearch: (search: Record<string, unknown>): { date?: string } => {
+    const date = typeof search.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(search.date) ? search.date : "";
+    return date ? { date } : {};
+  },
   loader: async () => {
     const [snap, reasons, days] = await Promise.all([
       getMarketSnapshot().catch(() => ({ snapshot: null, why: "快照读不到" })),
       getLimitUpReasons().catch(() => ({ date: "", reasons: {} as Record<string, LimitUpReason>, sectors: {} })),
-      getWatchDays().catch(() => ({ archived: [] as string[], candidates: [] as string[] })),
+      getWatchDays().catch(() => ({
+        archived: [] as string[],
+        candidates: [] as string[],
+        why: "日期清单读取失败，请刷新重试",
+      })),
     ]);
     return { snap, reasons, days, serverToday: shanghaiDate() };
   },
@@ -73,8 +82,10 @@ type Reasons = { date: string; reasons: Record<string, LimitUpReason>; sectors: 
 
 function WatchTodayPage() {
   const { snap, reasons, days, serverToday } = Route.useLoaderData();
-  // "" = 今天实时；其余 = 回看某个历史交易日的收盘归档
-  const [date, setDate] = useState("");
+  const search = useSearch({ from: "/watch/" });
+  const navigate = useNavigate({ from: "/watch/" });
+  // URL 可分享/书签；空日期 = 今天实时，其余 = 历史收盘归档。
+  const date = search.date ?? "";
   const [pick, setPick] = useState<{ card: Card; x: number; y: number } | null>(null);
   const [backfill, setBackfill] = useState<WatchDay | null>(null);
   const [backfillError, setBackfillError] = useState<string | null>(null);
@@ -93,6 +104,13 @@ function WatchTodayPage() {
   const [backfilling, setBackfilling] = useState(false);
   const [now, setNow] = useState<number | null>(null);
   const visible = usePageVisible();
+
+  const chooseDate = (nextDate: string) => {
+    setBackfill(null);
+    setBackfillError(null);
+    setPick(null);
+    void navigate({ search: nextDate ? { date: nextDate } : {} });
+  };
 
   // 当前时刻只能在挂载后取（SSR 里读 Date.now() 会造成 #418 水合不一致）。
   useEffect(() => setNow(Date.now()), []);
@@ -173,6 +191,7 @@ function WatchTodayPage() {
 
   const up = snapshot ? fixedOrder(snapshot.limitUp) : [];
   const broken = snapshot ? fixedOrder(snapshot.broken) : [];
+  const down = snapshot ? [...snapshot.limitDown] : [];
   const captured = snapshot ? new Date(snapshot.capturedAt) : null;
   // capturedAt 是 epoch 毫秒，按 UTC 解析。这里统一加 8h 用 toISOString 取北京时间，
   // 不能用 toTimeString()——它读运行时本地时区，node 服务端(UTC)和浏览器(北京)会差 8 小时，
@@ -222,21 +241,26 @@ function WatchTodayPage() {
         <select
           id="watch-date"
           value={date}
-          onChange={(e) => {
-            setDate(e.target.value);
-            setBackfill(null);
-            setBackfillError(null);
-            setPick(null);
-          }}
+          onChange={(e) => chooseDate(e.target.value)}
           className="rounded border border-line bg-surface-2 px-2 py-1 text-xs text-fg"
         >
           <option value="">今天（实时）</option>
+          {date && !daysQ.data.candidates.includes(date) ? (
+            <option value={date}>{date}{daysQ.data.archived.includes(date) ? "（已归档）" : "（未归档·可补拉）"}</option>
+          ) : null}
           {daysQ.data.candidates.map((d) => (
             <option key={d} value={d}>
               {d}{daysQ.data.archived.includes(d) ? "（已归档）" : "（未归档·可补拉）"}
             </option>
           ))}
         </select>
+        <span className="text-muted">
+          这里只列市场涨停 / 题材梯队，不是策略审核或账户成交；
+          <Link to="/today" className="text-brand hover:underline">去今日行动看策略与成交 →</Link>
+        </span>
+        {daysQ.data.why ? (
+          <span role="alert" className="w-full text-warn">{daysQ.data.why}；下面日期可能不全，刷新后再判断。</span>
+        ) : null}
         {isToday ? (
           <span className="text-muted">
             盘中每 3 分钟采一次三池，页面每 30 秒自动刷新（页面切到后台就停）。
@@ -245,7 +269,7 @@ function WatchTodayPage() {
         ) : (
           <span className="text-muted">
             回看的是<b className="text-fg">那天收盘后落的归档</b>，不会再变。
-            <button type="button" onClick={() => { setDate(""); setBackfill(null); }} className="ml-2 text-brand hover:underline">
+            <button type="button" onClick={() => chooseDate("")} className="ml-2 text-brand hover:underline">
               回到今天实时 →
             </button>
           </span>
@@ -286,7 +310,7 @@ function WatchTodayPage() {
         </Panel>
       ) : (
         <div className="px-noise flex flex-col gap-3">
-          <Panel
+        <Panel
             title="封板梯队"
             note={
               <span className="flex items-center gap-2">
@@ -357,7 +381,7 @@ function WatchTodayPage() {
                   </div>
                 </div>
               ))}
-              {tiers.length === 0 ? <div className="px-2 py-6 text-sm text-muted">这份快照里三池都是空的。</div> : null}
+              {tiers.length === 0 ? <div className="px-2 py-6 text-sm text-muted">本次快照没有封住涨停或炸板的标的，跌停池见下方。</div> : null}
             </div>
             <div className="border-t border-line px-3 py-2 text-[12px] leading-relaxed text-muted">
               红实框=封住，灰虚框=炸板。点格子看涨停原因（带出处）。上面那个数是<b className="text-fg">封单金额</b>；
@@ -369,6 +393,36 @@ function WatchTodayPage() {
               {reasonsQ.data && !reasonsQ.data.date && !isToday ? " 这天没采到涨停原因原文，气泡里会如实写。" : ""}
             </div>
           </Panel>
+          {snapshot ? (
+            <details className="rounded border border-line bg-surface">
+              <summary className="cursor-pointer select-none px-3.5 py-2 text-sm font-medium hover:bg-surface-2">
+                跌停池 · {down.length} 只
+                <span className="ml-2 text-xs font-normal text-muted">{down.length ? "跌停价挂单规模，展开查看" : "本次快照未发现跌停标的"}</span>
+              </summary>
+              {down.length > 0 ? (
+                <>
+                  <div className="overflow-x-auto border-t border-line">
+                    <table className="data-table w-full min-w-[560px]">
+                      <caption className="sr-only">跌停池：名称、代码、现价、涨跌幅、封板资金、行业</caption>
+                      <thead><tr className="border-b border-line">
+                        <th className="text-left">标的</th><th>现价</th><th>涨跌幅</th><th>跌停封单</th><th className="text-left">行业</th>
+                      </tr></thead>
+                      <tbody>{down.map((row) => (
+                        <tr key={row.id} className="border-b border-line/60">
+                          <td className="text-left"><StockName id={row.id} name={row.name} source={null} className="text-fg" /><span className="px-code ml-1">{row.code}</span></td>
+                          <td className="num text-right">{row.price}</td>
+                          <td className="num text-right text-down">{row.pct.toFixed(2)}%</td>
+                          <td className="num text-right">{row.sealFund == null ? "—" : yi(row.sealFund)}</td>
+                          <td className="text-left text-muted">{row.industry ?? "—"}</td>
+                        </tr>
+                      ))}</tbody>
+                    </table>
+                  </div>
+                  <p className="px-3.5 py-2 text-xs text-muted">数据与上方梯队来自同一份三池快照，日期和采集时间相同；封单金额是跌停价上的挂单。</p>
+                </>
+              ) : null}
+            </details>
+          ) : null}
         </div>
       )}
 
@@ -378,7 +432,7 @@ function WatchTodayPage() {
       {/* 手机端固定结论条：封住/炸板一屏看完，不用往上滚 */}
       <div className="px-mobile-bar sm:hidden">
         <div className="px-num text-[12px] text-muted">
-          封住 <b className="text-up">{up.length}</b> · 炸板 <b className="text-fg">{broken.length}</b>
+          封住 <b className="text-up">{up.length}</b> · 炸板 <b className="text-fg">{broken.length}</b> · 跌停 <b className="text-down">{down.length}</b>
           {isToday ? <span className="ml-2 text-brand">{snapshot?.sealed ? "收盘定格" : "盘中未定"}</span> : null}
         </div>
         <div className="px-num text-[12px] text-brand">看梯队 ▾</div>

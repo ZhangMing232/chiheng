@@ -4,9 +4,20 @@
  * 用户诉求：「告诉我哪些能跟、哪些不能，股票名字代码、买入价、卖出价、
  * 大概多久、止损价、是哪个策略选出来的」——一条记录全说清，不再东拼西凑。
  *
- * 一行格式（紧凑，微信里不折成乱麻）：
- *   🟢 [重点跟] 生益科技 600183
- *      └ 策略 中期反转·持12天 · 买63.03 卖79.83(+18%) 止损58.59 · 持12天
+ * 格式（Markdown 段落确保 PushPlus / 微信里每项真的分行）：
+ *   🟢 历史跟单评价：重点跟（已平仓战绩）
+ *
+ *   标的：生益科技（600183）
+ *
+ *   策略：中期反转·持12天
+ *
+ *   买入价：63.03
+ *
+ *   卖出目标：79.83（+27%）
+ *
+ *   止损价：58.59
+ *
+ *   计划持有：12 天
  *
  * 设计纪律：
  *   - 纯函数、零 IO，跟单标记由调用方算好传进来（follow-advice）。
@@ -54,24 +65,28 @@ function sellPct(buy: number | null, sell: number | null): string {
   return `(${p >= 0 ? "+" : ""}${p.toFixed(0)}%)`;
 }
 
-/** 跟单标记的方括号，如 [重点跟]。 */
-export function tagBracket(tag: FollowTag): string {
-  return `[${tag.text}]`;
+/** 每项用空行隔开，PushPlus 的 Markdown 才会把字段渲染成独立段落。 */
+function tradeLineParts(t: TradeLine): string[] {
+  const c = FOLLOW_COLOR[t.tag.tone];
+  const pct = sellPct(t.buy, t.sell);
+  return [
+    `${c.emoji} 历史跟单评价：${t.tag.text}`,
+    `标的：${t.name}（${t.code}）`,
+    `   策略：${t.strategy}`,
+    `   买入价：${px(t.buy)}`,
+    `   卖出目标：${px(t.sell)}${pct}`,
+    `   止损价：${px(t.stop)}`,
+    ...(t.holdDays != null ? [`   计划持有：${t.holdDays} 天`] : []),
+  ];
 }
 
-/**
- * 统一的一行格式（两行）：第一行 = 能不能跟 + 名字代码；第二行 = 策略 + 价格/时间。
- */
 export function renderTradeLine(t: TradeLine): string {
-  const pct = sellPct(t.buy, t.sell);
-  const prices = `买${px(t.buy)} 卖${px(t.sell)}${pct} 止损${px(t.stop)}`;
-  const hold = t.holdDays != null ? ` · 持${t.holdDays}天` : "";
-  return `🟢 ${tagBracket(t.tag)} ${t.name} ${t.code}\n   └ ${t.strategy} · ${prices}${hold}`;
+  return tradeLineParts(t).join("\n\n");
 }
 
 /** 批量：每条之间空一行，微信里清楚。 */
 export function renderTradeLines(items: TradeLine[]): string {
-  return items.map(renderTradeLine).join("\n");
+  return items.map(renderTradeLine).join("\n\n");
 }
 
 /**
@@ -80,13 +95,7 @@ export function renderTradeLines(items: TradeLine[]): string {
  */
 export function renderTradeLineMd(t: TradeLine): string {
   const c = FOLLOW_COLOR[t.tag.tone];
-  const pct = sellPct(t.buy, t.sell);
-  const prices = `买${px(t.buy)} 卖${px(t.sell)}${pct} 止损${px(t.stop)}`;
-  const hold = t.holdDays != null ? ` · 持${t.holdDays}天` : "";
-  return [
-    `<font color="${c.color}">${c.emoji} ${tagBracket(t.tag)} ${t.name} ${t.code}</font>`,
-    `<font color="${c.color}"> └ ${t.strategy} · ${prices}${hold}</font>`,
-  ].join("\n");
+  return tradeLineParts(t).map((line) => `<font color="${c.color}">${line}</font>`).join("\n\n");
 }
 
 /** markdown 批量：条目间空行。 */

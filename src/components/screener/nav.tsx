@@ -44,13 +44,16 @@ import { isPaidPlan, planLabel } from "@/lib/auth/plan";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { snapshotAge } from "@/lib/market/format";
 import { usePageVisible } from "@/lib/ui/use-visible-interval";
-import { recorderStatusOf } from "@/lib/market/recorder-status";
+import { recorderStatusDisplay, recorderStatusOf } from "@/lib/market/recorder-status";
 
 /** 顶栏账号入口：已登录显示邮箱（或名字）+ 付费档位徽章，点进 /membership 看档位与定价；
  *  未登录显示「登录」。会话解析中渲染空，不闪。 */
 function AccountChip() {
   const { user, isPending } = useCurrentUserState();
-  if (isPending) return null;
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  // 会话缓存可能早于水合完成；首帧统一占位，挂载后显示实际身份。
+  if (!mounted || isPending) return <span className="inline-block h-8 w-16 shrink-0" aria-label="正在读取账号" />;
   if (!user) {
     return (
       <Link
@@ -181,7 +184,7 @@ function navHit(path: string) {
     const item = group.items.find((entry) => entry.to === path);
     if (item) return { group: group.label, ...item };
   }
-  // 子页面（/strategies/positions、/review/signals 这类）归到所属的一级入口，
+  // 子页面（/strategies/positions、/review/events 这类）归到所属的一级入口，
   // 顶栏页面名和侧栏激活组才不会丢。「/」是所有路径的前缀，不能参与前缀匹配。
   for (const group of SIDEBAR) {
     const item = group.items.find((entry) => entry.to !== "/" && path.startsWith(entry.to + "/"));
@@ -352,16 +355,25 @@ function useSysStatus() {
     queryKey: ["sys-status"],
     queryFn: async () => {
       const [rec, uni, queue, log, gates] = await Promise.all([
-        getRecorder(),
-        getUniverse({ data: { refresh: false } }).catch(() => null),
-        getFactorQueue().catch(() => null),
-        getAILog().catch(() => null),
-        getStrategyGates().catch(() => null),
+        getRecorder().then((value) => ({ value, available: true })).catch(() => ({ value: null, available: false })),
+        getUniverse({ data: { refresh: false } }).then((value) => ({ value, available: true })).catch(() => ({ value: null, available: false })),
+        getFactorQueue().then((value) => ({ value, available: true })).catch(() => ({ value: null, available: false })),
+        getAILog().then((value) => ({ value, available: true })).catch(() => ({ value: null, available: false })),
+        getStrategyGates().then((value) => ({ value, available: true })).catch(() => ({ value: null, available: false })),
       ]);
       // 当前时刻随查询结果一起序列化：SSR 与 hydration 拿到同一个值，
       // 底部状态条那些秒级文本（「行情延迟 Ns」「上次记账 N 秒前」）才不会对不上
       // 触发 #418；每 60s refetch 时这个时刻自然刷新。
-      return { rec, uni, queue, log, gates, serverNow: Date.now() };
+      return {
+        rec: rec.value,
+        recAvailable: rec.available,
+        uni: uni.value,
+        uniAvailable: uni.available,
+        queue: queue.value,
+        log: log.value,
+        gates: gates.value,
+        serverNow: Date.now(),
+      };
     },
     refetchInterval: visible ? 60_000 : false,
   });
@@ -370,12 +382,13 @@ function useSysStatus() {
   const uni = data?.uni ?? null;
   const at = rec?.at ?? null;
   const ok = rec?.ok ?? false;
+  const recorderStatus = recorderStatusOf(rec, serverNow);
+  const readState = !data ? "loading" : data.recAvailable ? "ready" : "error";
   // snapshotAge 要的是「多久之前」（时长），不是时间戳——传 at 本身会算出
   // 「1970 年距今 49 万小时」这种鬼数（2026-11-06 实测踩到）。
-  const beat = at != null ? snapshotAge(serverNow - at) : "还没跑";
-  const recorderStatus = recorderStatusOf(rec, serverNow);
-  const online = recorderStatus === "normal";
-  const dotClass = online ? "bg-down" : ok ? "bg-warn" : "bg-up";
+  const beat = at != null ? snapshotAge(serverNow - at) : recorderStatusDisplay(recorderStatus, readState);
+  const online = readState === "ready" && recorderStatus === "normal";
+  const dotClass = readState !== "ready" || recorderStatus === "stale" || recorderStatus === "missing" ? "bg-warn" : online ? "bg-down" : "bg-up";
   const asOf = uni?.asOf ?? null;
   const delaySec = asOf != null ? Math.max(0, Math.round((serverNow - asOf) / 1000)) : null;
   const entries = data?.queue?.entries ?? [];
@@ -388,7 +401,21 @@ function useSysStatus() {
   const gateValues = Object.values(data?.gates?.gates ?? {});
   const gatesOff = gateValues.filter((g) => g.state === "disabled").length;
   const gatesParole = gateValues.filter((g) => g.state === "paroled").length;
-  return { online, ok, beat, dotClass, delaySec, pending, entries, todayRounds, allEntries, gatesOff, gatesParole };
+  return {
+    online,
+    beat,
+    recorderStatusText: recorderStatusDisplay(recorderStatus, readState),
+    recorderReadFailed: readState === "error",
+    universeReadFailed: Boolean(data && !data.uniAvailable),
+    dotClass,
+    delaySec,
+    pending,
+    entries,
+    todayRounds,
+    allEntries,
+    gatesOff,
+    gatesParole,
+  };
 }
 
 /** 状态点的辉光（效果图签名）：运行中绿光、异常红光、降级琥珀光。 */
@@ -426,11 +453,11 @@ function StatusBar() {
           系统状态
         </span>
         <span className="shrink-0">
-          数据接口: <span className={s.delaySec != null && s.delaySec < 120 ? "text-down" : "text-warn"}>{s.delaySec != null && s.delaySec < 120 ? "正常" : "延迟"}</span>
+          数据接口: <span className={s.universeReadFailed ? "text-warn" : s.delaySec != null && s.delaySec < 120 ? "text-down" : "text-warn"}>{s.universeReadFailed ? "读取失败" : s.delaySec != null ? s.delaySec < 120 ? "正常" : "延迟" : "读取中"}</span>
         </span>
-        <span className="shrink-0 tabular-nums">行情延迟: {s.delaySec != null ? `${s.delaySec}s` : "—"}</span>
+        <span className="shrink-0 tabular-nums">行情延迟: {s.universeReadFailed ? "读取失败" : s.delaySec != null ? `${s.delaySec}s` : "读取中"}</span>
         <span className="shrink-0">
-          策略引擎: <span className={s.online ? "text-down" : "text-warn"}>{s.online ? "正常" : s.ok ? "心跳超时" : "离线"}</span>
+          策略引擎: <span className={s.online ? "text-down" : "text-warn"}>{s.recorderReadFailed ? "读取失败" : s.recorderStatusText}</span>
         </span>
         <span className="shrink-0">
           风控闸门: <span className={s.gatesOff === 0 ? "text-down" : "text-warn"}>{s.gatesOff === 0 ? "已就绪" : `${s.gatesOff} 套停用${s.gatesParole > 0 ? ` · ${s.gatesParole} 套假释` : ""}`}</span>
@@ -439,7 +466,7 @@ function StatusBar() {
             避免「系统状态 + 延迟」两处重复出现。
             中等屏宽（md~xl）放不下 8 项，先只留上面五个运行状态；宽屏(xl+)再露这三格，
             不然会挤成横向滚动条、后半截根本看不见。 */}
-        <span className="hidden shrink-0 tabular-nums xl:inline">上次记账: {s.beat}</span>
+        <span className="hidden shrink-0 tabular-nums xl:inline">上次记账: {s.recorderReadFailed ? "读取失败" : s.beat}</span>
         <span className="hidden shrink-0 tabular-nums xl:inline">因子待验: {s.entries.length ? `${s.pending} 只` : "—"}</span>
         <span className="hidden shrink-0 tabular-nums xl:inline">AI 今日: {s.allEntries.length ? `${s.todayRounds} 轮` : "—"}</span>
         <Link
@@ -480,8 +507,8 @@ type SiteCommand = { label: string; keywords: string; to: string; search?: Recor
 // 侧栏是正式页面名的单一来源；只把不在侧栏的深页作为补充，避免搜索列表留着旧名字。
 const COMMAND_EXTRAS: SiteCommand[] = [
   { label: "每日复盘", keywords: "review 复盘", to: "/review" },
-  { label: "涨跌分布", keywords: "大盘 广度 breadth", to: "/review/breadth" },
-  { label: "情绪信号", keywords: "涨停 信号", to: "/review/signals" },
+  { label: "涨跌分布（每日复盘）", keywords: "大盘 广度 breadth 涨跌幅", to: "/review" },
+  { label: "市场三池（盯盘）", keywords: "涨停 跌停 炸板 梯队", to: "/watch" },
   { label: "公司事件", keywords: "日历 业绩", to: "/review/events" },
   { label: "题材复盘", keywords: "主题 复盘", to: "/review/theme" },
   { label: "自媒体", keywords: "studio 海报", to: "/studio" },

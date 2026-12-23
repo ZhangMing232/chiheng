@@ -74,6 +74,26 @@ function Review() {
   const tones = { good: 0, bad: 0, flat: 0 };
   for (const item of news) tones[item.tone] += 1;
   const headlines = news.slice(0, 8);
+  const buckets = breadth.buckets;
+  const bucketRows = buckets
+    ? ([
+        { label: "涨停", value: buckets.upLimit, tone: "bg-up" },
+        { label: ">+7%", value: buckets.gt7, tone: "bg-up/80" },
+        { label: "+5~7%", value: buckets.p5_7, tone: "bg-up/60" },
+        { label: "+3~5%", value: buckets.p3_5, tone: "bg-up/45" },
+        { label: "0~+3%", value: buckets.p0_3, tone: "bg-up/30" },
+        { label: "平盘", value: buckets.flat, tone: "bg-muted/40" },
+        { label: "0~-3%", value: buckets.n0_3, tone: "bg-down/30" },
+        { label: "-3~-5%", value: buckets.n3_5, tone: "bg-down/45" },
+        { label: "-5~-7%", value: buckets.n5_7, tone: "bg-down/60" },
+        { label: "<-7%", value: buckets.lt7, tone: "bg-down/80" },
+        { label: "跌停", value: buckets.downLimit, tone: "bg-down" },
+      ] as const)
+    : [];
+  const bucketMax = Math.max(1, ...bucketRows.map((row) => row.value));
+  const upPct = known > 0 ? (up / known) * 100 : 0;
+  const downPct = known > 0 ? (down / known) * 100 : 0;
+  const flatPct = Math.max(0, 100 - upPct - downPct);
 
   // 账本：最新一天的建仓 + 所有未平仓的今日表现。拿不到就空态带原因。
   // 2026-12-18 修（要求2）：复盘是真实跟单账户的复盘，排除基因组纸面单（strategyId）
@@ -212,14 +232,46 @@ function Review() {
           <Stat label="涨停" value={String(limitUp)} className="bg-surface text-up" hint="贴到板块涨跌停幅" />
           <Stat label="跌停" value={String(limitDown)} className="bg-surface text-down" />
         </Panel>
-        {known > 0 ? (
-          <div className="flex h-2 overflow-hidden rounded bg-surface-2" aria-label="涨跌分布条">
-            <span className="bg-up" style={{ width: `${(up / known) * 100}%` }} />
-            <span className="bg-line" style={{ width: `${(flat / known) * 100}%` }} />
-            <span className="bg-down" style={{ width: `${(down / known) * 100}%` }} />
-          </div>
-        ) : null}
-
+        <div id="market-breadth" className="scroll-mt-20">
+          <CollapsibleSection
+            storageKey="ch-collapse-review-breadth"
+            defaultOpen={false}
+            openWhenHash="market-breadth"
+            headerClassName="bg-surface"
+            header={
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                <h2 className="text-sm font-medium">涨跌幅分布</h2>
+                <span className="text-xs text-muted">{buckets ? "涨跌停单列，其余按涨跌幅分档 · 点开查看" : "分布暂不可用"}</span>
+              </div>
+            }
+          >
+            {!buckets ? (
+              <StateBlock kind="error" title="涨跌分布暂不可用" hint="全市场快照没有可用分桶，稍后刷新复盘页。" />
+            ) : (
+              <div className="px-3.5 py-3">
+                <div className="flex h-2.5 overflow-hidden rounded" role="img" aria-label={`上涨 ${upPct.toFixed(1)}%，平盘 ${flatPct.toFixed(1)}%，下跌 ${downPct.toFixed(1)}%`}>
+                  <span className="bg-up" style={{ width: `${upPct}%` }} />
+                  <span className="bg-muted/30" style={{ width: `${flatPct}%` }} />
+                  <span className="bg-down" style={{ width: `${downPct}%` }} />
+                </div>
+                <div className="mt-1 flex justify-between text-xs tabular-nums">
+                  <span className="text-up">上涨 {up} · {upPct.toFixed(1)}%</span>
+                  <span className="text-muted">平盘 {flat}</span>
+                  <span className="text-down">下跌 {down} · {downPct.toFixed(1)}%</span>
+                </div>
+                <div className="mt-4 grid grid-cols-11 items-end gap-1 sm:gap-1.5">
+                  {bucketRows.map((row) => (
+                    <div key={row.label} className="flex min-w-0 flex-col items-center gap-1">
+                      <span className="text-[10px] tabular-nums text-muted sm:text-[12px]">{row.value}</span>
+                      <span className={`w-full rounded-t ${row.tone}`} style={{ height: `${Math.max((row.value / bucketMax) * 96, row.value > 0 ? 4 : 2)}px` }} />
+                      <span className="text-center text-[9px] leading-tight text-muted sm:text-[11px]">{row.label}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </CollapsibleSection>
+        </div>
         {/* 2026-11-11 晚去重：这里原本还有「指数」和「资金」两个 Panel，
             指数四格和首页/资金流向页是同一份行情、资金六格是 /flow 概览
             「大盘资金」的缩小版——同一批数在一页里摆三遍（HeroStat 的

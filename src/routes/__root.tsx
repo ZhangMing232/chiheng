@@ -6,7 +6,7 @@
  * 进页面之前会先套上你上次选的明暗，避免闪一下。这里不拉行情，也不记账。
  */
 
-import { createRootRoute, HeadContent, Outlet, Scripts } from "@tanstack/react-router";
+import { createRootRoute, HeadContent, Link, Outlet, Scripts } from "@tanstack/react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AuthProvider } from "@/lib/auth/provider";
 import { PreviewHostBridge } from "@/components/preview-host-bridge";
@@ -22,6 +22,13 @@ const queryClient = new QueryClient({
 
 /** 根路由：写好网页标题和样式，再把当前页面放进登录和数据缓存里。 */
 export const Route = createRootRoute({
+  notFoundComponent: () => (
+    <main className="mx-auto flex min-h-screen max-w-xl flex-col justify-center gap-4 p-6">
+      <h1 className="text-xl font-semibold text-fg">这个页面不存在</h1>
+      <p className="text-sm text-muted">地址可能有误，或入口已经调整。可回到今日行动继续查看。</p>
+      <Link to="/today" className="text-brand underline">回到今日行动 →</Link>
+    </main>
+  ),
   head: () => ({
     meta: [
       { charSet: "utf-8" },

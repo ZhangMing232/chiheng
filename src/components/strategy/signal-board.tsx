@@ -197,7 +197,7 @@ export function SignalFollowBoard({ data }: { data: SignalBoardData }) {
             <span className="tabular-nums text-fg">{reviewed.length} 条</span>
             {date ? <span className="text-muted">· {date}</span> : null}
             <span className="text-muted">（低估值 / 绝望底仓 / 题材补涨，逐只含买价·状态·账本）</span>
-            <Link to="/today" className="ml-auto text-brand hover:underline">去 /today 买入矩阵看 →</Link>
+            <Link to="/today" hash="signal-list" className="ml-auto text-brand hover:underline">去 /today 买入矩阵看 →</Link>
           </div>
           <details className="text-xs text-muted">
             <summary className="cursor-pointer select-none">

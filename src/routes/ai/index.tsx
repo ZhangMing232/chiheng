@@ -442,9 +442,16 @@ function AIOverviewPage() {
       <Section
         id="ai-timeline"
         title="统一时间线（一本账）"
-        hint="例行四层 + 手动派活 + 定时任务按时间混排；徽章区分来源。花费两条口径（例行按 usage 回填、派活自带），实打实不加总虚数。"
+        hint={masterOn
+          ? "例行四层 + 手动派活 + 定时任务按时间混排；徽章区分来源。花费两条口径（例行按 usage 回填、派活自带），实打实不加总虚数。"
+          : "当前总开关已停用：以下是历史运行记录，不代表正在运行。"}
       >
         <div className="px-3.5 py-3">
+          {!masterOn ? (
+            <p role="status" className="mb-2 rounded border border-warn/50 bg-warn-soft px-3 py-2 text-[12px] leading-relaxed text-warn">
+              当前已停用：例行 / 派活 / 定时 / 工单执行 / 对话全部停。下面的记录只是历史，不会继续执行。
+            </p>
+          ) : null}
           {timeline.length === 0 ? (
             <StateBlock kind="empty" title="还没有活动记录" hint="例行会在交易日 15:03 自动跑；想立刻看到它干活，去「岗位」页派个只读小任务。" />
           ) : (
@@ -464,8 +471,8 @@ function AIOverviewPage() {
                   <tr key={`${t.at}-${i}`} className="border-b border-line last:border-b-0">
                     <td data-l="时间" className="whitespace-nowrap px-2.5 py-1.5 text-[12px] text-muted">{formatShanghaiDateTime(t.at)}</td>
                     <td data-l="来源" className="px-2.5 py-1.5"><Tag tone={sourceTone(t.source)}>{sourceLabel(t.source)}</Tag></td>
-                    <td data-l="状态" className={`px-2.5 py-1.5 text-[12px] ${t.status === "ok" ? "text-up" : t.status === "running" ? "text-brand-text" : "text-down"}`}>
-                      {t.status === "ok" ? "完成" : t.status === "running" ? "进行中" : t.status === "budget-killed" ? "超预算" : "失败"}
+                    <td data-l="状态" className={`px-2.5 py-1.5 text-[12px] ${t.status === "ok" ? "text-up" : t.status === "running" && masterOn ? "text-brand-text" : t.status === "running" ? "text-warn" : "text-down"}`}>
+                      {t.status === "ok" ? "完成" : t.status === "running" ? (masterOn ? "进行中" : "已中断（总开关停用）") : t.status === "budget-killed" ? "超预算" : "失败"}
                     </td>
                     <td data-l="花费" className="px-2.5 py-1.5 font-mono text-[12px] text-fg">{t.costCny != null ? `¥${t.costCny.toFixed(2)}` : "—"}</td>
                     <td data-l="内容" className="max-w-[30ch] px-2.5 py-1.5 text-[12px] text-fg" title={t.title}>{t.title}</td>

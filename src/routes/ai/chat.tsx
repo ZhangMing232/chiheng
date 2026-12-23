@@ -12,7 +12,7 @@
  * - /butler 保留重定向（书签不断）；历史按用户存档，两处读同一份。
  */
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { Frame } from "@/components/screener/nav";
 import { GlowPanel, MiniBars } from "@/components/ai-kit";
@@ -45,13 +45,19 @@ const SUGGESTIONS = [
 
 export const Route = createFileRoute("/ai/chat")({
   loader: async () => {
-    const [journal, gates, indices, recorder, chal, history, masterRes] = await Promise.all([
+    const [journal, gates, indices, recorder, chal, historyResult, masterRes] = await Promise.all([
       getServerJournal().catch(() => ({ days: [], personal: false, why: null })),
       getStrategyGates().catch(() => ({ gates: {} as Record<string, { state: string; reason: string; since: string }> })),
       getIndices().catch(() => [] as IndexQuote[]),
       getRecorder().catch(() => ({ at: null as number | null, ok: true })),
       getChallengers().catch(() => ({ list: [] as { id: string; status: string; name?: string }[], champions: {} })),
-      getButlerHistory().catch(() => [] as { role: "user" | "butler"; text: string; at: string }[]),
+      getButlerHistory().then(
+        (history) => ({ history, error: null as string | null }),
+        (error: unknown) => ({
+          history: [] as { role: "user" | "butler"; text: string; at: string }[],
+          error: error instanceof Error ? error.message : "请刷新重试",
+        }),
+      ),
       getAgentJobs().catch(() => ({ allowed: false as const, master: { enabled: false, at: "", reason: "read-failed" as const }, jobs: [], budget: null })),
     ]);
     // 总开关：off = 对话档也停。读不到/未知一律按关算（fail-closed），不靠「非主人」绕过。
@@ -82,7 +88,8 @@ export const Route = createFileRoute("/ai/chat")({
       gates: gates.gates,
       indices,
       recorder,
-      history,
+      history: historyResult.history,
+      historyError: historyResult.error,
       // 页脚「上次记账 X 分钟前」依赖当前时刻：随 loader 数据序列化，SSR 与
       // hydration 拿到同一个值，不会因时刻差触发 #418。
       serverNow,
@@ -106,6 +113,10 @@ function ChatPage() {
   const inputRef = useRef<HTMLInputElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages, busy]);
+
   async function send(q?: string) {
     const text = (q ?? input).trim();
     if (!text || busy) return;
@@ -121,7 +132,6 @@ function ChatPage() {
       setMessages((m) => [...m, { role: "butler", text: `（调用失败：${e instanceof Error ? e.message : String(e)}）` }]);
     } finally {
       setBusy(false);
-      requestAnimationFrame(() => bottomRef.current?.scrollIntoView({ behavior: "smooth" }));
     }
   }
 
@@ -172,12 +182,18 @@ function ChatPage() {
         <button
           type="button"
           onClick={() => void clearAll()}
-          disabled={busy || clearBusy}
+          disabled={busy || clearBusy || Boolean(d.historyError)}
+          title={d.historyError ? "历史读取失败，刷新后再清空，避免误清未显示的记录" : undefined}
           className="rounded-lg border border-line px-2.5 py-1 text-[12px] text-muted transition hover:border-ai-line hover:text-ai disabled:opacity-40"
         >
           {clearBusy ? "清空中…" : "清空对话"}
         </button>
       </div>
+      {d.historyError ? (
+        <p className="mt-2 rounded border border-warn/50 bg-warn-soft px-3 py-2 text-[12px] text-warn" role="alert">
+          对话历史读取失败：{d.historyError}。当前内容可能不完整；仍可继续提问，但清空功能暂不可用，请刷新后重试。
+        </p>
+      ) : null}
       {historyMessage ? <p className="mt-2 text-[12px] text-muted" role="status" aria-live="polite">{historyMessage}</p> : null}
 
       <div className="mt-3 grid items-start gap-3 xl:grid-cols-[1fr_300px]">
@@ -217,6 +233,7 @@ function ChatPage() {
               {messages.map((m, i) => (
                 <div key={i} className={m.role === "user" ? "text-right" : "text-left"}>
                   <div
+                    role={m.role === "butler" && /^(（出错：|（调用失败：)/.test(m.text) ? "alert" : undefined}
                     className={
                       "inline-block max-w-[85%] whitespace-pre-wrap rounded-lg px-3 py-2 text-left text-[13px] leading-relaxed " +
                       (m.role === "user" ? "border border-ai-line bg-ai-soft text-fg" : "border border-line text-fg")
@@ -226,7 +243,7 @@ function ChatPage() {
                   </div>
                 </div>
               ))}
-              {busy ? <div className="text-left text-[12px] text-muted">小机正在读状态、思考…</div> : null}
+              {busy ? <div className="text-left text-[12px] text-muted" role="status" aria-live="polite">小机正在读状态、思考…</div> : null}
               <div ref={bottomRef} />
             </div>
             <div className="border-t border-line px-4 py-2.5">
@@ -237,7 +254,7 @@ function ChatPage() {
                   onChange={(e) => setInput(e.target.value)}
                   aria-label="给小机发送消息"
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey) {
+                    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                       e.preventDefault();
                       void send();
                     }

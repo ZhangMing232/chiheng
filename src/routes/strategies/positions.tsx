@@ -110,7 +110,7 @@ export const Route = createFileRoute("/strategies/positions")({
       reconcile: reconcileDay({
         date: ("date" in sigR ? sigR.date : "") || shanghaiDate(),
         signals: sigR.signals.map((s): ReconcileSignal => ({
-          code: s.code, name: s.name, leg: s.leg,
+          code: s.code, name: s.name, leg: s.leg, strategy: s.strategy,
           orderPrice: s.order?.price ?? null,
           fillStatus: s.fill?.status,
           verdict: s.verdict,
@@ -671,10 +671,11 @@ function TodayReconcilePanel({
     if (signal.orderPrice == null) return "不追高 · 放弃";
     return "未见账本成交";
   };
-  const Line = ({ id, name, code, tail, tone }: { id: string; name: string; code: string; tail: string; tone: string }) => (
+  const Line = ({ id, name, code, strategy, tail, tone }: { id: string; name: string; code: string; strategy?: string; tail: string; tone: string }) => (
     <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 border-b border-dashed border-line py-1.5 last:border-0 text-[13px]">
       <StockName id={id} name={name} source="positions" className="text-fg" />
       <span className="px-num text-[12px] text-muted">{code}</span>
+      {strategy ? <span className="text-[11px] text-muted">{strategy}</span> : null}
       <span className={"px-num ml-auto text-[12px] " + tone}>{tail}</span>
     </div>
   );
@@ -682,37 +683,41 @@ function TodayReconcilePanel({
     <Panel title={`今日对照 · ${r.date || "日期未知"}`} note="只看对得上对不上，不改任何买卖">
       <div className="px-3 py-2">
         <div className="px-num text-[13px] text-fg">{reconcileSummary(r)}</div>
+        <div className="mt-1 text-[12px] text-muted">
+          交易日 {r.date || "未知"} · 信号源为 09:26 竞价审核（reviewed.json） · 账本源为 getServerJournal ·
+          按六位代码对齐；「未匹配当日成交」不代表当前无持仓。账户执行检查在「今日行动」，本页只核对真实成交与持仓。
+        </div>
         {r.missing ? <div className="mt-1 text-[12px] text-warn">{r.missing}</div> : null}
         <div className="mt-2 grid gap-3 sm:grid-cols-3">
           <div>
             <div className="px-num mb-1 text-[12px] tracking-widest text-brand">两边都有 · {r.matched.length}</div>
             {r.matched.length === 0 ? <div className="text-[12px] text-muted">今天没有重合的票</div> : null}
             {r.signalRows.filter((x) => x.bookTrade != null).map((x) => (
-              <Line key={x.signal.code} id={x.signal.code} name={x.signal.name} code={sixDigitCode(x.signal.code)} tail={`账本 ${x.bookTrade!.entry.toFixed(2)}`} tone="text-brand" />
+              <Line key={x.signal.code} id={x.signal.code} name={x.signal.name} code={sixDigitCode(x.signal.code)} strategy={x.signal.strategy} tail={`账本 ${x.bookTrade!.entry.toFixed(2)}`} tone="text-brand" />
             ))}
           </div>
           <div>
-            <div className="px-num mb-1 text-[12px] tracking-widest text-muted">信号与账本未匹配 · {r.signalOnly.length}</div>
+            <div className="px-num mb-1 text-[12px] tracking-widest text-muted">审核信号未匹配当日成交 · {r.signalOnly.length}</div>
             {r.signalOnly.length === 0 ? <div className="text-[12px] text-muted">无</div> : null}
             {r.signalOnly.slice(0, 5).map((s) => (
-              <Line key={s.code} id={s.code} name={s.name} code={sixDigitCode(s.code)} tail={signalOutcome(s)} tone="text-muted" />
+              <Line key={s.code} id={s.code} name={s.name} code={sixDigitCode(s.code)} strategy={s.strategy} tail={signalOutcome(s)} tone="text-muted" />
             ))}
             {r.signalOnly.length > 5 ? (
               <details className="mt-1 text-[12px] text-muted">
                 <summary className="cursor-pointer">展开其余 {r.signalOnly.length - 5} 只</summary>
                 <div className="mt-1">
                   {r.signalOnly.slice(5).map((s) => (
-                    <Line key={s.code} id={s.code} name={s.name} code={sixDigitCode(s.code)} tail={signalOutcome(s)} tone="text-muted" />
+                    <Line key={s.code} id={s.code} name={s.name} code={sixDigitCode(s.code)} strategy={s.strategy} tail={signalOutcome(s)} tone="text-muted" />
                   ))}
                 </div>
               </details>
             ) : null}
           </div>
           <div>
-            <div className="px-num mb-1 text-[12px] tracking-widest text-warn">账本买了 · /today 没提 · {r.bookOnly.length}</div>
+            <div className="px-num mb-1 text-[12px] tracking-widest text-warn">账本独有成交 · {r.bookOnly.length} 笔</div>
             {r.bookOnly.length === 0 ? <div className="text-[12px] text-muted">无</div> : null}
             {r.bookOnly.slice(0, 5).map((t, i) => (
-              <Line key={t.code + i} id={t.code} name={t.name} code={sixDigitCode(t.code)} tail={`${BOOK_ONLY_LABEL[reasons[i]]} · ${t.entry.toFixed(2)}`} tone={reasonTone[reasons[i]]} />
+              <Line key={t.code + i} id={t.code} name={t.name} code={sixDigitCode(t.code)} strategy={t.variant ?? t.style} tail={`${BOOK_ONLY_LABEL[reasons[i]]} · ${t.entry.toFixed(2)}`} tone={reasonTone[reasons[i]]} />
             ))}
             {r.bookOnly.length > 5 ? (
               <details className="mt-1 text-[12px] text-muted">
@@ -720,7 +725,7 @@ function TodayReconcilePanel({
                 <div className="mt-1">
                   {r.bookOnly.slice(5).map((t, i) => {
                     const reasonIndex = i + 5;
-                    return <Line key={t.code + reasonIndex} id={t.code} name={t.name} code={sixDigitCode(t.code)} tail={`${BOOK_ONLY_LABEL[reasons[reasonIndex]]} · ${t.entry.toFixed(2)}`} tone={reasonTone[reasons[reasonIndex]]} />;
+                    return <Line key={t.code + reasonIndex} id={t.code} name={t.name} code={sixDigitCode(t.code)} strategy={t.variant ?? t.style} tail={`${BOOK_ONLY_LABEL[reasons[reasonIndex]]} · ${t.entry.toFixed(2)}`} tone={reasonTone[reasons[reasonIndex]]} />;
                   })}
                 </div>
               </details>
@@ -735,11 +740,12 @@ function TodayReconcilePanel({
           variant="footnote"
           className="mt-3"
           link={
-            <Link to="/today" className={scopeNoteLinkClass}>去 /today 看名单 →</Link>
+            <Link to="/today" hash="signal-list" className={scopeNoteLinkClass}>去 /today 看名单 →</Link>
           }
         >
           「账本」是记账进程当时记下的真实成交；/today 页面上的「成交」是按当日日 K
-          <b className="text-fg">事后重算的理论成交</b>，两者口径不同，不互相冒充。本页数字来自账本。
+          <b className="text-fg">事后重算的理论成交</b>，两者口径不同，不互相冒充。本页数字来自账本；
+          候选数、审核通过数和账户执行条件通过数不合并成一个「可跟」总数。
         </ScopeNote>
       </div>
     </Panel>

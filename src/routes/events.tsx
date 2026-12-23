@@ -116,14 +116,14 @@ export function EventsPanel({
   if (!data) {
     return (
       <Panel title="业绩预告" note="没拉到">
-        <StateBlock kind="empty" title="东财没返回" hint="接口没响应，刷新重试。" />
+        <StateBlock kind="error" title="东财没返回" hint="接口没响应，刷新重试。" />
       </Panel>
     );
   }
   if (data.why) {
     return (
       <Panel title="业绩预告" note="拉取失败">
-        <StateBlock kind="empty" title="没拉到业绩预告" hint={data.why} />
+        <StateBlock kind="error" title="没拉到业绩预告" hint={data.why} />
       </Panel>
     );
   }
@@ -247,7 +247,7 @@ function HolderTradesPanel({ data }: { data: HolderTradesPayload | null }) {
     return (
       <Panel title="股东增减持" note={data?.why ? "拉取失败" : "没拉到"}>
         <StateBlock
-          kind="empty"
+          kind="error"
           title="没拉到股东增减持"
           hint={data?.why ?? "接口没响应，刷新重试。"}
         />
@@ -335,7 +335,7 @@ function SurveysPanel({ data }: { data: SurveysPayload | null }) {
   if (!data || data.why) {
     return (
       <Panel title="机构调研" note={data?.why ? "拉取失败" : "没拉到"}>
-        <StateBlock kind="empty" title="没拉到机构调研" hint={data?.why ?? "接口没响应，刷新重试。"} />
+        <StateBlock kind="error" title="没拉到机构调研" hint={data?.why ?? "接口没响应，刷新重试。"} />
       </Panel>
     );
   }
@@ -412,7 +412,7 @@ function BuybacksPanel({ data }: { data: BuybacksPayload | null }) {
   if (!data || data.why) {
     return (
       <Panel title="股票回购" note={data?.why ? "拉取失败" : "没拉到"}>
-        <StateBlock kind="empty" title="没拉到股票回购" hint={data?.why ?? "接口没响应，刷新重试。"} />
+        <StateBlock kind="error" title="没拉到股票回购" hint={data?.why ?? "接口没响应，刷新重试。"} />
       </Panel>
     );
   }
@@ -506,7 +506,7 @@ function PledgesPanel({ data }: { data: PledgesPayload | null }) {
   if (!data || data.why) {
     return (
       <Panel title="股权质押" note={data?.why ? "拉取失败" : "没拉到"}>
-        <StateBlock kind="empty" title="没拉到股权质押" hint={data?.why ?? "接口没响应，刷新重试。" } />
+        <StateBlock kind="error" title="没拉到股权质押" hint={data?.why ?? "接口没响应，刷新重试。" } />
       </Panel>
     );
   }
@@ -585,7 +585,7 @@ function IposPanel({ data }: { data: IposPayload | null }) {
   if (!data || data.why) {
     return (
       <Panel title="新股申购" note={data?.why ? "拉取失败" : "没拉到"}>
-        <StateBlock kind="empty" title="没拉到新股日历" hint={data?.why ?? "接口没响应，刷新重试。"} />
+        <StateBlock kind="error" title="没拉到新股日历" hint={data?.why ?? "接口没响应，刷新重试。"} />
       </Panel>
     );
   }

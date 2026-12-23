@@ -21,6 +21,8 @@ export type ReconcileSignal = {
   name: string;
   /** long=中长线 / short=短线；旧文件没有这个字段就当未分腿。 */
   leg?: "long" | "short";
+  /** 展示用策略名；对齐仍按日期 + 六位代码，不拿名称当键。 */
+  strategy?: string;
   /** 竞价审核后报给用户的下单价；null = 不追高、放弃。 */
   orderPrice: number | null;
   /** 理论成交状态，仅用于标注口径，绝不当成账本成交。 */
@@ -132,7 +134,7 @@ export function reconcileDay(args: {
 
 /** 给页面用的一行汇总，数字都从结果里现算，不写死。 */
 export function reconcileSummary(r: ReconcileResult): string {
-  return `信号 ${r.signalRows.length} 只 · 账本成交 ${r.bookTradeCount} 笔 · 重合 ${r.matched.length} 只`;
+  return `审核信号 ${r.signalRows.length} 只 · 真实账本成交 ${r.bookTradeCount} 笔 · 按股票重合 ${r.matched.length} 只`;
 }
 
 /**

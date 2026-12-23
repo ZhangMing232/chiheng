@@ -21,3 +21,12 @@ export function recorderStatusLabel(status: RecorderStatus): string {
     case "missing": return "尚无记录";
   }
 }
+
+export function recorderStatusDisplay(
+  status: RecorderStatus,
+  readState: "loading" | "ready" | "error",
+): string {
+  if (readState === "loading") return "读取中";
+  if (readState === "error") return "读取失败";
+  return recorderStatusLabel(status);
+}

@@ -5,7 +5,8 @@
  * 用在：/ladder、/rotation 成分股、/hotmoney、/intel。
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Link } from "@tanstack/react-router";
 import { Tag } from "@/components/terminal";
 import { getStockDetail, type StockDetailPayload } from "@/lib/market/quotes.functions";
 
@@ -68,7 +69,18 @@ export function StockDetailBody({ detail, onClose }: { detail: StockDetailPayloa
         {detail.reason ? (
           <div className="border-t border-line pt-2 text-[12px] leading-relaxed text-muted">{detail.reason.slice(0, 200)}</div>
         ) : null}
-        <div className="mt-2 text-[12px] text-muted">封板/开板明细见连板天梯；数据仅供研究，不构成投资建议。</div>
+        <div className="mt-3 flex flex-wrap gap-3 border-t border-line pt-2 text-[12px]">
+          <Link
+            to="/symbol"
+            search={{ q: detail.id.replace(/^(sh|sz|bj)/, "") }}
+            onClick={onClose}
+            className="text-brand hover:underline"
+          >
+            打开完整个股页 →
+          </Link>
+          <Link to="/today" hash="signal-list" onClick={onClose} className="text-brand hover:underline">回今日行动 →</Link>
+        </div>
+        <div className="mt-2 text-[12px] text-muted">封板/开板明细见盯盘「今日梯队」；数据仅供研究，不构成投资建议。</div>
       </div>
     </div>
   );
@@ -95,42 +107,84 @@ export function useStockDetail() {
   const [loading, setLoading] = useState<string | null>(null);
   const [error, setError] = useState<{ name: string; message: string } | null>(null);
 
-  // 点外部空白/ESC 关闭由 StockDetailBody 的 onClick 处理
+  const requestId = useRef(0);
+  const opener = useRef<HTMLElement | null>(null);
+  const dialogHost = useRef<HTMLDivElement>(null);
+  const close = () => {
+    requestId.current += 1; // 关闭后到达的旧请求不得重新打开弹层。
+    setDetail(null);
+    setError(null);
+    setLoading(null);
+    opener.current?.focus();
+  };
+  useEffect(() => () => { requestId.current += 1; }, []);
+  const showing = Boolean(detail || error || loading);
+  useEffect(() => {
+    if (!showing) return;
+    const dialog = dialogHost.current?.querySelector<HTMLElement>('[role="dialog"]');
+    const items = () => Array.from(dialog?.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], [tabindex="0"]') ?? []);
+    items()[0]?.focus();
+    const onTab = (event: KeyboardEvent) => {
+      if (event.key !== "Tab") return;
+      const targets = items();
+      const first = targets[0], last = targets.at(-1);
+      if (!first || !last) return;
+      if (event.shiftKey && (document.activeElement === first || !dialog?.contains(document.activeElement))) {
+        event.preventDefault(); last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || !dialog?.contains(document.activeElement))) {
+        event.preventDefault(); first.focus();
+      }
+    };
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    document.addEventListener("keydown", onTab);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener("keydown", onTab);
+    };
+  }, [showing, detail, error, loading]);
+
+  // Esc 同时取消请求，避免晚到的响应重新打开弹窗。
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (e.key === "Escape") {
-        setDetail(null);
-        setError(null);
+        close();
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  });
 
   const openDetail = async (id: string, name?: string) => {
+    const current = ++requestId.current;
+    if (!dialogHost.current?.contains(document.activeElement)) opener.current = document.activeElement as HTMLElement;
     const label = name || id || "个股";
     setLoading(id || name || "");
     setDetail(null);
     setError(null);
     try {
-      setDetail(await getStockDetail({ data: { id, name: name ?? "" } }));
+      const result = await getStockDetail({ data: { id, name: name ?? "" } });
+      if (current === requestId.current) setDetail(result);
     } catch (err) {
-      setError({ name: label, message: err instanceof Error ? err.message : "个股详情暂时读不到" });
+      if (current === requestId.current) setError({ name: label, message: err instanceof Error ? err.message : "个股详情暂时读不到" });
     } finally {
-      setLoading(null);
+      if (current === requestId.current) setLoading(null);
     }
   };
 
-  const close = () => {
-    setDetail(null);
-    setError(null);
-  };
   const modal = detail
     ? <StockDetailBody detail={detail} onClose={close} />
     : error
       ? <StockDetailError name={error.name} message={error.message} onClose={close} />
-      : null;
-  return { openDetail, loading, modal };
+      : loading
+        ? <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={close}>
+            <div role="dialog" aria-modal="true" aria-label="正在读取个股详情" className="w-full max-w-sm rounded border border-line bg-surface p-4" onClick={(event) => event.stopPropagation()}>
+              <p role="status" className="text-sm text-muted">正在读取个股详情…</p>
+              <button type="button" onClick={close} className="mt-3 text-sm text-brand">取消</button>
+            </div>
+          </div>
+        : null;
+  return { openDetail, loading, modal: modal ? <div ref={dialogHost}>{modal}</div> : null };
 }
 
 // eslint-disable-next-line react-refresh/only-export-components -- 既有共享常量/函数导出，单独拆文件超出本次机械清理

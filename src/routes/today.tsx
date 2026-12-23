@@ -31,6 +31,7 @@ import { getFollowPlan } from "@/lib/market/follow-plan.functions";
 import type { FollowPlanOrder } from "@/lib/market/follow-plan";
 import { STYLES } from "@/lib/market/strategies";
 import { FollowPlanPanel } from "@/components/follow-plan-panel";
+import { executionConditionLabel, ledgerCountLabel, reviewedSignalCounts, todayActionPriorityText, todayExecutionFallbackReason, todaySignalEmptyState } from "@/lib/ui/signal-stage";
 
 
 export const Route = createFileRoute("/today")({
@@ -41,7 +42,7 @@ export const Route = createFileRoute("/today")({
     const [snap, themes, reviewed, reg, ladder3, forecast, journal, regime, perf, dailySignal, dcaPlan, followPlan] = await Promise.all([
       getMarketSnapshot().catch(() => ({ snapshot: null, why: "快照读不到" })),
       getThemeHeat().catch(() => ({ date: "", hot: [] as ThemeHeatItem[] })),
-      getSignalReviewed().catch(() => ({ date: "", ok: 0, warn: 0, skip: 0, signals: [] as SignalReviewed[] })),
+      getSignalReviewed().catch(() => ({ date: "", ok: 0, warn: 0, skip: 0, signals: [] as SignalReviewed[], issue: "竞价审核名单读取失败，暂不能确认今天是否有信号。" })),
       getRegulatoryRadar().catch(() => ({ date: "", rows: [] as RegulatoryRow[] })),
       getLadder3Day().catch(() => ({ dates: [] as string[], ladder: {} as Record<string, Record<string, LadderRow[]>>, promotion: {} })),
       getForecast().catch(() => ({ locked: [] as ForecastPeriod[], backtest: null })),
@@ -57,10 +58,13 @@ export const Route = createFileRoute("/today")({
     const journalDays: ReconcileDay[] | null = journal
       ? journal.days.map((d) => ({
           date: d.date,
-          trades: d.trades.map((t) => ({
-            code: t.code, name: t.name, entry: t.entry,
-            style: t.style, exit: t.exit,
-          })),
+          // 与 /strategies/positions 同一口径：策略实验 / 纸面单（strategyId）不算真实跟单成交。
+          trades: d.trades
+            .filter((t) => !(t as { strategyId?: string }).strategyId)
+            .map((t) => ({
+              code: t.code, name: t.name, entry: t.entry,
+              style: t.style, exit: t.exit,
+            })),
         }))
       : null;
     return {
@@ -128,12 +132,14 @@ function ZoneHeader({
   title,
   when,
   canAct,
+  statusLabel,
   warn,
 }: {
   no: string;
   title: string;
   when: string;
   canAct: boolean;
+  statusLabel?: string;
   warn: string;
 }) {
   return (
@@ -142,7 +148,7 @@ function ZoneHeader({
       <span className="text-[15px] font-bold tracking-tight">{title}</span>
       <span className="px-st wait">{when}</span>
       <span className={"px-num text-[12px] " + (canAct ? "text-up" : "text-muted")}>
-        {canAct ? "现在可以照着做" : "只作参考，现在不动手"}
+        {statusLabel ?? (canAct ? "现在可以照着做" : "只作参考，现在不动手")}
       </span>
       <span className="text-[12px] text-muted">{warn}</span>
     </div>
@@ -177,6 +183,9 @@ function DecisionPage() {
   const actionableBuys = (reviewed.signals ?? [])
     .filter((s) => s.verdict === "ok" && s.auctionPrice != null && s.auctionPrice > 0)
     .sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+  // 各数字分别对应候选、审核、价格齐备、执行、真实成交和日K理论触价，不能互相代替。
+  const reviewCounts = reviewedSignalCounts(reviewed.date, reviewed.signals);
+  const theoryTouchCount = reviewed.signals.filter((s) => s.fill?.status === "filled").length;
 
   // 环境→策略决策引擎（单一事实源）：温度计三态 + 情绪相位 + t≥2信号 → 当前打法。
   // 页面/推送/判决闸门都走 strategy-router，口径不再各写各的。
@@ -223,7 +232,7 @@ function DecisionPage() {
   // 只做展示对齐：signals 用竞价审核名单，账本用 getServerJournal 的精简字段，
   // 关联键是六位 code + 当天日期。理论成交(fill)刻意不传 —— 它不能冒充账本成交价。
   const daySignals: ReconcileSignal[] = reviewed.signals.map((s) => ({
-    code: s.code, name: s.name, leg: s.leg,
+    code: s.code, name: s.name, leg: s.leg, strategy: s.strategy,
     orderPrice: s.order?.price ?? null,
     fillStatus: s.fill?.status,
     verdict: s.verdict,
@@ -263,11 +272,14 @@ function DecisionPage() {
   type Row = {
     path: string; pathTone: string; strategy: string; name: string; code: string; id: string;
     price: string; priceNote: string; why: string;
+    executionReason?: string;
     approval: string; approvalTone: "ok" | "no" | "wait";
     status: string; statusTone: "ok" | "no" | "wait"; dead?: boolean; exit: string;
     /** 账本真实成交状态；只用账本 entry，绝不用理论成交 fillPrice。 */
     book: string; bookTone: "ok" | "muted" | "warn";
     plan?: FollowPlanOrder;
+    /** 真实账本里尚未平仓；不等同于当天有过一笔成交。 */
+    alreadyHeld?: boolean;
     /** 短线腿是观察名单：已淘汰策略不建仓，不计入「可买」。 */
     observeOnly?: boolean;
   };
@@ -327,8 +339,11 @@ function DecisionPage() {
         strategy: sig.strategy,
         name: sig.name, code: sig.code, id: sig.id,
         price: skip ? "不追高·放弃" : String(sig.order?.price ?? sig.buyPrice),
-        priceNote: skip ? "" : observeOnly ? "观察" : sig.fill?.status === "filled" ? "竞价价" : "可买",
-        why: sig.order?.basis ?? sig.order?.skipReason ?? sig.reason.slice(0, 28),
+        priceNote: skip ? "" : observeOnly ? "观察参考价" : sig.auctionPrice != null && sig.auctionPrice > 0 ? "竞价执行价" : "策略参考价",
+        why: sig.order?.skipReason ?? sig.order?.basis ?? sig.reason,
+        executionReason: sig.order?.skipReason ?? (sig.verdict === "ok" && !(sig.auctionPrice != null && sig.auctionPrice > 0)
+          ? "缺有效竞价成交价 · 当前显示的是策略参考价"
+          : undefined),
         approval: sig.verdict === "ok" ? "审核通过" : sig.verdict === "warn" ? "需留意" : "未通过",
         approvalTone: sig.verdict === "ok" ? "ok" : sig.verdict === "warn" ? "wait" : "no",
         // 日 K 推算与真实账本分列，不能用账本成交回写成理论状态。
@@ -354,6 +369,7 @@ function DecisionPage() {
         exit: sig.holdDays ? `第 ${sig.holdDays} 日` : "按纪律",
         ...bookCell(sig.code),
         plan: planByCode.get(sixDigitCode(sig.code)),
+        alreadyHeld: holdingByCode.has(sixDigitCode(sig.code)),
         observeOnly: observeOnly || undefined,
       });
     }
@@ -383,6 +399,20 @@ function DecisionPage() {
   }
   const matrixRows = splitMatrixRows(rows.filter((row) => row.path !== "账本补充"));
   const bookOnlyRows = rows.filter((row) => row.path === "账本补充");
+  const signalEmptyState = todaySignalEmptyState({
+    date: reviewed.date || null,
+    issue: reviewed.issue,
+    candidateCount: reviewed.signals.length,
+    actionableCount: matrixRows.actionable.length,
+    observingCount: matrixRows.observing.length,
+  });
+  const actionPriorityText = todayActionPriorityText({
+    modeKey: mode.key,
+    modeTitle: mode.title,
+    executableCount: followPlan?.plan?.executableCount,
+  });
+  const unmatchedHeldCount = reconcile.signalOnly.filter((signal) => holdingByCode.has(sixDigitCode(signal.code))).length;
+  const unmatchedNoOpenCount = reconcile.signalOnly.length - unmatchedHeldCount;
   const promo1 = (() => {
     const ds = ladder3.dates;
     const d = ds[ds.length - 1];
@@ -392,17 +422,19 @@ function DecisionPage() {
   })();
 
   const executionFallback = (row: Row): string => {
-    if (row.observeOnly) return "观察票 · 不建仓";
-    if (!followPlan?.plan) return "不可确认 · 执行方案不可用";
-    if (row.path === "前瞻") return "前瞻验证 · 不进入跟单";
-    if (row.path === "账本补充") return "历史账本记录";
-    if (row.approval === "审核通过") return "不可跟 · 未生成执行单";
-    if (row.approval === "需留意") return "暂不可跟 · 审核需留意";
-    return "不可跟 · 审核未通过";
+    // 已知的逐票原因优先；不能把账户方案不可用或策略参考价误说成缺执行价。
+    return todayExecutionFallbackReason({
+      observeOnly: row.observeOnly,
+      path: row.path,
+      approval: row.approval,
+      planAvailable: followPlan?.plan != null,
+      ledgerAvailable: !reconcile.missing,
+      alreadyHeld: row.alreadyHeld ?? false,
+      executionReason: row.executionReason,
+    });
   };
-  const executionPassLabel = followPlan?.plan?.mode === "sample-factory"
-    ? "条件通过 · 仓位示意"
-    : "可跟 · 账户计划通过";
+  // 阶段名全站统一：这里只说「执行检查」，不和历史表现混成一个「可跟」。
+  const executionPassLabel = executionConditionLabel(followPlan?.plan?.mode);
 
   return (
     <>
@@ -414,7 +446,7 @@ function DecisionPage() {
             <span className="px-num text-xs tracking-widest text-muted">今日工作台</span>
             <span className="text-xl font-bold tracking-tight">今天<b className="text-brand">·</b>怎么做</span>
             <span className="px-num text-xs text-muted">
-              {pool?.date ?? "—"} · {pool?.sealed ? "收盘封印" : "盘中未定"}
+              市场快照 {pool?.date ?? "—"} · {pool?.sealed ? "收盘封印" : "盘中未定"}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -422,11 +454,15 @@ function DecisionPage() {
               {describeEnvironment(routerInput)}
             </span>
             <span className="px-num text-[12px] text-muted">情绪 {mood.band}</span>
-            <span className="px-num text-[12px] text-muted">竞价审核通过 {actionableBuys.length} 只</span>
+            <span className="px-num text-[12px] text-muted">候选 {reviewCounts.candidateCount ?? "—"} 只</span>
+            <span className="px-num text-[12px] text-muted" title="只按审核 verdict=ok 计数；是否有有效竞价价另看对应逐票状态">审核通过 {reviewCounts.approvedCount ?? "—"} 只</span>
             <span className="px-num text-[12px] text-muted">
-              {followPlan?.plan?.mode === "sample-factory" ? "条件通过（仓位示意）" : "账户执行条件通过"} {followPlan?.plan?.executableCount ?? "—"} 只
+              {executionConditionLabel(followPlan?.plan?.mode)} {followPlan?.plan?.executableCount ?? "—"} 只
             </span>
-            <span className="px-num text-[12px] text-muted">账本成交 {reconcile.bookTradeCount} 笔</span>
+            <span className={"px-num text-[12px] " + (reconcile.missing ? "text-warn" : "text-muted")}>
+              {ledgerCountLabel(reconcile.missing, reconcile.bookTradeCount)}
+            </span>
+            <span className="px-num text-[12px] text-muted">日K理论触价 {reviewed.date ? theoryTouchCount : "—"} 只</span>
           </div>
         </div>
         <div className="px-hazard" aria-hidden="true" />
@@ -463,6 +499,9 @@ function DecisionPage() {
             </div>
           </div>
           <p className="mt-2 max-w-[70ch] text-[13px] leading-relaxed text-fg">{mode.action}</p>
+          <div role="status" className="mt-2 border-l-2 border-brand/60 bg-surface2 px-3 py-2 text-[12px] leading-relaxed text-muted">
+            <b className="text-fg">行动优先级：</b>{actionPriorityText}
+          </div>
 
           {mode.key === "attack_signal" ? (
             /* 有 t≥2 信号：过判决的真机会，顶到最前 */
@@ -583,6 +622,7 @@ function DecisionPage() {
           title="今晨定价"
           when="今日 09:26 竞价审核"
           canAct={stageAfter532()}
+          statusLabel={stageAfter532() ? "审核结果已落档" : "等待当日审核"}
           warn="这一区的价是今早竞价定的；开盘后才拿到开盘价，收盘后它就不再变"
         />
 
@@ -625,11 +665,19 @@ function DecisionPage() {
         <div className="flex flex-wrap items-center gap-3">
           <span className="px-slash">今日候选信号</span>
           <span className="px-st ok">今晨 09:26 竞价审核</span>
+          <span className="px-num text-[12px] text-muted">交易日 {reviewed.date || "未知"} · 来源 reviewed.json</span>
           <span className="h-px flex-1 bg-line" />
           <span className="px-num text-[12px] text-muted">参考价用于对照；可执行触发价与仓位见逐票方案</span>
         </div>
 
         <div id="signal-list" className="px-mod4 scroll-mt-24 border border-line bg-surface md:scroll-mt-16">
+          {!reviewed.date || reviewed.signals.length === 0 || matrixRows.actionable.length === 0 ? (
+            <div role={signalEmptyState.tone === "warn" ? "alert" : "status"} className={"m-2 border px-3 py-3 " + (signalEmptyState.tone === "warn" ? "border-warn/50 bg-warn/5" : "border-line bg-surface-2")}>
+              <div className={"text-[13px] font-semibold " + (signalEmptyState.tone === "warn" ? "text-warn" : "text-fg")}>{signalEmptyState.title}</div>
+              <p className="mt-1 text-[12px] leading-relaxed text-muted">{signalEmptyState.detail}</p>
+              {signalEmptyState.tone === "warn" ? <a href="/settings#system-health" className="mt-2 inline-flex text-[12px] text-brand-text underline">查看数据与系统状态 →</a> : null}
+            </div>
+          ) : null}
           <div className="grid gap-2 p-2 md:hidden">
             {matrixRows.actionable.map((r) => (
               <article key={r.path + r.code} className="border border-line bg-surface-2 p-3">
@@ -647,10 +695,20 @@ function DecisionPage() {
                   <div className="col-span-2">
                     <span className="text-muted">执行 </span>
                     {r.plan ? (
-                      <span className={r.plan.allowed ? "text-up" : "text-warn"}>
-                        {r.plan.allowed ? `${executionPassLabel} · 触发 ${r.plan.entry.toFixed(2)} · ${r.plan.shares} 股 · ¥${Math.round(r.plan.amount)}` : `不可跟 · ${r.plan.blockReason ?? "执行检查拦截"}`}
-                        {` · 止损 ${r.plan.stop?.toFixed(2) ?? "—"} · 目标 ${r.plan.target?.toFixed(2) ?? "—"} · 持有 ${r.plan.holdDays ?? "—"} 日 · 最大亏损 ${r.plan.maxLoss != null ? `¥${Math.round(r.plan.maxLoss)}` : "—"}`}
-                      </span>
+                      <div>
+                        <div className={"font-medium " + (r.plan.allowed ? "text-up" : "text-warn")}>
+                          {r.plan.allowed ? executionPassLabel : `执行检查未通过 · ${r.plan.blockReason ?? "执行检查拦截"}`}
+                        </div>
+                        <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-1 text-muted">
+                          <span>触发价 ¥{r.plan.entry.toFixed(2)}</span>
+                          <span>计划仓位 {r.plan.shares} 股</span>
+                          <span>计划金额 ¥{Math.round(r.plan.amount)}</span>
+                          <span>止损 ¥{r.plan.stop?.toFixed(2) ?? "—"}</span>
+                          <span>目标 ¥{r.plan.target?.toFixed(2) ?? "—"}</span>
+                          <span>持有 {r.plan.holdDays ?? "—"} 天</span>
+                          <span className="col-span-2">最大亏损 {r.plan.maxLoss != null ? `¥${Math.round(r.plan.maxLoss)}` : "暂不可计算"}</span>
+                        </div>
+                      </div>
                     ) : <span className="text-muted">{executionFallback(r)}</span>}
                     {r.plan?.trigger ? <details className="col-span-2 mt-1 text-[12px] text-muted"><summary className="cursor-pointer">触发条件</summary><div className="mt-1">{r.plan.trigger}</div></details> : null}
                   </div>
@@ -674,13 +732,13 @@ function DecisionPage() {
             ) : null}
             {bookOnlyRows.length > 0 ? (
               <details className="border border-line px-3 py-2">
-                <summary className="cursor-pointer text-[12px] text-muted">账本补充 · {bookOnlyRows.length} 笔（今日信号表未列出的成交）</summary>
+                <summary className="cursor-pointer text-[12px] text-muted">账本独有成交 · {bookOnlyRows.length} 笔（策略来源与今日审核名单不同）</summary>
                 <div className="mt-2 grid gap-2">
                   {bookOnlyRows.map((r) => (
                     <div key={r.path + r.code} className="border border-line bg-surface-2 p-2.5">
                       <button type="button" onClick={() => void openDetail(r.id, r.name)} className="font-medium hover:underline">{r.name}</button>
                       <span className="px-code ml-1 text-muted">{r.code}</span>
-                      <div className="mt-1 text-[12px] text-muted">{r.strategy} · 真实成交 {r.book}</div>
+                      <div className="mt-1 text-[12px] text-muted">{r.strategy} · {r.why} · 真实成交 {r.book}</div>
                     </div>
                   ))}
                 </div>
@@ -688,10 +746,11 @@ function DecisionPage() {
             ) : null}
           </div>
           <div className="hidden overflow-x-auto md:block">
+          <p className="hidden px-num py-1 text-[11px] text-muted md:block xl:hidden">表格可横向滚动查看全部列 →</p>
           <table className="px-tbl">
             <thead>
               <tr>
-                <th>路 / 策略</th><th>标的</th><th style={{ textAlign: "right" }}>参考买价</th><th>依据</th><th>审核</th><th>执行 / 仓位 / 止损</th><th>真实账本</th><th>日 K 理论状态</th>
+                <th>路 / 策略</th><th>标的</th><th style={{ textAlign: "right" }}>显示价格 / 来源</th><th>依据</th><th>审核</th><th>执行 / 仓位 / 风控</th><th>真实账本</th><th>日 K 理论状态</th>
               </tr>
             </thead>
             <tbody>
@@ -723,7 +782,7 @@ function DecisionPage() {
                   <td className="px-why">
                     {r.plan ? (
                       <>
-                        <span className={r.plan.allowed ? "text-up" : "text-warn"}>{r.plan.allowed ? executionPassLabel : "不可跟"}</span>
+                        <span className={r.plan.allowed ? "text-up" : "text-warn"}>{r.plan.allowed ? executionPassLabel : "执行检查未通过"}</span>
                         <span className="px-num text-fg"> · {r.plan.allowed ? `触发 ${r.plan.entry.toFixed(2)} · ${r.plan.shares} 股 / ¥${Math.round(r.plan.amount)}` : (r.plan.blockReason ?? "执行检查拦截")}</span>
                         <span className="block text-muted">止损 {r.plan.stop?.toFixed(2) ?? "—"} · 目标 {r.plan.target?.toFixed(2) ?? "—"} · 持有 {r.plan.holdDays ?? "—"} 日 · 最大亏损 {r.plan.maxLoss != null ? `¥${Math.round(r.plan.maxLoss)}` : "—"}</span>
                         {r.plan.trigger ? <details className="mt-1 text-[12px] text-muted"><summary className="cursor-pointer">查看触发条件</summary><div className="mt-1">{r.plan.trigger}</div></details> : null}
@@ -738,9 +797,6 @@ function DecisionPage() {
                   <td className="px-why"><span className={"px-st " + r.statusTone}>{r.status}</span><span className="block text-muted">日 K 推算 · {r.exit}</span></td>
                 </tr>
               ))}
-              {matrixRows.actionable.length === 0 ? (
-                <tr><td colSpan={8} className="px-why" style={{ padding: 16 }}>今天没有可成交的候选。</td></tr>
-              ) : null}
               {/* 观察名单：短线腿（已淘汰策略）的票，永远不建仓，折叠起来不占核心位置。
                   用 <details> 保留全部信息——想看的人展开，不看的人不受干扰。 */}
               {matrixRows.observing.length > 0 ? (
@@ -782,7 +838,7 @@ function DecisionPage() {
                 <tr>
                   <td colSpan={8} className="p-0">
                     <details className="border-t border-line">
-                      <summary className="cursor-pointer select-none px-3 py-2 text-[12px] text-muted hover:text-fg">账本补充 · {bookOnlyRows.length} 笔（今日信号表未列出的成交）</summary>
+                        <summary className="cursor-pointer select-none px-3 py-2 text-[12px] text-muted hover:text-fg">账本独有成交 · {bookOnlyRows.length} 笔（策略来源与今日审核名单不同，点开查看）</summary>
                       <table className="px-tbl w-full">
                         <tbody>
                           {bookOnlyRows.map((r) => (
@@ -790,7 +846,7 @@ function DecisionPage() {
                               <td className="px-path text-muted">{r.strategy}</td>
                               <td><button type="button" onClick={() => void openDetail(r.id, r.name)} className="px-name hover:underline">{r.name}</button><span className="px-code">{r.code}</span></td>
                               <td className="px-price text-brand">{r.book}</td>
-                              <td className="px-why">历史账本记录</td>
+                              <td className="px-why">{r.why}</td>
                             </tr>
                           ))}
                         </tbody>
@@ -809,8 +865,9 @@ function DecisionPage() {
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-t border-line px-3 py-2 text-[12px] leading-relaxed text-muted">
             <span className="px-num tracking-widest text-brand">对账 // {reconcile.date || "日期未知"}</span>
             <span className="text-fg">{reconcileSummary(reconcile)}</span>
-            <span>· /today 有账本没买 {reconcile.signalOnly.length} 只 · 账本买了本页没提 {reconcile.bookOnly.length} 笔</span>
+            <span>· 未匹配当日成交 {reconcile.signalOnly.length} 只（当前仍持有 {unmatchedHeldCount} · 无未平仓 {unmatchedNoOpenCount}）· 账本独有 {reconcile.bookOnly.length} 笔</span>
             {reconcile.missing ? <span className="text-warn">{reconcile.missing}，「未买」不可信</span> : null}
+            <span className="text-muted">「未匹配」只表示当天无同代码成交，不代表当前没持仓；账本独有按笔计。</span>
             <Link to="/strategies/positions" className={scopeNoteLinkClass}>策略追踪 →</Link>
           </div>
           <div className="border-t border-line px-3 py-2 text-[12px] leading-relaxed text-muted">

@@ -13,7 +13,7 @@
  * 4. header 的内容完全由调用方给（组件只管箭头 + 布局），所以各页自己的
  *    标题排版（如持仓页日期条右边的汇总数字）不用迁就组件。
  */
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 export function CollapsibleSection({
   storageKey,
@@ -22,6 +22,7 @@ export function CollapsibleSection({
   children,
   className = "",
   headerClassName = "",
+  openWhenHash,
 }: {
   /** localStorage key，全局唯一，例如 "ch-collapse-pos-2026-10-09"。 */
   storageKey: string;
@@ -31,17 +32,34 @@ export function CollapsibleSection({
   children: ReactNode;
   className?: string;
   headerClassName?: string;
+  /** URL hash 命中时展开，供旧书签跳转到折叠区块使用。 */
+  openWhenHash?: string;
 }) {
-  const [open, setOpen] = useState(() => {
+  // 水合首帧保持默认值，挂载后恢复个人折叠偏好。
+  const [open, setOpen] = useState(defaultOpen);
+  const [restoredKey, setRestoredKey] = useState<string | null>(null);
+  useEffect(() => {
+    let next = defaultOpen;
     try {
       const saved = localStorage.getItem(storageKey);
-      if (saved === "1") return true;
-      if (saved === "0") return false;
-    } catch {
-      // localStorage 不可用（隐私模式等）就当无状态组件用，不炸。
-    }
-    return defaultOpen;
-  });
+      if (saved === "1") next = true;
+      if (saved === "0") next = false;
+    } catch { /* 偏好不可读时仍可当次操作 */ }
+    setOpen(next);
+    setRestoredKey(storageKey);
+  }, [storageKey, defaultOpen]);
+  useEffect(() => {
+    if (!openWhenHash || restoredKey !== storageKey) return;
+    const syncHash = () => {
+      if (window.location.hash === `#${openWhenHash}`) {
+        setOpen(true);
+        window.requestAnimationFrame(() => document.getElementById(openWhenHash)?.scrollIntoView({ block: "start" }));
+      }
+    };
+    syncHash();
+    window.addEventListener("hashchange", syncHash);
+    return () => window.removeEventListener("hashchange", syncHash);
+  }, [openWhenHash, restoredKey, storageKey]);
   const toggle = () => {
     setOpen((prev) => {
       const next = !prev;

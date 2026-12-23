@@ -50,8 +50,6 @@ export function SectionTabs({ tabs, ariaLabel }: { tabs: SectionTab[]; ariaLabel
 // eslint-disable-next-line react-refresh/only-export-components -- 既有共享常量/函数导出，单独拆文件超出本次机械清理
 export const REVIEW_TABS: SectionTab[] = [
   { to: "/review/", label: "每日复盘" },
-  { to: "/review/breadth", label: "涨跌分布" },
-  { to: "/review/signals", label: "信号" },
   { to: "/review/events", label: "公司事件" },
 ];
 

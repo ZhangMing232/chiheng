@@ -19,6 +19,7 @@ import { shanghaiDate } from "@/lib/market/session";
 import { getKline, getSymbolNews } from "@/lib/market/quotes.functions";
 import { qParam } from "@/lib/search-params";
 import { PixelHeader } from "@/components/pixel-header";
+import { ScopeNote, scopeNoteLinkClass } from "@/components/scope-note";
 import type { NewsTone, StockArticle } from "@/lib/market/news";
 
 const TONE_LABEL: Record<NewsTone, string> = { good: "利好", bad: "利空", flat: "未表态" };
@@ -97,12 +98,21 @@ function SymbolPage() {
               策略账本看持仓 →
             </Link>
             {" · "}
-            <Link to="/today" className="text-accent hover:underline">
+            <Link to="/today" hash="signal-list" className="text-accent hover:underline">
               回今日行动 →
             </Link>
           </>
         ) : null}
       </p>
+      <ScopeNote
+        label="这里的身份口径"
+        variant="footnote"
+          link={<Link to="/today" hash="signal-list" className={scopeNoteLinkClass}>去今日行动核对信号 →</Link>}
+      >
+        本页只按六位代码查资讯与公告，不显示策略审核、账户执行检查或账本成交状态；
+        资讯 / 公告来自公开新闻与公司公告，K 线来自本地日线缓存；读取失败会单独提示，不冒充「没有消息」。
+        要看这只票的候选信号与真实成交，去今日行动或策略账本按代码核对。
+      </ScopeNote>
       <PosterButton
         draw={() => {
           const date = shanghaiDate();
@@ -157,10 +167,11 @@ function SymbolPage() {
         <>
           <SymbolKline id={data.picked?.id ?? null} name={data.picked?.name ?? null} />
           <ArticleList
-            title={data.picked ? `${data.picked.name} ${data.picked.code}` : `没有找到「${data.q}」`}
+            title={data.picked ? `${data.picked.name} ${data.picked.code}` : data.searchFailed ? "搜索失败" : `没有找到「${data.q}」`}
             chg={data.picked?.chg ?? null}
             articles={data.articles}
             empty={data.picked ? "这只股票暂时没有消息。" : "换一个代码或名称。"}
+            error={data.searchFailed ? "搜索请求失败，请刷新重试；这不表示没有这只票。" : data.articlesFailed ? "消息读取失败，请刷新重试；这不表示这只票没有消息。" : null}
           />
         </>
       ) : data.groups.length === 0 ? (
@@ -200,8 +211,10 @@ function SymbolKline({ id, name }: { id: string | null; name: string | null }) {
         <h2 className="text-sm font-medium">{name ?? "走势"} · 日 K</h2>
         {kline.isLoading ? (
           <span className="text-xs text-muted">正在取日线</span>
+        ) : kline.isError ? (
+          <span className="text-xs text-warn">日线读取失败</span>
         ) : bars.length < 2 ? (
-          <span className="text-xs text-muted">走势暂时没有返回</span>
+          <span className="text-xs text-muted">还没有日线数据</span>
         ) : (
           <span className="text-xs text-muted">
             截至 {bars[bars.length - 1]!.date} · 不复权 · 蜡烛红涨绿跌
@@ -213,8 +226,8 @@ function SymbolKline({ id, name }: { id: string | null; name: string | null }) {
           <KlineChart bars={bars} height={340} />
         </div>
       ) : (
-        <p className="px-3.5 py-6 text-sm text-muted">
-          {kline.isLoading ? "正在取日线…" : "这根票暂时没有 K 线数据。"}
+        <p role={kline.isError ? "alert" : undefined} className={"px-3.5 py-6 text-sm " + (kline.isError ? "text-warn" : "text-muted")}>
+          {kline.isLoading ? "正在取日线…" : kline.isError ? "日线读取失败，请刷新重试；这不表示没有历史行情。" : "这根票暂时没有 K 线数据。"}
         </p>
       )}
     </section>
@@ -226,11 +239,13 @@ function ArticleList({
   chg,
   articles,
   empty,
+  error,
 }: {
   title: string;
   chg: number | null;
   articles: StockArticle[];
   empty: string;
+  error?: string | null;
 }) {
   const counts = tally(articles);
   return (
@@ -249,7 +264,11 @@ function ArticleList({
         <span className={toneClass(chg) + " shrink-0 tabular-nums"}>{signedPct(chg)}</span>
       </div>
       {articles.length === 0 ? (
-        <p className="px-3 py-6 text-sm text-muted">{empty}</p>
+        error ? (
+          <p role="alert" className="px-3 py-6 text-sm text-warn">{error}</p>
+        ) : (
+          <p className="px-3 py-6 text-sm text-muted">{empty}</p>
+        )
       ) : (
         <ul>
           {articles.map((item) => (

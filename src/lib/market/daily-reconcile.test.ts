@@ -129,7 +129,7 @@ test("带市场前缀的前瞻票也能对上账本", () => {
 test("汇总行数字从结果现算，不写死", () => {
   assert.equal(
     reconcileSummary(reconcileDay({ date: DATE, signals, days })),
-    "信号 4 只 · 账本成交 3 笔 · 重合 1 只",
+    "审核信号 4 只 · 真实账本成交 3 笔 · 按股票重合 1 只",
   );
 });
 

@@ -25,6 +25,7 @@ import { Panel, Stat, Tag, thClass, tdClass } from "@/components/terminal";
 import { MailConfigCard } from "@/components/mail-config-card";
 import { getSettings } from "@/lib/market/settings.functions";
 import { getMailStatus } from "@/lib/market/mail.functions";
+import { getPushDeliveries } from "@/lib/market/push-delivery.functions";
 import { sourceLabel } from "@/lib/market/data-status";
 import { snapshotAgeSince } from "@/lib/market/format";
 import type { Universe } from "@/lib/market/types";
@@ -36,13 +37,14 @@ export const Route = createFileRoute("/settings")({
   loader: async () => {
     // 邮件配置状态一起在 loader 里取：SSR 首屏直接出表单，不闪「读不出来」，
     // 也和 loader 数据一起序列化（hydration 两边一致，不触发 #418）。
-    const [settings, mail] = await Promise.all([
+    const [settings, mail, pushDeliveries] = await Promise.all([
       getSettings().catch(() => null),
       getMailStatus().catch(() => null),
+      getPushDeliveries().catch(() => ({ rows: [], ok: false })),
     ]);
     // serverNow 随数据序列化：「上次记账多久前」在 SSR 与 hydration 用同一时刻，
     // 既不会因时刻差触发 #418，也不会再把时间戳误当成差值。
-    return settings ? { ...settings, mail, serverNow: Date.now() } : null;
+    return settings ? { ...settings, mail, pushDeliveries, serverNow: Date.now() } : null;
   },
   component: SettingsPage,
 });
@@ -60,7 +62,7 @@ function SettingsPage() {
     );
   }
 
-  const { recorder, universe, files, missing, config, gaps, mail, serverNow } = data;
+  const { recorder, universe, files, missing, config, gaps, mail, pushDeliveries, serverNow } = data;
   const beat = snapshotAgeSince(recorder.at, serverNow);
   const recorderStatus = recorderStatusOf(recorder, serverNow);
   const stale = files.filter((f) => f.state === "stale");
@@ -97,6 +99,18 @@ function SettingsPage() {
       }
     >
       <PixelHeader label="SYS // SETTINGS" meta="设置与系统状态 · 数据源、延迟、任务心跳" />
+      <nav aria-label="设置分区" className="flex flex-wrap gap-1 rounded border border-line bg-surface px-2 py-1.5 text-[12px]">
+        {[
+          ["#run-status", "运行状态"],
+          ["#push-config", "推送配置"],
+          ["#system-health", "数据与维护"],
+          ["#developer", "开发者信息"],
+        ].map(([href, label]) => (
+          <a key={href} href={href} className="rounded border border-line px-2.5 py-1 text-muted hover:border-brand/50 hover:text-fg">
+            {label}
+          </a>
+        ))}
+      </nav>
       {urgentCount > 0 ? (
         <Panel
           title="需要处理"
@@ -147,10 +161,7 @@ function SettingsPage() {
           </div>
         </Panel>
       ) : null}
-      {/* 异常摘要之后放常用配置：状态有问题时先给处理线索，正常时配置仍在首屏。 */}
-      <MailConfigCard initial={mail} />
-
-      <Panel title="系统状态" note={beat ? `上次记账 ${beat}` : "没有心跳"}>
+      <Panel id="run-status" title="系统状态" note={beat ? `上次记账 ${beat}` : "没有心跳"}>
         <div className="grid grid-cols-2 gap-3 px-3.5 py-3 sm:grid-cols-4">
           <Stat label="记账状态" value={recorderStatusLabel(recorderStatus)} hint={beat ?? "从没记过账"} />
           <Stat
@@ -163,10 +174,13 @@ function SettingsPage() {
         </div>
       </Panel>
 
-      <Panel id="trade-push" title="交易提醒" note="PushPlus · 共享日报的微信 token">
+      {/* 推送配置区：日报与交易提醒共用 token；先看运行状态，再改配置。 */}
+      <MailConfigCard initial={mail} />
+
+      <Panel id="push-config" title="交易提醒" note="PushPlus · 共享日报的微信 token">
         <div className="px-3.5 py-2 text-[12px] leading-relaxed text-muted">
           上面是<b className="text-fg">收盘后的复盘日报</b>，这里是<b className="text-fg">早盘观察、竞价买入单和持仓事件提醒</b>。
-          两者共用一个 PushPlus token；邮件只发送收盘日报。此处显示配置状态，交易提醒的实际发送记录目前需查看服务日志。
+          两者共用一个 PushPlus token；邮件只发送收盘日报。此处是配置状态，实际发送记录见下方「推送投递记录」——配置好不等于已送达。
         </div>
         <PushConfig />
         <div className="border-t border-line px-3.5 py-3">
@@ -192,7 +206,61 @@ function SettingsPage() {
         </div>
       </Panel>
 
-<Panel title="配置现状" note="只读展示，改的地方都标了">
+      <Panel id="push-deliveries" title="推送投递记录" note="最近 30 条 · 发送成功才算送达">
+        <div className="px-3.5 py-2 text-[12px] leading-relaxed text-muted">
+          这是自动任务真正走到发送决策后的本机记录：<b className="text-fg">「已配置」不等于「已送达」</b>。
+          按收盘日报、交易提醒、系统提醒分区，不混成一个列表；成功＝发送函数确认；失败保留重试语义；跳过＝休市 / 无内容 / 去重，原因判不出会标「原因未知」。
+          本列表只覆盖自动任务，不包含手动补发或你主动发起的测试消息，因此不是所有通知的完整历史。
+          只记任务、日期、时间与短原因，不记 token、正文或股票建议；页面不会主动发测试消息。
+        </div>
+        {!pushDeliveries.ok ? (
+          <p role="alert" className="px-3.5 py-3 text-sm text-warn">
+            投递记录读取失败，请刷新重试；读取失败不影响推送本身。
+          </p>
+        ) : pushDeliveries.rows.length === 0 ? (
+          <p role="status" aria-live="polite" className="px-3.5 py-3 text-sm text-muted">
+            还没有自动投递记录。真实自动任务走到发送决策时才会记一行，空记录不代表通道配置有问题。
+          </p>
+        ) : (
+          <div role="status" aria-live="polite" className="flex flex-col gap-3 px-3.5 py-3">
+            {(["digest", "intraday", "system"] as const).map((group) => {
+              const rows = pushDeliveries.rows.filter((r) => r.group === group);
+              if (rows.length === 0) return null;
+              return (
+                <div key={group}>
+                  <div className="px-num mb-1.5 text-[11px] tracking-widest text-brand">
+                    {group === "digest" ? "DAILY // 收盘日报" : group === "intraday" ? "INTRADAY // 交易提醒" : "SYSTEM // 系统提醒"}
+                  </div>
+                  <div className="flex flex-col gap-2">
+                    {rows.map((r) => (
+                      <div key={`${r.id}-${r.when}`} className="rounded border border-line bg-surface px-3 py-2">
+                        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                          <span className="px-num text-[12px] tabular-nums text-muted">{r.when}</span>
+                          <span className="text-[13px] text-fg">{r.task}</span>
+                          <Tag tone={r.result === "sent" ? "brand" : r.result === "failed" ? "down" : "warn"}>
+                            {r.resultLabel}
+                          </Tag>
+                          {r.count > 1 ? <span className="text-[11px] text-muted">合并 {r.count} 次</span> : null}
+                        </div>
+                        <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[12px] text-muted">
+                          <span>计划/交易日：{r.planDate || "未记录"}</span>
+                          <span>通道：{r.channel}</span>
+                        </div>
+                        {r.reason ? (
+                          <p className="mt-1 break-words text-[12px] leading-relaxed text-muted">原因：{r.reason}</p>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </Panel>
+
+      <Panel title="配置现状" note="只读展示，改的地方都标了">
+        <p className="px-3.5 pt-2 text-[11px] text-muted lg:hidden">表格可横向滚动查看完整配置 →</p>
         <div className="overflow-x-auto scroll-slim">
         <table className="data-table w-full min-w-[520px]">
           <caption className="sr-only">当前配置值与修改入口</caption>
@@ -222,7 +290,7 @@ function SettingsPage() {
               <td className={tdClass("text-left text-muted")}>微信推送</td>
               <td className={tdClass("text-left")}>早盘提醒、竞价买入单、持仓事件</td>
               <td className={tdClass("text-left text-muted")}>
-                <a href="#trade-push" className="underline decoration-line underline-offset-2 hover:text-fg">
+                <a href="#push-config" className="underline decoration-line underline-offset-2 hover:text-fg">
                   本页「交易提醒」
                 </a>
               </td>
@@ -291,6 +359,7 @@ function SettingsPage() {
       </Panel>
 
       <Panel id="data-freshness" title="数据新鲜度" note={`${files.length} 份 · 待更新 ${stale.length} · 缺 ${missing.length}`}>
+        <p className="px-3.5 pt-2 text-[11px] text-muted lg:hidden">表格可横向滚动查看完整数据状态 →</p>
         <div className="overflow-x-auto scroll-slim">
           <table className="data-table w-full min-w-[600px]">
             <caption className="sr-only">本机数据的大小、最后更新时间和用途</caption>
@@ -331,7 +400,7 @@ function SettingsPage() {
           <span className="text-fg">标「待更新」多半是周末休市或后台任务还没轮到，不影响今天看盘</span>；
           必需项都在就行（缺必需项页面会真的开不了）。真要手动重抓，命令收在最下面的「给开发者」里，平时不用管。
         </p>
-        <details className="border-t border-line/60 px-3.5 py-2 text-[12px] text-muted">
+        <details id="developer" className="scroll-mt-24 border-t border-line/60 px-3.5 py-2 text-[12px] text-muted">
           <summary className="cursor-pointer select-none">给开发者：手动重抓命令</summary>
           <ul className="mt-2 space-y-1.5">
             {files.filter((f) => f.command).map((f) => (
