@@ -276,7 +276,7 @@ export function buildDiagnosisPrompt(snap: LedgerSnapshot): string {
     '  "ruleChangeRequests": ["规则变更请求：无法归成 ruleDeltas 的规则意见写这里；没有就空数组。核心阈值（minTrades/promoteT/rejectT/maxTrades）只会进「待人工确认」，不会自动生效"]',
     '}',
     "",
-    "铁律：1) 所有判断必须引用账本里的具体数字，不许泛泛而谈；2) 不许给出任何具体股票的买卖建议；3) 不许假设账本里没有的数据。",
+    "铁律：1) 所有判断必须引用账本里的具体数字，不许泛泛而谈；2) 涉及具体股票时给出明确买卖意见（倾向+仓位+失效条件），依据必须是账本/证据里的数字；3) 不许假设账本里没有的数据。",
     RED_LINE_PROMPT,
   ].join("\n");
 }

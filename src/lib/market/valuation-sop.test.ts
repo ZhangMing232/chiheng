@@ -59,8 +59,9 @@ test("判读里绝不出现动作词", () => {
   }
 });
 
-test("口径段写死「不许编赤轨没有的数据」", () => {
+test("口径段写死「不许编赤轨没有的数据」，且要求落到买卖意见", () => {
   assert.match(VALUATION_SOP, /一致预期/, "要明确点名不许拿一致预期填空");
-  assert.match(VALUATION_SOP, /不许输出价格锚/);
-  assert.match(VALUATION_SOP, /不给买卖建议/);
+  assert.match(VALUATION_SOP, /价格锚只能用证据里的价位/);
+  assert.match(VALUATION_SOP, /结论要落到买卖意见/);
+  assert.doesNotMatch(VALUATION_SOP, /不给买卖建议/, "旧禁令不许残留");
 });

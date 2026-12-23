@@ -1,7 +1,8 @@
 /**
  * 这个文件是干什么的：
- * 研判页的 AI 综合——把七阶段摆出来的证据交给 AI，让它写一段「综合观察」，
- * 然后**逐道过闸**：红线 → 数字闸门 → 证据层记账。
+ * 研判页的 AI 综合——把七阶段摆出来的证据交给 AI，让它写一段带**明确买卖意见**
+ * 的综合观察（2026-12-23 用户拍板，取代原来的「不给买卖建议」），
+ * 然后**逐道过闸**：数字闸门 → 证据层记账。
  *
  * 你需要知道的（纪律）：
  *
@@ -10,9 +11,9 @@
  *    好处有两个：测试能注入假 AI（不联网、不烧 token、不依赖 key 通不通）；
  *    页面那边调用失败也只降级这一块，不会把整页拖垮。
  *
- * 2. **三道闸的顺序不能换**。红线先拦（动作建议一律不许出），数字闸门再拦
- *    （材料里没有的数字换成（略※）），最后证据层记账（它引用了哪些证据要留痕）。
- *    先过数字闸门的话，被红线拦掉的句子里的数字也白拦一遍。
+ * 2. **两道闸**：数字闸门先拦（材料里没有的数字换成（略※）——买卖意见里的
+ *    价格锚也一样，只能用证据里出现过的价位），最后证据层记账
+ *    （它引用了哪些证据要留痕）。原来的红线闸（拦买卖建议）已于 2026-12-23 删除。
  *
  * 3. **AI 没出声是正常状态，不是错误**。超时、报错、返回解析不了，都降级成
  *    `status: "failed"` + 一句人话原因，页面照常显示规则推出来的结论。
@@ -23,7 +24,6 @@
  */
 
 import type { StageResult } from "./research.ts";
-import { screenAdvice } from "./red-line.ts";
 import { screenNumbers } from "./number-gate.ts";
 import { makeCalculation, formatChain } from "./evidence.ts";
 import { RED_LINE_PROMPT } from "./red-line.ts";
@@ -38,7 +38,7 @@ export type AiSynthesis = {
   status:
     /** AI 出声了，且过了所有闸 */
     | "ok"
-    /** AI 想给投资建议，被红线拦下 */
+    /** 历史状态：红线拦截已于 2026-12-23 删除，不再产生；保留枚举兼容页面 */
     | "refused"
     /** 调用失败/超时/解析不了。页面降级，不假装有 AI */
     | "failed"
@@ -48,7 +48,7 @@ export type AiSynthesis = {
   text: string | null;
   /** 没出声的原因，给人看的一句人话 */
   why: string | null;
-  /** 被红线拦下的条数 */
+  /** 历史字段：红线拦截删除后恒为 0，保留兼容页面 */
   blocked: number;
   /** 被数字闸门换掉的数字个数 */
   numbersReplaced: number;
@@ -60,8 +60,8 @@ export type AiSynthesis = {
   ms: number;
 };
 
-/** 综合观察的字数上限。写进 prompt，超长了说明它没读懂「简洁」两个字。 */
-export const AI_SUMMARY_MAX_CHARS = 220;
+/** 综合观察的字数上限。2026-12-23 起要装下买卖意见+依据+失效条件，从 220 放到 320。 */
+export const AI_SUMMARY_MAX_CHARS = 320;
 
 /** 把所有阶段摆出来的证据摊平，prompt 和数字闸门共用同一份。 */
 export function collectEvidence(stages: readonly StageResult[]): { id: string; line: string }[] {
@@ -89,10 +89,10 @@ export function buildResearchPrompt(stages: readonly StageResult[], symbol: stri
     lines || `（这一轮没有任何证据）`,
     ``,
     `要求：`,
-    `1. 只根据上面的证据写一段不超过 ${AI_SUMMARY_MAX_CHARS} 字的综合观察`,
+    `1. 只根据上面的证据写一段不超过 ${AI_SUMMARY_MAX_CHARS} 字的综合观察，结论先行`,
     `2. 引用证据时写明它的 id，关键结论后面直接标注 id（如「PE 处于历史低位(ev-xxx)」）；引用不到的结论不要写`,
     `3. 数字只能来自证据，不许自己编；材料里没有的数就不要提`,
-    `4. 不许给买卖建议、目标价、止损位、仓位建议`,
+    `4. 必须给出明确买卖意见：买入/加仓/持有/减仓/卖出/观望选一个，写明建议仓位（成数表述）和价格锚；价格锚只能用证据里出现过的价位，不许自创目标价数字；证据不足就给「观望」并写清缺什么；最后写失效条件（什么事实出现意见作废）`,
     `5. 只输出 JSON，不要别的内容：{"refs": ["ev-xxx"], "text": "..."}`,
     ``,
     VALUATION_SOP,
@@ -165,25 +165,13 @@ export async function runAiSynthesis(
   const known = new Set(knownEvidenceIds ?? []);
   const refs = parsed.refs.filter((r) => known.size === 0 || known.has(r));
 
-  // 闸一：红线。整段命中就当「拒绝」，不出文本。
-  const advice = screenAdvice(parsed.text);
-  if (!advice.ok) {
-    return {
-      ...base,
-      status: "refused",
-      text: null,
-      why: `AI 的回答命中红线：${advice.hits[0] ?? "疑似给出投资动作"}。赤轨不给买卖建议，这一句没有显示。`,
-      refs,
-      ms,
-    };
-  }
-
-  // 闸二：数字闸门。材料 = 这一轮所有证据的值。
+  // 闸一：数字闸门。材料 = 这一轮所有证据的值。
+  // （原来的红线闸——拦买卖建议——已于 2026-12-23 按用户拍板删除。）
   const sources = collectEvidence(stages).map((e) => e.line);
   const screened = screenNumbers(parsed.text, sources);
   const numbersReplaced = screened.replaced.length;
 
-  // 闸三：证据层记账。AI 综合本身是一条 calculation，输入是它引用的证据。
+  // 闸二：证据层记账。AI 综合本身是一条 calculation，输入是它引用的证据。
   const calc = makeCalculation({
     fn: "aiSynthesis",
     inputs: { model: "injected", refs: refs.length, chars: screened.text.length },

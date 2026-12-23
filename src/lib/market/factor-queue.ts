@@ -455,8 +455,8 @@ export function buildPrompt(rows: FactorRunRow[], history?: string[], necropsy?:
       : []),
     "",
     "只输出 JSON 数组，不要输出任何别的文字。",
-    // 红线（Vibe 宪法 §0-3）：不给投资动作建议。这两处产出虽是结构化提议，
-    // 但 rationale 是自由文本——AI 可能在"经济逻辑"里夹带"这个因子建议用来择时买入"。
+    // 输出规范（2026-12-23 起）：明确给买卖意见 + 不编数。结构化提议的
+    // rationale 是自由文本，意见写在那里，不破坏 JSON 格式。
     RED_LINE_PROMPT,
   ].join("\n");
 }

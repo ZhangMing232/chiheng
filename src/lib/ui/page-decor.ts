@@ -106,7 +106,7 @@ export type OrnamentKind =
 /**
  * 路径 → 装饰配置。
  *
- * 键是路由 path。子页面（/flow/stocks、/review/signals）没有单独配置，
+ * 键是路由 path。子页面（/flow/stocks、/review/events）没有单独配置，
  * 靠 `decorFor` 的前缀匹配继承父页面——它们本来就是同一个功能区。
  */
 export const PAGE_DECOR: Record<string, PageDecor> = {

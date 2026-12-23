@@ -9,7 +9,7 @@
  * 你需要知道的：
  * 1. **两个读口，别混用**：
  *    - `getSignals` = 实时采集，串行 3 池 × 1300ms ≈ 4 秒，只给「用户主动打开
- *      /review/signals 或点刷新」用，**绝不进首页 SSR loader**（2026-11-11 首页
+ *      /watch 或点刷新」用，**绝不进首页 SSR loader**（2026-11-11 首页
  *      4.386620s 回归就是这么来的）。
  *    - `getMarketSnapshot` = 只读心跳落盘的当日快照（盘中每 3 分钟 / 收盘 15:12），
  *      零外部请求，给首页和盯盘页用。
@@ -94,6 +94,8 @@ export type WatchDays = {
   archived: string[];
   /** 最近约三周的过去工作日（新→旧），含还没归档的——选中它们可以补拉。 */
   candidates: string[];
+  /** 目录不存在是正常空归档；其它读取失败要说明，不能伪装成「没有归档」。 */
+  why: string | null;
 };
 
 /**
@@ -104,7 +106,14 @@ export type WatchDays = {
  */
 export const getWatchDays = createServerFn({ method: "GET" }).handler(async (): Promise<WatchDays> => {
   const { readdir } = await import("node:fs/promises");
-  const files = await readdir(dataPath("data", "history", "limit-pools")).catch(() => [] as string[]);
+  let why: string | null = null;
+  const files = await readdir(dataPath("data", "history", "limit-pools")).catch((error: unknown) => {
+    // ENOENT = 还没有归档目录，是真「没有归档」；其它错误必须显出来。
+    if ((error as NodeJS.ErrnoException | null)?.code !== "ENOENT") {
+      why = `归档目录读取失败：${error instanceof Error ? error.message : String(error)}`;
+    }
+    return [] as string[];
+  });
   const archived = files
     .filter((f) => /^\d{4}-\d{2}-\d{2}\.json$/.test(f))
     .map((f) => f.slice(0, 10))
@@ -119,7 +128,7 @@ export const getWatchDays = createServerFn({ method: "GET" }).handler(async (): 
     if (wd === 0 || wd === 6) continue;
     candidates.push(d.toISOString().slice(0, 10));
   }
-  return { archived, candidates };
+  return { archived, candidates, why };
 });
 
 export type WatchDay = {

@@ -28,7 +28,7 @@ function stages() {
 /** 按角色返回不同台词的假 AI。 */
 function fakeAi(script: Partial<Record<DebateRole, string | (() => never)>>): AiCaller {
   return async (prompt: string) => {
-    const role: DebateRole = prompt.includes("支持继续跟踪") ? "bull" : "bear";
+    const role: DebateRole = prompt.includes("多方意见") ? "bull" : "bear";
     const line = script[role];
     if (line == null) return JSON.stringify({ refs: [], text: "默认台词" });
     if (typeof line === "string") return line;
@@ -47,10 +47,13 @@ test("双方 prompt 的证据部分完全一致，只有任务描述不同", () 
   assert.match(bear, /反对/);
 });
 
-test("prompt 里写死不许给买卖建议", () => {
-  const p = buildDebatePrompt("bull", stages(), "600519", "贵州茅台");
-  assert.match(p, /不许给买卖建议/);
-  assert.match(p, /该盯什么/, "辩论的产出是观察点，不是行动");
+test("prompt 里写死必须给明确买卖意见（2026-12-23 起）", () => {
+  const bull = buildDebatePrompt("bull", stages(), "600519", "贵州茅台");
+  const bear = buildDebatePrompt("bear", stages(), "600519", "贵州茅台");
+  assert.match(bull, /必须给出明确买卖意见/);
+  assert.match(bull, /买入\/加仓/);
+  assert.match(bear, /减仓\/卖出\/回避/);
+  assert.doesNotMatch(bull, /不许给买卖建议/, "旧禁令不许残留");
 });
 
 test("双方都正常：并列返回，各自带引用链", async () => {
@@ -66,17 +69,17 @@ test("双方都正常：并列返回，各自带引用链", async () => {
   assert.match(r.sides[1]!.chain!, /debate_bear/);
 });
 
-test("一方越线：只拦那一方，另一方照常", async () => {
+test("一方给明确买卖意见：照常显示，不再拦截（2026-12-23 起）", async () => {
   const ai = fakeAi({
-    bull: JSON.stringify({ refs: [], text: "建议在 1300 元满仓买入，止损 1200。" }),
-    bear: JSON.stringify({ refs: [], text: "年内跌幅仍在，需警惕。" }),
+    bull: JSON.stringify({ refs: [], text: "意见：买入，仓位五成，现价 1288 元附近执行。" }),
+    bear: JSON.stringify({ refs: [], text: "意见：回避，年内跌幅仍在。" }),
   });
   const r = await runDebate(stages(), "600519", "贵州茅台", ai);
   const bull = r.sides.find((s) => s.role === "bull")!;
   const bear = r.sides.find((s) => s.role === "bear")!;
-  assert.equal(bull.status, "refused", "越线那方整段不出");
-  assert.equal(bull.text, null);
-  assert.equal(bear.status, "ok", "不能因为一边越线就顺手关掉另一边");
+  assert.equal(bull.status, "ok", "买卖意见不再被红线拦下");
+  assert.match(bull.text!, /买入，仓位五成/);
+  assert.equal(bear.status, "ok");
 });
 
 test("一方 AI 挂了：显示失败原因，不空着", async () => {

@@ -40,13 +40,15 @@ type LimitUpRow = {
 const RUSH_PCT = 7;
 
 async function main() {
-  const { sendPushPlus } = await import("../src/lib/market/push.ts");
+  const { readPushToken, sendPushPlus } = await import("../src/lib/market/push.ts");
+  const { notePushSend, notePushSkip } = await import("../src/lib/market/push-delivery.ts");
   const today = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
 
   // 一天只推一条：推过就当天不再推（用户要的是「一个答案」，不是全天轰炸）。
   const sentFlag = join("data", "signals", `daban-sent-${today}.flag`);
   if (existsSync(sentFlag)) {
     console.log("[daban-scan] 今天已推过打板信号，跳过（一天一条）");
+    await notePushSkip({ task: "market-scan", planDate: today, reason: "打板扫描：今日已推送，去重跳过" });
     return;
   }
 
@@ -89,7 +91,10 @@ async function main() {
     pick = rushing[0];
     pickKind = "冲板";
   }
-  if (!pick) return;
+  if (!pick) {
+    await notePushSkip({ task: "market-scan", planDate: today, reason: "打板扫描：没有符合条件的封板/冲板候选" });
+    return;
+  }
 
   const isSealed = pickKind === "封板";
   const name = pick.name ?? "?";
@@ -101,14 +106,14 @@ async function main() {
   const industry = isSealed ? (pick as LimitUpRow).industry : "";
 
   const lines: string[] = [];
-  lines.push(`【打板 · ${today} ${new Date().toLocaleTimeString("zh-CN", { hour12: false })}】`);
-  lines.push(`${name}(${code}) ${stat}${sealYi ? ` 封单${sealYi}亿` : ""} ${industry}`);
-  lines.push(`  ${pickKind === "封板" ? "涨停价" : "现价"} ${price} 买 100 股（≈${(price * 100).toFixed(0)}元）`);
-  lines.push(`  止损 ${(price * 0.95).toFixed(2)}（-5%）`);
-  lines.push(`  明天开盘卖，不恋战`);
+  lines.push(`【打板观察 · ${today} ${new Date().toLocaleTimeString("zh-CN", { hour12: false })}】`);
+  lines.push(`${name}（${code}）`);
+  lines.push(`  状态：${stat}${sealYi ? ` · 封单 ${sealYi} 亿` : ""}`);
+  lines.push(`  ${pickKind === "封板" ? "涨停价" : "现价"}：${price}${industry ? ` · 行业：${industry}` : ""}`);
+  lines.push("  这是一条盘面观察，不构成买入、卖出、止损或仓位建议。");
   lines.push("");
-  lines.push(pickKind === "封板" ? "已封板，排队买。封单炸了就不追。" : "正在冲板（未封死），提前排。封不住就别追。");
-  lines.push("本时段唯一推荐，就这一只。");
+  lines.push(pickKind === "封板" ? "已封板：封单与炸板状态仅作事实记录。" : "正在冲板（未封死）：涨幅状态可能快速变化。 ");
+  lines.push("本时段仅记录这一条观察对象，不代表执行许可。");
 
   writeFileSync(join("data", "signals", "daban-signals.json"), JSON.stringify({
     at: new Date().toISOString(),
@@ -123,7 +128,17 @@ async function main() {
     return;
   }
 
-  const sent = await sendPushPlus(`打板 ${name}`, lines.join("\n"), "txt");
+  const pushStartedAt = new Date().toISOString();
+  const hasToken = Boolean(await readPushToken());
+  const sent = hasToken ? await sendPushPlus(`打板观察 ${name}`, lines.join("\n"), "txt") : false;
+  await notePushSend({
+    task: "market-scan",
+    planDate: today,
+    startedAt: pushStartedAt,
+    sent,
+    hasToken,
+    category: "打板观察",
+  });
   // 推送成功才写当天标记——一天就这一条，绝不轰炸
   if (sent) writeFileSync(sentFlag, new Date().toISOString());
   console.log(`[daban-scan] 推唯一 ${name}(${pickKind})，${sent ? "已推送" : "推送未发出"}`);

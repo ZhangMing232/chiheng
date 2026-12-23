@@ -1,6 +1,6 @@
 /**
  * 这个文件是干什么的：
- * 钉住 AI 综合的三道闸，以及**失败时必须安静降级**这条。
+ * 钉住 AI 综合的数字闸门、买卖意见放行（2026-12-23 起），以及**失败时必须安静降级**这条。
  *
  * 最关键的一条是「不许假装有 AI 参与」：AI 挂了就明说挂了，页面照常显示规则
  * 推出来的结论。悄悄把模板结论说成 AI 说的，比没有 AI 更糟。
@@ -47,6 +47,8 @@ test("prompt 里逐条带证据 id：AI 要能指名道姓地引用", () => {
   assert.match(p, /市盈率 TTM/, "证据内容要在");
   assert.match(p, /600519/, "标的信息要在");
   assert.match(p, /只输出 JSON/, "输出格式要求要写死");
+  assert.match(p, /必须给出明确买卖意见/, "2026-12-23 起 prompt 要要求给意见");
+  assert.doesNotMatch(p, /不许给买卖建议/, "旧禁令不许残留");
 });
 
 test("AI 正常回答：过闸后给出文本，并留下引用链", async () => {
@@ -69,12 +71,12 @@ test("AI 编造材料里没有的数字：数字闸门把它换掉", async () =>
   assert.ok(!r.text!.includes("9876"), "原文不许留下");
 });
 
-test("AI 给投资建议：红线拦下，整句不出", async () => {
-  const ai = fakeAi(JSON.stringify({ refs: [], text: "建议在 1500 元买入，止损设在 1400 元。" }));
+test("AI 给买卖意见：正常出（2026-12-23 起不再拦截），无出处价格仍被数字闸门换掉", async () => {
+  const ai = fakeAi(JSON.stringify({ refs: [], text: "意见：建议在 1500 元买入，仓位三成，止损设在 1400 元。" }));
   const r = await runAiSynthesis(stages(), "600519", "贵州茅台", ai);
-  assert.equal(r.status, "refused");
-  assert.equal(r.text, null, "越线的话一个字都不显示");
-  assert.match(r.why!, /红线/);
+  assert.equal(r.status, "ok", "买卖意见不再被红线拦下");
+  assert.match(r.text!, /建议在 （略※）买入/, "买卖意见保留，但无出处的价格锚必须被数字闸门替换");
+  assert.ok(!r.text!.includes("1400"), "证据里没有的止损价仍要被数字闸门换掉");
 });
 
 test("AI 挂了：降级 + 说清原因，不假装有 AI", async () => {

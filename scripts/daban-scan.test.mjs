@@ -38,3 +38,11 @@ test("回测结论常数：打板胜率57.9% t=11.5，防止被改坏", () => {
   assert.equal(BACKTEST.winRate > 50, true, "打板是正期望（胜率>50%）");
   assert.equal(BACKTEST.t >= 2, true, "打板 t 值远超判决阈值2");
 });
+
+test("打板推送文案必须保持观察口径，不出现交易动作指令", async () => {
+  const source = await import("node:fs/promises").then(({ readFile }) => readFile("scripts/daban-scan.ts", "utf8"));
+  assert.match(source, /打板观察/);
+  assert.match(source, /不构成买入、卖出、止损或仓位建议/);
+  assert.doesNotMatch(source, /买 100 股/);
+  assert.doesNotMatch(source, /明天开盘卖/);
+});

@@ -349,8 +349,8 @@ export function buildStrategyPrompt(ctx: StrategyAIContext): string {
       : []),
     "",
     "只输出 JSON 数组，不要输出任何别的文字。",
-    // 红线（Vibe 宪法 §0-3）：不给投资动作建议。挑战者提名只有参数旋钮，
-    // 但 rationale 是自由文本——说清边界，免得 AI 在理由里夹带目标价/止损位建议。
+    // 输出规范（2026-12-23 起）：明确给买卖意见 + 不编数。挑战者提名只有参数旋钮，
+    // rationale 是自由文本，意见（含目标价/止损位，数字须有出处）写在那里。
     RED_LINE_PROMPT,
   ].join("\n");
 }

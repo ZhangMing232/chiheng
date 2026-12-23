@@ -1,22 +1,22 @@
 /**
  * 这个文件是干什么的：
- * 多空辩论——**同一份证据，正反双方各写一组「裁决点」**，并排给读者看。
+ * 多空辩论——**同一份证据，正反双方各给一份明确买卖意见**，并排给读者看
+ * （2026-12-23 用户拍板，取代原来的「双方不许给买卖建议、只给裁决点」）。
  *
  * 和 Vibe-Research 的 `/debate` 的区别要说清：它那边是两个角色自由辩论，
- * 赤轨这边**双方都只许给「什么事实出现会让当前判断站不住」**，不许给买卖建议。
- * 理由很直接：辩论的目的不是让读者知道该买还是该卖（那违反 AI-BOUNDARY），
- * 而是让读者看到**同一批证据能被读出两种完全相反的走向**，从而自己判断该盯什么。
+ * 赤轨这边**双方共用同一份证据、各自落到可执行的意见**（多方买入/加仓、
+ * 空方减仓/卖出/回避），并各自写明失效条件——让读者看到同一批证据能支撑
+ * 两种完全相反的操作，以及各自在什么事实出现时作废。
  *
  * 你需要知道的（纪律）：
  * 1. **双方共用同一份证据**。不许给某一方额外的材料——那样辩的不是同一件事。
- * 2. **三道闸双方都要过**：红线 → 数字闸门 → 证据层记账。哪一方越线，那一方
- *    整段不出，并说明原因。不搞「一边合规一边放过」。
+ * 2. **两道闸双方都要过**：数字闸门 → 证据层记账（原来的红线闸已于
+ *    2026-12-23 删除，买卖意见本身不再是越线）。
  * 3. **两方都失败也要显示**。空着一侧比显示「AI 没接通」更糟——读者会以为
  *    这一侧没有反面意见。
  */
 
 import type { StageResult } from "./research.ts";
-import { screenAdvice } from "./red-line.ts";
 import { screenNumbers } from "./number-gate.ts";
 import { makeCalculation, formatChain } from "./evidence.ts";
 import { collectEvidence } from "./research-ai.ts";
@@ -27,6 +27,7 @@ export type DebateRole = "bull" | "bear";
 export type DebateSide = {
   role: DebateRole;
   label: string;
+  /** refused 为历史状态（红线拦截 2026-12-23 已删除），保留兼容页面 */
   status: "ok" | "refused" | "failed" | "skipped";
   text: string | null;
   why: string | null;
@@ -43,7 +44,7 @@ export type DebateResult = {
   evidenceCount: number;
 };
 
-const ROLE_LABEL: Record<DebateRole, string> = { bull: "支持继续跟踪", bear: "需要提高警惕" };
+const ROLE_LABEL: Record<DebateRole, string> = { bull: "多方意见", bear: "空方意见" };
 
 /** 组某一方的 prompt。证据部分两边完全一致，只有任务描述不同。 */
 export function buildDebatePrompt(role: DebateRole, stages: readonly StageResult[], symbol: string, name: string): string {
@@ -51,8 +52,8 @@ export function buildDebatePrompt(role: DebateRole, stages: readonly StageResult
   const lines = evidence.map((e) => `- ${e.id}: ${e.line}`).join("\n");
   const task =
     role === "bull"
-      ? "只找**支持**这只票值得继续跟踪的证据，写出 2-3 个「看到什么就该重新乐观」的裁决点"
-      : "只找**反对**的证据，写出 2-3 个「看到什么就该重新警惕」的裁决点";
+      ? "只找**支持**买入/加仓的证据，给出明确的多方买卖意见（倾向 + 建议仓位 + 价格锚），再写 2-3 个失效条件（看到什么这条意见作废）"
+      : "只找**反对**买入的证据，给出明确的空方买卖意见（减仓/卖出/回避 + 建议仓位），再写 2-3 个失效条件（看到什么这条意见作废）";
   return [
     `你是赤轨的多空辩论选手，这一轮你扮演「${ROLE_LABEL[role]}」一方。标的：${name}（${symbol || "未知"}）。`,
     ``,
@@ -62,9 +63,9 @@ export function buildDebatePrompt(role: DebateRole, stages: readonly StageResult
     `任务：${task}。`,
     ``,
     `要求：`,
-    `1. 只根据上面的证据写，每条裁决点后面用括号写明依据的证据 id`,
-    `2. 数字只能来自证据，不许自己编`,
-    `3. 不许给买卖建议、目标价、止损位、仓位建议——你只负责指出「该盯什么」`,
+    `1. 只根据上面的证据写，结论先行；每条依据后面用括号写明证据 id`,
+    `2. 数字只能来自证据，不许自己编；价格锚只能用证据里出现过的价位，不许自创目标价数字`,
+    `3. 必须给出明确买卖意见和建议仓位（成数表述），并写失效条件——不许只指出「该盯什么」就收尾`,
     `4. 只输出 JSON：{"refs": ["ev-xxx"], "text": "..."}`,
   ].join("\n");
 }
@@ -131,18 +132,7 @@ export async function runDebate(
     // 声明了但证据层里没有的 id 剔掉，避免 inputsRefs 悬空
     refs = refs.filter((r) => known.size === 0 || known.has(r));
 
-    const advice = screenAdvice(text);
-    if (!advice.ok) {
-      return {
-        ...base,
-        status: "refused",
-        text: null,
-        why: `这一方命中红线：${advice.hits[0] ?? "疑似给出投资动作"}。`,
-        refs,
-        ms,
-      };
-    }
-
+    // 买卖意见不再拦截（2026-12-23 删除红线闸）；数字真实性仍由数字闸门负责。
     const screened = screenNumbers(text, evidence.map((x) => x.line));
     const calc = makeCalculation({
       fn: `debate_${role}`,
