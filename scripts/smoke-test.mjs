@@ -39,6 +39,7 @@ const PAGES = [
   "/youzi", "/youzi/track", "/youzi/seats",
   "/themes", "/themes/intel", "/themes/rotation", "/themes/brief",
   "/news", "/overseas",
+  "/weather",
   // 工作台 + 研究 + 我的（按侧栏顺序）
   "/butler", "/studio", "/research", "/research/debate", "/research/reports", "/research/notes",
   "/my-stocks", "/settings", "/admin", "/membership", "/login",
