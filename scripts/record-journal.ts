@@ -1097,6 +1097,9 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
           hold: promoted?.holdDays ?? holdOf(style),
           exit: null,
           exitDate: null,
+          score: row.score ?? null,
+          thickness: null,
+          valuationPct: null,
         };
         additions.push(trade);
         held.push(trade);
