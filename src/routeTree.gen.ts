@@ -22,6 +22,7 @@ import { Route as DecisionRouteImport } from './routes/decision'
 import { Route as EventsRouteImport } from './routes/events'
 import { Route as FlowRouteImport } from './routes/flow'
 import { Route as GridRouteImport } from './routes/grid'
+import { Route as GroupRouteImport } from './routes/group'
 import { Route as HotmoneyRouteImport } from './routes/hotmoney'
 import { Route as HubRouteImport } from './routes/hub'
 import { Route as HuiyanRouteImport } from './routes/huiyan'
@@ -53,6 +54,7 @@ import { Route as SymbolRouteImport } from './routes/symbol'
 import { Route as ThemesRouteImport } from './routes/themes'
 import { Route as TodayRouteImport } from './routes/today'
 import { Route as WatchRouteImport } from './routes/watch'
+import { Route as WeatherRouteImport } from './routes/weather'
 import { Route as YouziRouteImport } from './routes/youzi'
 import { Route as AiIndexRouteImport } from './routes/ai/index'
 import { Route as AiAgentRouteImport } from './routes/ai/agent'
@@ -167,6 +169,11 @@ const FlowRoute = FlowRouteImport.update({
 const GridRoute = GridRouteImport.update({
   id: '/grid',
   path: '/grid',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const GroupRoute = GroupRouteImport.update({
+  id: '/group',
+  path: '/group',
   getParentRoute: () => rootRouteImport,
 } as any)
 const HotmoneyRoute = HotmoneyRouteImport.update({
@@ -322,6 +329,11 @@ const TodayRoute = TodayRouteImport.update({
 const WatchRoute = WatchRouteImport.update({
   id: '/watch',
   path: '/watch',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const WeatherRoute = WeatherRouteImport.update({
+  id: '/weather',
+  path: '/weather',
   getParentRoute: () => rootRouteImport,
 } as any)
 const YouziRoute = YouziRouteImport.update({
@@ -589,6 +601,7 @@ export interface FileRoutesByFullPath {
   '/events': typeof EventsRoute
   '/flow': typeof FlowRouteWithChildren
   '/grid': typeof GridRoute
+  '/group': typeof GroupRoute
   '/hotmoney': typeof HotmoneyRoute
   '/hub': typeof HubRoute
   '/huiyan': typeof HuiyanRoute
@@ -620,6 +633,7 @@ export interface FileRoutesByFullPath {
   '/themes': typeof ThemesRouteWithChildren
   '/today': typeof TodayRoute
   '/watch': typeof WatchRouteWithChildren
+  '/weather': typeof WeatherRoute
   '/youzi': typeof YouziRouteWithChildren
   '/ai/agent': typeof AiAgentRoute
   '/ai/chat': typeof AiChatRoute
@@ -683,6 +697,7 @@ export interface FileRoutesByTo {
   '/decision': typeof DecisionRoute
   '/events': typeof EventsRoute
   '/grid': typeof GridRoute
+  '/group': typeof GroupRoute
   '/hotmoney': typeof HotmoneyRoute
   '/hub': typeof HubRoute
   '/huiyan': typeof HuiyanRoute
@@ -710,6 +725,7 @@ export interface FileRoutesByTo {
   '/studio': typeof StudioRoute
   '/symbol': typeof SymbolRoute
   '/today': typeof TodayRoute
+  '/weather': typeof WeatherRoute
   '/ai/agent': typeof AiAgentRoute
   '/ai/chat': typeof AiChatRoute
   '/ai/config': typeof AiConfigRoute
@@ -775,6 +791,7 @@ export interface FileRoutesById {
   '/events': typeof EventsRoute
   '/flow': typeof FlowRouteWithChildren
   '/grid': typeof GridRoute
+  '/group': typeof GroupRoute
   '/hotmoney': typeof HotmoneyRoute
   '/hub': typeof HubRoute
   '/huiyan': typeof HuiyanRoute
@@ -806,6 +823,7 @@ export interface FileRoutesById {
   '/themes': typeof ThemesRouteWithChildren
   '/today': typeof TodayRoute
   '/watch': typeof WatchRouteWithChildren
+  '/weather': typeof WeatherRoute
   '/youzi': typeof YouziRouteWithChildren
   '/ai/agent': typeof AiAgentRoute
   '/ai/chat': typeof AiChatRoute
@@ -873,6 +891,7 @@ export interface FileRouteTypes {
     | '/events'
     | '/flow'
     | '/grid'
+    | '/group'
     | '/hotmoney'
     | '/hub'
     | '/huiyan'
@@ -904,6 +923,7 @@ export interface FileRouteTypes {
     | '/themes'
     | '/today'
     | '/watch'
+    | '/weather'
     | '/youzi'
     | '/ai/agent'
     | '/ai/chat'
@@ -967,6 +987,7 @@ export interface FileRouteTypes {
     | '/decision'
     | '/events'
     | '/grid'
+    | '/group'
     | '/hotmoney'
     | '/hub'
     | '/huiyan'
@@ -994,6 +1015,7 @@ export interface FileRouteTypes {
     | '/studio'
     | '/symbol'
     | '/today'
+    | '/weather'
     | '/ai/agent'
     | '/ai/chat'
     | '/ai/config'
@@ -1058,6 +1080,7 @@ export interface FileRouteTypes {
     | '/events'
     | '/flow'
     | '/grid'
+    | '/group'
     | '/hotmoney'
     | '/hub'
     | '/huiyan'
@@ -1089,6 +1112,7 @@ export interface FileRouteTypes {
     | '/themes'
     | '/today'
     | '/watch'
+    | '/weather'
     | '/youzi'
     | '/ai/agent'
     | '/ai/chat'
@@ -1155,6 +1179,7 @@ export interface RootRouteChildren {
   EventsRoute: typeof EventsRoute
   FlowRoute: typeof FlowRouteWithChildren
   GridRoute: typeof GridRoute
+  GroupRoute: typeof GroupRoute
   HotmoneyRoute: typeof HotmoneyRoute
   HubRoute: typeof HubRoute
   HuiyanRoute: typeof HuiyanRoute
@@ -1186,6 +1211,7 @@ export interface RootRouteChildren {
   ThemesRoute: typeof ThemesRouteWithChildren
   TodayRoute: typeof TodayRoute
   WatchRoute: typeof WatchRouteWithChildren
+  WeatherRoute: typeof WeatherRoute
   YouziRoute: typeof YouziRouteWithChildren
   ArenaSplatRoute: typeof ArenaSplatRoute
   FactorsAttribRoute: typeof FactorsAttribRoute
@@ -1287,6 +1313,13 @@ declare module '@tanstack/react-router' {
       path: '/grid'
       fullPath: '/grid'
       preLoaderRoute: typeof GridRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/group': {
+      id: '/group'
+      path: '/group'
+      fullPath: '/group'
+      preLoaderRoute: typeof GroupRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/hotmoney': {
@@ -1504,6 +1537,13 @@ declare module '@tanstack/react-router' {
       path: '/watch'
       fullPath: '/watch'
       preLoaderRoute: typeof WatchRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/weather': {
+      id: '/weather'
+      path: '/weather'
+      fullPath: '/weather'
+      preLoaderRoute: typeof WeatherRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/youzi': {
@@ -2037,6 +2077,7 @@ const rootRouteChildren: RootRouteChildren = {
   EventsRoute: EventsRoute,
   FlowRoute: FlowRouteWithChildren,
   GridRoute: GridRoute,
+  GroupRoute: GroupRoute,
   HotmoneyRoute: HotmoneyRoute,
   HubRoute: HubRoute,
   HuiyanRoute: HuiyanRoute,
@@ -2068,6 +2109,7 @@ const rootRouteChildren: RootRouteChildren = {
   ThemesRoute: ThemesRouteWithChildren,
   TodayRoute: TodayRoute,
   WatchRoute: WatchRouteWithChildren,
+  WeatherRoute: WeatherRoute,
   YouziRoute: YouziRouteWithChildren,
   ArenaSplatRoute: ArenaSplatRoute,
   FactorsAttribRoute: FactorsAttribRoute,
