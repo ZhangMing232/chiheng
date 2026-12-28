@@ -1,0 +1,12 @@
+import { readFileSync, writeFileSync } from 'node:fs';
+const d=JSON.parse(readFileSync('data/books/dev-user.json','utf8'));
+let t:any[]=[];d.days.forEach((day:any)=>day.trades.forEach((x:any)=>t.push({...x,date:day.date})));
+const real=t.filter(x=>!x.strategyId&&x.variant!=='foresight');
+const closed=real.filter(x=>x.exit!=null);const open=real.filter(x=>x.exit==null);
+const net=(x:any)=>(x.exit/x.entry-1-0.00302)*100;
+const avg=(a:any[])=>a.length?a.reduce((s,x)=>s+net(x),0)/a.length:0;
+const cut=new Date(Date.now()-30*864e5);
+const recent=closed.filter(x=>new Date(x.exitDate||x.date)>=cut);
+const md=`# 赤轨赚钱账本\n\n累计${closed.length}笔均${avg(closed).toFixed(2)}% 近30日${recent.length}笔均${avg(recent).toFixed(2)}% 胜率${(closed.filter(x=>net(x)>0).length/closed.length*100).toFixed(1)}% 未平${open.length}笔\n`;
+writeFileSync('design/赤轨赚钱账本.md',md);
+console.log(md.trim());
