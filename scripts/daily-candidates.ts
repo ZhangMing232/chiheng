@@ -76,7 +76,7 @@ async function main() {
 
   // 候选只能来自近五个账本交易日实际开仓的策略；不维护独立策略清单。
   // 变体使用 challengers.json 提供的母策略映射；配置不会让它绕过近期账本状态。
-  const { watchList, STYLES, PAUSED_VARIANTS } = await import("../src/lib/market/strategies.ts");
+  const { watchList, STYLES, PAUSED_VARIANTS, LIVE_NEW_BUYS_ENABLED } = await import("../src/lib/market/strategies.ts");
   const { loadUniverse } = await import("../src/lib/market/quotes.functions.ts");
   const { DEFAULT_RULES } = await import("../src/lib/market/rules.ts");
   const uni = await loadUniverse();
@@ -85,7 +85,7 @@ async function main() {
   const runningStyles = dailyCandidateStyleIds(runningIds, variants, STYLES.map((style) => style.id));
   for (const style of runningStyles) {
     // 低估值候选来自审核后的 reviewed feed，其余原版策略使用对应 watchList。
-    if (style !== "value") continue;
+    if (!LIVE_NEW_BUYS_ENABLED || style !== "value") continue;
     const list = watchList(uni.quotes, style as (typeof STYLES)[number]["id"], DEFAULT_RULES, () => true);
     picks[style] = {
       策略: names[style] ?? strategyNameOf({ style, variant: null }, variants),
@@ -98,6 +98,7 @@ async function main() {
   // 之前 dailyCandidateStyleIds 故意排除变体，导致 rebound-hold12 每天偷偷建仓赚钱、
   // 候选推送里却从来看不到它（用户「没跟上」的根因）。这里按变体 id 单列，标注清楚。
   for (const v of variants) {
+    if (PAUSED_VARIANTS.has(v.id) || v.id === "rebound-hold12") continue; // 暂停新仓/回吐观察期不推实盘买入
     if (v.status !== "running" && v.status !== "promoted") continue;
     if (!runningIds.has(v.id)) continue;              // 只列真正在跑的变体
     if (picks[v.id]) continue;                         // 避免重复
@@ -116,7 +117,7 @@ async function main() {
     const reviewed = JSON.parse(await readFile(join(process.cwd(), "data", "signals", "reviewed.json"), "utf8")) as {
       signals?: { code: string; name: string; buyPrice?: number; verdict?: string; leg?: string; strategy?: string }[];
     };
-    const okLong = runningIds.has("value")
+    const okLong = LIVE_NEW_BUYS_ENABLED && runningIds.has("value")
       ? (reviewed.signals ?? []).filter((s) => s.verdict === "ok" && s.leg === "long" && (!s.strategy || s.strategy === "value"))
       : [];
     if (okLong.length) {

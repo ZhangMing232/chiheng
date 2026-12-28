@@ -249,7 +249,9 @@ async function main() {
   console.log(`审核完成：🟢 ${ok.length} 可执行 | 🟡 ${warn.length} 需观望 | ⚪ ${skip.length} 跳过\n`);
 
   // 腿归属：新候选文件带 leg 字段；旧文件按策略名回退（规则在 scripts/lib/signal-legs.ts）
-  const longRows = reviewed.filter((r) => legOf(r) !== "short"); // relay 封禁后无 short，双保险
+  // 2026-12-28 全面止损收敛：LIVE_NEW_BUYS_ENABLED=false 时竞价审核仍记录数据，但不给用户推新买入。
+  const { LIVE_NEW_BUYS_ENABLED } = await import("../src/lib/market/strategies.ts");
+  const longRows = LIVE_NEW_BUYS_ENABLED ? reviewed.filter((r) => legOf(r) !== "short") : []; // relay 封禁后无 short，双保险
 
   // 窗口标记：只有 9:26~12:00 的腾讯「开盘价」才是今晨竞价；别的时间跑（手动预演/
   // 补跑）拿到的是当日开盘价代用——标【预演】，不让代用数字冒充竞价。
@@ -317,11 +319,11 @@ async function main() {
               : "温和 —— 中性，只做有题材支撑的票";
     const out: string[] = [];
     out.push(
-      `涨停 ${snap?.limitUp?.length ?? 0} 只　连板 ${ladderCount} 只　最高 ${maxStreak} 板\n跌停 ${snap?.limitDown?.length ?? 0} 只　炸板率 ${br != null ? (br * 100).toFixed(0) + "%" : "—"}`,
+      `涨停 ${snap?.limitUp?.length ?? 0} 只 · 连板 ${ladderCount} 只 · 最高 ${maxStreak} 板\n跌停 ${snap?.limitDown?.length ?? 0} 只 · 炸板率 ${br != null ? (br * 100).toFixed(0) + "%" : "—"}`,
     );
     out.push(`情绪：${mood}`);
     for (const t of (th?.hot ?? []).slice(0, 6)) {
-      out.push(`· ${t.name}\n  涨停 ${t.limitUp} 只　均涨幅 ${t.avg > 0 ? "+" : ""}${t.avg.toFixed(1)}%　龙头 ${t.leader?.name ?? "—"}`);
+      out.push(`· ${t.name}\n  涨停 ${t.limitUp} 只 · 均涨幅 ${t.avg > 0 ? "+" : ""}${t.avg.toFixed(1)}% · 龙头 ${t.leader?.name ?? "—"}`);
     }
     return out;
   })();
@@ -350,7 +352,7 @@ async function main() {
       return [
         `${mark} ${r.name}（${r.code}）`,
         ...orderLines,
-        `   竞价审核价：${r.auctionPrice ?? "—"}　偏离昨收 ${gapText(r)}`,
+        `   竞价审核价：${r.auctionPrice ?? "—"} · 偏离昨收 ${gapText(r)}`,
       ].join("\n");
     };
 

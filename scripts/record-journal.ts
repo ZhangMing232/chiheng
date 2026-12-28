@@ -61,7 +61,7 @@ import { readPrefs } from "../src/lib/market/prefs-file.ts";
 import { matchPrefs } from "../src/lib/market/prefs.ts";
 import { loadIndices, loadKline, loadUniverse } from "../src/lib/market/quotes.functions.ts";
 import { HOLD_SESSIONS, limitTag, planExit } from "../src/lib/market/model.ts";
-import { ACTIVE_STYLES, PAUSED_VARIANTS, DEEP_SCAN_TOP, deepScanChallengerBuy, holdOf, specWatchList, STYLES, styleOf, takeBuys, takeChallengerBuy, watchList, type StyleId } from "../src/lib/market/strategies.ts";
+import { ACTIVE_STYLES, LIVE_NEW_BUYS_ENABLED, PAUSED_VARIANTS, DEEP_SCAN_TOP, deepScanChallengerBuy, holdOf, specWatchList, STYLES, styleOf, takeBuys, takeChallengerBuy, watchList, type StyleId } from "../src/lib/market/strategies.ts";
 import { planForesightBuys } from "../src/lib/market/foresight-book.ts";
 import { loadAvoidIndex } from "../src/lib/market/lhb-avoid-index.server.ts";
 import { loadRelay } from "../src/lib/market/sectors.ts";
@@ -1024,7 +1024,7 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
     // 只跑还在用的那几套。停掉的两套仍留在页面上查看，但不再自动建仓。
     // 策略闸停用的也跳过（evaluateGate 在上面判过）——只停新仓，下面的结算照跑。
     // 预算满时 budgetFull=true → 整个开仓循环跳过（含下面的挑战者），结算段不受影响。
-    for (const style of budgetFull ? [] : ACTIVE_STYLES) {
+    for (const style of budgetFull || !LIVE_NEW_BUYS_ENABLED ? [] : ACTIVE_STYLES) {
       if (gateDisabled.has(style)) continue;
       const list =
         style === "relay"

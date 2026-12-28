@@ -360,6 +360,12 @@ export const PAUSED_VARIANTS: ReadonlySet<string> = new Set([
   "despair-hold90",
   "despair-hold150",
 ]);
+/**
+ * 2026-12-28 用户拍板全面止损收敛（小组复算：value 母体 135 笔期望 −0.27%、扣费≈0，
+ * 所有正子集都是按结果分组不可事前交易）：暂停 ACTIVE_STYLES 实盘/账本新开仓，
+ * 存量持仓止损止盈/到期照常结算。新假设须预登记 + 确认窗验证通过后才可改回 true。
+ */
+export const LIVE_NEW_BUYS_ENABLED = false;
 /** 已淘汰家族（2026-11-09 用户拍板 + gen2 判决）：不再建仓、只结算历史仓，
  *  变体判赢也无现役席位（rebound 还被白皮书 §3.4 明文封禁「任何变体此路不通」）。
  *  AI 不许给它们提名挑战者，记账进程不给它们的挑战者买新仓——两处闸共用这一个名单。 */
