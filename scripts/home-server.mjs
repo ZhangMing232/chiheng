@@ -1331,19 +1331,7 @@ function runDailyCandidates() {
     dailyCandidatesRunning = false;
     if (code === 0) {
       writeFileSync(stampPath, String(Date.now()));
-      // 深谷观察名单（2026-12-19）：跟每日研究名单同批生成，供 resume-progress 推送。
-      // 有买点才推，没买点不打扰。
-      const dv = spawnT(
-        process.execPath,
-        ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/deep-valley-signal.ts"],
-        { stdio: "inherit" },
-      );
-      dv.on("error", (err) => {
-        console.error(`深谷观察名单拉起失败:`, err.message);
-      });
-      dv.on("close", (dvCode) => {
-        if (dvCode !== 0) console.error(`深谷观察名单失败（exit ${dvCode}）`);
-      });
+      // 2026-12-28 用户理念整理：深谷已被证伪淘汰，不再每天生成深谷观察名单干扰主流程。
     } else {
       console.error(`每日研究名单失败（exit ${code}），下个 tick 重试`);
     }
@@ -1352,39 +1340,39 @@ function runDailyCandidates() {
 runDailyCandidates();
 every(runDailyCandidates, 60_000);
 
-let resumeProgressRunning = false;
-function runResumeProgress() {
-  // 休市不跑：周末/假日没有新行情，跑出来的 stamp 是伪新鲜数据。
+// ── 赤轨赚钱信号主推送（2026-12-28 用户理念整理）──
+// 原 D-RESUME 进度推送（rebound/trend 死策略日报）已淘汰下线；
+// 替换为【ETF 趋势轮动】每日买卖单（回测 o2o t=2.24 年化~21% 回撤12.4%，每日真实跟踪，不符预期自动否决）：
+//   08:52 开盘前推送今日建仓/调仓指令；15:22 收盘后结算净值并推送明日目标信号。
+let etfRotationRunning = false;
+function runEtfRotation() {
   const _day = shDay();
   if (!isMarketOpen(_day)) return;
-  if (resumeProgressRunning) return;
+  if (etfRotationRunning) return;
   const _m = shMinutes();
   const hour = Math.floor(_m / 60);
   const min = _m % 60;
-  if (hour < 15 || (hour === 15 && min < 45)) return;
-  const stampPath = `data/.resume-progress-${shDay()}.stamp`;
-  if (existsSync(stampPath)) return;
-  resumeProgressRunning = true;
-  const child = spawnT(
-    process.execPath,
-    ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/resume-progress.ts"],
-    { stdio: "inherit" },
-  );
+  const isAm = hour === 8 && min >= 52 || hour === 9 && min < 25;
+  const isPm = hour > 15 || (hour === 15 && min >= 22);
+  if (!isAm && !isPm) return;
+  const mode = isAm ? "am" : "pm";
+  const stampPath = `data/etf-rotation-push-${_day}-${mode}.stamp`;
+  // 注意：am 的 stamp 用信号日判重（脚本内部按信号日去重，此处外层按日历日只控制当日只尝试成功一次）
+  if (existsSync(stampPath) && isAm) return;
+  etfRotationRunning = true;
+  const args = ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/etf-rotation-native.ts", "--push", ...(isAm ? ["--am"] : [])];
+  const child = spawnT(process.execPath, args, { stdio: "inherit" });
   child.on("error", (err) => {
-    console.error(`D-RESUME 进度推送拉起失败:`, err.message);
-    resumeProgressRunning = false;
+    console.error(`ETF轮动信号拉起失败:`, err.message);
+    etfRotationRunning = false;
   });
   child.on("close", (code) => {
-    resumeProgressRunning = false;
-    if (code === 0) {
-      writeFileSync(stampPath, String(Date.now()));
-    } else {
-      console.error(`D-RESUME 进度推送失败（exit ${code}），下个 tick 重试`);
-    }
+    etfRotationRunning = false;
+    if (code === 0) writeFileSync(stampPath, String(Date.now()));
+    else console.error(`ETF轮动信号失败（exit ${code}）`);
   });
 }
-runResumeProgress();
-every(runResumeProgress, 60_000);
+every(runEtfRotation, 60_000);
 
 every(runAnnouncementsFetch, 60_000);
 every(runPreflight, 60_000);
