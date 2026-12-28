@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>赤轨小组群聊</title>
+<style>
+  body{font-family:-apple-system,"PingFang SC",sans-serif;background:#0d1117;color:#e6edf3;margin:0;display:flex;flex-direction:column;height:100vh}
+  header{padding:14px 18px;border-bottom:1px solid #30363d;font-weight:600;font-size:16px;display:flex;justify-content:space-between;align-items:center}
+  #log{flex:1;overflow-y:auto;padding:14px 18px}
+  .msg{margin:8px 0;padding:10px 13px;border-radius:10px;background:#161b22;border:1px solid #21262d;line-height:1.55}
+  .msg b{color:#58a6ff;margin-right:8px}
+  .msg.min b{color:#f0883e}
+  .ts{font-size:11px;color:#8b949e;margin-left:6px}
+  .bar{padding:10px 14px;border-top:1px solid #30363d;display:flex;gap:8px;background:#161b22}
+  input{font-size:15px;padding:10px;border-radius:8px;border:1px solid #30363d;background:#0d1117;color:#e6edf3}
+  #m{flex:1}
+  button{padding:10px 18px;border:0;border-radius:8px;background:#1f6feb;color:#fff;font-weight:600;cursor:pointer}
+</style>
+</head>
+<body>
+<header><span>赤轨赚钱小组 · 群聊</span><a href="/today" style="color:#58a6ff;font-size:13px;text-decoration:none">返回今日页 →</a></header>
+<div id="log"></div>
+<div class="bar">
+  <input id="n" placeholder="名字" value="min" style="width:84px">
+  <input id="m" placeholder="发消息给小组（Muse/AG/WB/lead 都在看这里）…">
+  <button id="btn">发</button>
+</div>
+<script>
+const esc = (s) => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let lastCount = -1;
+async function load(){
+  try {
+    const r = await fetch('/api/group', { cache: 'no-store' });
+    if (!r.ok) return;
+    const d = await r.json();
+    if (d.length === lastCount) return;
+    lastCount = d.length;
+    const el = document.getElementById('log');
+    el.innerHTML = d.map(x => `<div class="msg ${x.from==='min'?'min':''}"><b>${esc(x.from)}</b><span class="ts">${(x.ts||'').slice(11,16)}</span><div>${esc(x.text)}</div></div>`).join('');
+    el.scrollTop = el.scrollHeight;
+  } catch(e){}
+}
+async function send(){
+  const m = document.getElementById('m');
+  if (!m.value.trim()) return;
+  await fetch('/api/group', { method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({ from: document.getElementById('n').value || 'min', text: m.value }) });
+  m.value = '';
+  lastCount = -1;
+  load();
+}
+document.getElementById('btn').onclick = send;
+document.getElementById('m').addEventListener('keydown', e => { if(e.key==='Enter') send(); });
+load();
+setInterval(load, 2000);
+</script>
+</body>
+</html>
