@@ -158,7 +158,6 @@ export function GroupOffice3D({ activeName }: { activeName: string }) {
       const tick = () => {
         raf = requestAnimationFrame(tick);
         const t = clock.getElapsedTime();
-        if (!dragging) theta += 0.0006;
         const r = 13.5;
         camera.position.set(r * Math.sin(phi) * Math.sin(theta), r * Math.cos(phi) + 1.2, r * Math.sin(phi) * Math.cos(theta));
         camera.lookAt(0, 1.15, 0);
