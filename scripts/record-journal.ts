@@ -61,7 +61,7 @@ import { readPrefs } from "../src/lib/market/prefs-file.ts";
 import { matchPrefs } from "../src/lib/market/prefs.ts";
 import { loadIndices, loadKline, loadUniverse } from "../src/lib/market/quotes.functions.ts";
 import { HOLD_SESSIONS, limitTag, planExit } from "../src/lib/market/model.ts";
-import { ACTIVE_STYLES, DEEP_SCAN_TOP, deepScanChallengerBuy, holdOf, specWatchList, STYLES, styleOf, takeBuys, takeChallengerBuy, watchList, type StyleId } from "../src/lib/market/strategies.ts";
+import { ACTIVE_STYLES, PAUSED_VARIANTS, DEEP_SCAN_TOP, deepScanChallengerBuy, holdOf, specWatchList, STYLES, styleOf, takeBuys, takeChallengerBuy, watchList, type StyleId } from "../src/lib/market/strategies.ts";
 import { planForesightBuys } from "../src/lib/market/foresight-book.ts";
 import { loadAvoidIndex } from "../src/lib/market/lhb-avoid-index.server.ts";
 import { loadRelay } from "../src/lib/market/sectors.ts";
@@ -1122,6 +1122,7 @@ async function runBook(userId: string, book: Book, expectedVersion: string | nul
         // （当前 strategy-gates.json 只记原版 style，变体有自己的判决链。）
         const chalDisabled = gateDisabled.has(chal.id);
         if (chalDisabled) continue;
+        if (PAUSED_VARIANTS.has(chal.id)) continue;
         const ownToday = todayTrades.filter((t) => t.variant === chal.id).length;
         if (ownToday >= 1) {
           // 预登记铁律「每天限 1 只」：10-21 曾连跑 32 分钟买 3 只，必须留痕。

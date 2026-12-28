@@ -76,7 +76,7 @@ async function main() {
 
   // 候选只能来自近五个账本交易日实际开仓的策略；不维护独立策略清单。
   // 变体使用 challengers.json 提供的母策略映射；配置不会让它绕过近期账本状态。
-  const { watchList, STYLES } = await import("../src/lib/market/strategies.ts");
+  const { watchList, STYLES, PAUSED_VARIANTS } = await import("../src/lib/market/strategies.ts");
   const { loadUniverse } = await import("../src/lib/market/quotes.functions.ts");
   const { DEFAULT_RULES } = await import("../src/lib/market/rules.ts");
   const uni = await loadUniverse();
@@ -85,7 +85,7 @@ async function main() {
   const runningStyles = dailyCandidateStyleIds(runningIds, variants, STYLES.map((style) => style.id));
   for (const style of runningStyles) {
     // 低估值候选来自审核后的 reviewed feed，其余原版策略使用对应 watchList。
-    if (style === "value") continue;
+    if (style !== "value") continue;
     const list = watchList(uni.quotes, style as (typeof STYLES)[number]["id"], DEFAULT_RULES, () => true);
     picks[style] = {
       策略: names[style] ?? strategyNameOf({ style, variant: null }, variants),
