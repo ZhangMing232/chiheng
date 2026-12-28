@@ -341,8 +341,25 @@ export function cycleStyle<T>(order: readonly T[], current: T, dir: -1 | 1): T |
  * 结算不依赖这张表：record-journal.ts:723 按 day.trades 遍历，下线策略的
  * 未结持仓照常走到期（breakout 下线时还有 10 笔未平仓）。
  */
-/** 2026-11-05 二代判决后的现役清单。下线与重开条件见上面那段，别在这里改口径。 */
-export const ACTIVE_STYLES: StyleId[] = ["value", "despair"];
+/**
+ * 2026-11-05 二代判决后的现役清单。
+ * 2026-12-28 用户拍板止血：despair 近30天扣费均 −6.07%、超额 −4.54pp（胜率13%）移出 ACTIVE_STYLES 只停新开仓，
+ * 存量持仓止损/到期照常结算（结算遍历 day.trades 不依赖本表）。
+ */
+export const ACTIVE_STYLES: StyleId[] = ["value"];
+/**
+ * 2026-12-28 用户拍板暂停新开仓的变体（近30天超额跑输母体或无超额）：
+ * 只停 record-journal 和 daily-candidates 的新开推荐，不改 challengers.json 判决状态，存量持仓照常结算。
+ * rebound-hold12（已 promote，保留观察）和 value 母体不在此列。
+ */
+export const PAUSED_VARIANTS: ReadonlySet<string> = new Set([
+  "value-stop8",
+  "value-stop10",
+  "value-stop12-t25",
+  "trend-stop8",
+  "despair-hold90",
+  "despair-hold150",
+]);
 /** 已淘汰家族（2026-11-09 用户拍板 + gen2 判决）：不再建仓、只结算历史仓，
  *  变体判赢也无现役席位（rebound 还被白皮书 §3.4 明文封禁「任何变体此路不通」）。
  *  AI 不许给它们提名挑战者，记账进程不给它们的挑战者买新仓——两处闸共用这一个名单。 */
