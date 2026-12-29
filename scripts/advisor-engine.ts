@@ -70,6 +70,18 @@ function tradingDaysBetween(fromDate: string, toDate: string, bars: { date: stri
 /** 候选信号池（只放当前最硬的模型信号；按用户思路：可换方法但全部归一为买卖指令） */
 async function generateSignals(): Promise<Omit<Pos, "id" | "shares" | "status">[]> {
   const out: Omit<Pos, "id" | "shares" | "status">[] = [];
+  let mktBelowMA20 = false;
+  try {
+    const b300 = await fetchDayCloses("sh510300", 25);
+    if (b300.length >= 21) {
+      const last = b300[b300.length - 1]!;
+      const t = todayCN();
+      const refIdx = last.date === t ? b300.length - 2 : b300.length - 1;
+      const win = b300.slice(refIdx - 19, refIdx + 1);
+      const ma20 = win.reduce((a, b) => a + b.c, 0) / win.length;
+      mktBelowMA20 = b300[refIdx]!.c < ma20;
+    }
+  } catch { /* ignore */ }
   const today = todayCN();
 
   // 1) 极端超跌信号（宽基 ETF 昨日收盘跌幅 ≥ 2% → 今天开盘买，5 日卖出，单仓 15%）
@@ -109,13 +121,17 @@ async function generateSignals(): Promise<Omit<Pos, "id" | "shares" | "status">[
         const bars = await fetchDayCloses(id, 15);
         const last = bars[bars.length - 1]!;
         const p = last.c;
+        // 实盘风控（WB/AG 验证）：大盘低于 MA20 时总权益仓位压半仓，单只也只配 10%；纳指等停牌/高溢价标的跳过
+        const defScale = mktBelowMA20 ? 0.5 : 1;
+        if (id === "sh513100" || id === "sz159941" || id === "sh513300") continue;
         out.push({
           code: id, name: (id === "sh512690" ? "酒ETF" : id === "sz159928" ? "消费ETF" : id),
           openPrice: 0, entryLimit: Number((p * 0.998).toFixed(3)),
           amount: 0, buyDate: today, stop: Number((p * 0.96).toFixed(3)),
           target: Number((p * 1.08).toFixed(3)), maxHoldDays: 20,
-          reason: "趋势轮动主线",
-        });
+          reason: `趋势轮动主线${mktBelowMA20 ? "（大盘MA20下方减半仓防守）" : ""}`,
+          scale: defScale,
+        } as any);
       }
     }
   } catch { /* skip */ }
@@ -201,7 +217,8 @@ export async function runAdvisorTick(mode: "morning" | "close" | "tick") {
       // 同一标的一天最多推一次
       const sameDay = book.positions.find((p) => p.code === s.code && p.buyDate === today);
       if (sameDay) continue;
-      const perAmount = Math.round(book.capital * (s.reason.includes("超跌") ? 0.2 : book.singlePct));
+      const sc = (s as any).scale ?? 1;
+      const perAmount = Math.round(book.capital * (s.reason.includes("超跌") ? 0.2 : book.singlePct * sc));
       const shares = Math.floor(perAmount / s.entryLimit / 100) * 100;
       const pos: Pos = {
         ...s, id: `${today}-${s.code}`, shares, amount: shares * s.entryLimit, status: "pending",
