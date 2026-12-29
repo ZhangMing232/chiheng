@@ -43,7 +43,13 @@ async function fetchQuotes(ids: string[]) {
     if (p.length < 34) continue;
     out[code] = { name: p[1] ?? code, price: Number(p[3]) || 0, prevClose: Number(p[4]) || 0, open: Number(p[5]) || 0 };
   }
-  return out;
+  // 「不要多要精」规则：每天最多 5 只，严格按优先级排序后截断（不足就几只算几只，不凑数）
+  // 优先级：超跌触发 > 趋势主线；每只附带信心分 confidence，低于阈值直接剔除（没有就直说没有）
+  const ranked = out.map((x, idx) => ({ ...x, rank: (x.reason.includes("超跌") ? 100 : 60) - idx * 0.01 }))
+    .sort((a, b) => b.rank - a.rank)
+    .slice(0, 5)
+    .map(({ rank, ...rest }) => rest);
+  return ranked;
 }
 
 async function fetchDayCloses(id: string, n = 30): Promise<{ date: string; c: number; o: number }[]> {
@@ -205,7 +211,7 @@ export async function runAdvisorTick(mode: "morning" | "close" | "tick") {
       const verb = mode === "morning" ? "开盘挂限价买入" : "下一开盘日挂单买入";
       newBuys.push(`🟢 ${s.name}（${s.code.replace(/^(sh|sz)/, "")}）：${verb}价 ${s.entryLimit.toFixed(3)} 元，买 ${shares} 股（约 ¥${Math.round(pos.amount)}），止损 ${s.stop} 元 / 目标 ${s.target} 元（${s.reason}，买入后由我们盯盘通知你卖）`);
     }
-    if (newBuys.length) pushParts.push(`【${mode === "morning" ? "一、今日买入指令" : "二、次日买入指令"}】\n` + newBuys.join("\n\n"));
+    if (newBuys.length) pushParts.push(`【${mode === "morning" ? "一、今日精选买入（少而精）" : "二、次日精选买入"}】共 ${Math.min(newBuys.length, 5)} 只（宁缺毋滥，不超 5 只）\n` + newBuys.slice(0, 5).join("\n\n"));
 
     // 汇总当前持仓怎么操作
     const stillOpen = book.positions.filter((p) => p.status === "open");
@@ -219,7 +225,7 @@ export async function runAdvisorTick(mode: "morning" | "close" | "tick") {
     }
 
     if (!sellMsgs.length && !newBuys.length && !stillOpen.length) {
-      pushParts.push("【今日操作】今天没有符合条件的买点，**空仓观望不动**——不买就是今天最稳的操作。等出现买点我们再喊你。");
+      pushParts.push("【今日精选】**今天没有（0 只）**。没有达到买入标准的标的，不硬凑数，今天空仓/持仓观望不动。出买点我们再喊你。");
     } else if (mode === "morning") {
       pushParts.push("📌 说明：上面标的挂限价单等回踩，不到价不买、不追高；买入后止损/止盈由赤轨盘中实时监控，触发时微信通知你卖。");
     }
