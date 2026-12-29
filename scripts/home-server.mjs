@@ -1344,35 +1344,51 @@ every(runDailyCandidates, 60_000);
 // 原 D-RESUME 进度推送（rebound/trend 死策略日报）已淘汰下线；
 // 替换为【ETF 趋势轮动】每日买卖单（回测 o2o t=2.24 年化~21% 回撤12.4%，每日真实跟踪，不符预期自动否决）：
 //   08:52 开盘前推送今日建仓/调仓指令；15:22 收盘后结算净值并推送明日目标信号。
-let etfRotationRunning = false;
-function runEtfRotation() {
-  const _day = shDay();
-  if (!isMarketOpen(_day)) return;
-  if (etfRotationRunning) return;
-  const _m = shMinutes();
-  const hour = Math.floor(_m / 60);
-  const min = _m % 60;
-  const isAm = hour === 8 && min >= 52 || hour === 9 && min < 25;
-  const isPm = hour > 15 || (hour === 15 && min >= 22);
-  if (!isAm && !isPm) return;
-  const mode = isAm ? "am" : "pm";
-  const stampPath = `data/etf-rotation-push-${_day}-${mode}.stamp`;
-  // 注意：am 的 stamp 用信号日判重（脚本内部按信号日去重，此处外层按日历日只控制当日只尝试成功一次）
-  if (existsSync(stampPath) && isAm) return;
-  etfRotationRunning = true;
-  const args = ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/etf-rotation-native.ts", "--push", ...(isAm ? ["--am"] : [])];
-  const child = spawnT(process.execPath, args, { stdio: "inherit" });
+// ── 赤轨全权投顾模式（2026-12-29 min 拍板最高模式）──
+// min 不参与策略过程，只要「开盘前/盘中买进去、到点喊卖出」的具体买卖指令；方法团队自己迭代。
+let advisorRunning = false;
+function runAdvisorEngine() {
+  const day = shDay();
+  if (!isMarketOpen(day)) return;
+  if (advisorRunning) return;
+  const m = shMinutes();
+  const hm = `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+  let mode = "tick";
+  const amStamp = `data/advisor-${day}-morning.stamp`;
+  const pmStamp = `data/advisor-${day}-close.stamp`;
+  if ((hm >= "08:50" && hm < "09:25") && !existsSync(amStamp)) {
+    mode = "morning";
+  } else if ((hm >= "15:25" && hm < "16:30") && !existsSync(pmStamp)) {
+    mode = "close";
+  } else {
+    if (hm < "09:30" || hm > "14:55") return;
+    const tickStamp = "data/advisor-last-tick.stamp";
+    try {
+      if (existsSync(tickStamp) && Date.now() - statSync(tickStamp).mtimeMs < 180_000) return;
+    } catch { /* run */ }
+    writeFileSync(tickStamp, String(Date.now()));
+  }
+  advisorRunning = true;
+  const flag = mode === "morning" ? "--morning" : mode === "close" ? "--close" : "--tick";
+  const child = spawnT(
+    process.execPath,
+    ["--experimental-strip-types", "--import", "./scripts/alias.mjs", "scripts/advisor-engine.ts", flag, "--push"],
+    { stdio: "inherit" },
+  );
   child.on("error", (err) => {
-    console.error(`ETF轮动信号拉起失败:`, err.message);
-    etfRotationRunning = false;
+    console.error("投顾信号引擎拉起失败:", err.message);
+    advisorRunning = false;
   });
   child.on("close", (code) => {
-    etfRotationRunning = false;
-    if (code === 0) writeFileSync(stampPath, String(Date.now()));
-    else console.error(`ETF轮动信号失败（exit ${code}）`);
+    advisorRunning = false;
+    if (code === 0) {
+      if (mode === "morning") writeFileSync(amStamp, String(Date.now()));
+      if (mode === "close") writeFileSync(pmStamp, String(Date.now()));
+    } else console.error(`投顾信号引擎退出 ${code}`);
   });
 }
-every(runEtfRotation, 60_000);
+every(runAdvisorEngine, 60_000);
+runAdvisorEngine();
 
 every(runAnnouncementsFetch, 60_000);
 every(runPreflight, 60_000);
