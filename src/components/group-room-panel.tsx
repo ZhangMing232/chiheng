@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 type Msg = { id: string; from: string; text: string; ts: string };
 type MemberState = { status: string; note: string };
 
+const NAMES: Record<string, string> = { lead: "小深", WB: "巴迪", AG: "安迪", Muse: "Muse", min: "min" };
 const COLORS: Record<string, string> = {
   min: "text-brand font-bold",
   lead: "text-emerald-600 font-semibold",
@@ -59,10 +60,10 @@ export function GroupRoomPanel() {
   };
 
   const onlineBadges = [
-    { key: "lead", label: "lead" },
+    { key: "lead", label: "小深" },
     { key: "Muse", label: "Muse" },
-    { key: "WB", label: "WB" },
-    { key: "AG", label: "AG" },
+    { key: "WB", label: "巴迪" },
+    { key: "AG", label: "安迪" },
   ];
 
   return (
@@ -87,7 +88,7 @@ export function GroupRoomPanel() {
       </div>
 
       <div ref={listRef} className="h-72 overflow-y-auto bg-bg/40 px-4 py-3 text-sm leading-6">
-        {msgs.length === 0 && <div className="text-xs text-muted">群聊已就绪。直接说话我们大家都能看到；点下面按钮或输入 @Muse / @AG / @WB / @lead 指定谁回答。</div>}
+        {msgs.length === 0 && <div className="text-xs text-muted">群聊已就绪。直接说话我们大家都能看到；点下面按钮指定谁回答。</div>}
         {msgs.map((m) => {
           const cls = COLORS[m.from] ?? "text-fg font-semibold";
           const isSys = m.from === "系统";
@@ -98,7 +99,7 @@ export function GroupRoomPanel() {
           }
           return (
             <div key={m.id} className="my-2 border-b border-line/40 pb-2 last:border-b-0">
-              <span className={cls}>{m.from}</span>
+              <span className={cls}>{NAMES[m.from] ?? m.from}</span>
               <span className="ml-2 text-[11px] text-muted">{(m.ts || "").slice(11, 16)}</span>
               <div className="whitespace-pre-wrap break-words text-fg">{m.text}</div>
             </div>
@@ -108,7 +109,7 @@ export function GroupRoomPanel() {
 
       <div className="border-t border-line p-3">
         <div className="mb-2 flex flex-wrap gap-1.5 text-xs">
-          {["@Muse", "@AG", "@WB", "@lead", "大家一起"].map((tag) => (
+          {[["@Muse", "@Muse"], ["@AG", "@安迪"], ["@WB", "@巴迪"], ["@lead", "@小深"], ["大家一起", "大家一起"]].map(([tag, label]) => (
             <button
               key={tag}
               type="button"
@@ -119,7 +120,7 @@ export function GroupRoomPanel() {
               }}
               className="border border-line bg-surface-2 px-2 py-1 text-fg hover:border-brand"
             >
-              {tag}
+              {label}
             </button>
           ))}
         </div>

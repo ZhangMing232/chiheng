@@ -19,6 +19,7 @@ import {
   BookOpen,
   CalendarRange,
   Compass,
+  CloudSun,
   ChevronDown,
   Coins,
   FlaskConical,
@@ -54,31 +55,35 @@ function AccountChip() {
   useEffect(() => setMounted(true), []);
   // 会话缓存可能早于水合完成；首帧统一占位，挂载后显示实际身份。
   if (!mounted || isPending) return <span className="inline-block h-8 w-16 shrink-0" aria-label="正在读取账号" />;
-  if (!user) {
-    return (
-      <Link
-        to="/login"
-        className="inline-flex h-8 shrink-0 items-center rounded border border-line bg-surface px-3 text-sm text-muted hover:bg-surface-2 hover:text-fg"
-      >
-        登录
-      </Link>
-    );
-  }
-  const label = user.primaryEmail ?? user.displayName ?? user.id;
-  const short = label.length > 14 ? `${label.slice(0, 13)}…` : label;
+  // 本地自用场景登录权重不高：收进「账号」菜单，顶栏只留一个入口。
+  const label = user ? (user.primaryEmail ?? user.displayName ?? user.id) : "未登录";
+  const short = user ? (label.length > 14 ? `${label.slice(0, 13)}…` : label) : "账号";
   return (
-    <Link
-      to="/membership"
-      title={`${label} · ${planLabel(user.plan)}`}
-      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded border border-line bg-surface px-3 text-sm text-muted hover:bg-surface-2 hover:text-fg"
-    >
-      <span className="max-w-36 truncate">{short}</span>
-      {isPaidPlan(user.plan) && (
-        <span className="rounded bg-brand-soft px-1.5 py-0.5 text-[12px] font-medium text-brand-text">
-          {planLabel(user.plan)}
-        </span>
-      )}
-    </Link>
+    <details className="group/account relative shrink-0">
+      <summary
+        title={user ? `${label} · ${planLabel(user.plan)}` : "账号与登录"}
+        className="inline-flex h-8 cursor-pointer list-none items-center gap-1.5 rounded border border-line bg-surface px-3 text-sm text-muted hover:bg-surface-2 hover:text-fg [&::-webkit-details-marker]:hidden"
+      >
+        <span className="max-w-36 truncate">{short}</span>
+        {user && isPaidPlan(user.plan) && (
+          <span className="rounded bg-brand-soft px-1.5 py-0.5 text-[12px] font-medium text-brand-text">
+            {planLabel(user.plan)}
+          </span>
+        )}
+        <ChevronDown className="size-3" aria-hidden />
+      </summary>
+      <div className="absolute right-0 z-30 mt-2 hidden w-44 flex-col rounded border border-line bg-surface p-1 group-open/account:flex">
+        {user ? (
+          <span className="truncate px-2.5 py-1.5 text-[12px] text-muted" title={label}>{label} · {planLabel(user.plan)}</span>
+        ) : null}
+        <Link to={user ? "/membership" : "/login"} className="rounded px-2.5 py-2 text-sm text-muted hover:bg-surface-2 hover:text-fg">
+          {user ? "会员与定价" : "登录"}
+        </Link>
+        <Link to="/settings" className="rounded px-2.5 py-2 text-sm text-muted hover:bg-surface-2 hover:text-fg">
+          设置与状态
+        </Link>
+      </div>
+    </details>
   );
 }
 
@@ -122,7 +127,7 @@ function AccountChip() {
  */
 const SIDEBAR: {
   label: string;
-  items: { to: "/" | "/today" | "/decision" | "/watch" | "/watch/history" | "/review" | "/flow" | "/youzi" | "/themes" | "/cycle" | "/interval" | "/rs" | "/research" | "/my-stocks" | "/news" | "/overseas" | "/strategies/screener" | "/strategies/positions" | "/hub" | "/factors" | "/ai" | "/settings"; label: string; icon: LucideIcon }[];
+  items: { more?: boolean; to: "/" | "/today" | "/decision" | "/watch" | "/watch/history" | "/review" | "/flow" | "/youzi" | "/themes" | "/cycle" | "/interval" | "/rs" | "/research" | "/my-stocks" | "/news" | "/overseas" | "/strategies/screener" | "/strategies/positions" | "/hub" | "/factors" | "/ai" | "/settings" | "/weather" | "/group"; label: string; icon: LucideIcon }[];
 }[] = [
   // 2026-11-13 按设计稿重排：五组，和 design/redesign-2026-11 的侧栏一致。
   //   今天 → 干什么（决策）
@@ -135,6 +140,7 @@ const SIDEBAR: {
   {
     label: "今天",
     items: [
+      { to: "/weather", label: "市场天气", icon: CloudSun },
       { to: "/today", label: "今日行动", icon: Compass },
     ],
   },
@@ -154,8 +160,8 @@ const SIDEBAR: {
     items: [
       { to: "/research", label: "个股研判", icon: Search },
       { to: "/cycle", label: "情绪周期", icon: Activity },
-      { to: "/interval", label: "区间统计", icon: CalendarRange },
-      { to: "/rs", label: "趋势中军", icon: Gauge },
+      { to: "/interval", label: "区间统计", icon: CalendarRange, more: true },
+      { to: "/rs", label: "趋势中军", icon: Gauge, more: true },
     ],
   },
   {
@@ -165,7 +171,7 @@ const SIDEBAR: {
       // 侧栏只留一个入口，/hub 已改重定向。
       { to: "/strategies/positions", label: "策略账本", icon: BookOpen },
       { to: "/strategies/screener", label: "策略选股", icon: LayoutList },
-      { to: "/factors", label: "因子实验室", icon: FlaskConical },
+      { to: "/factors", label: "因子实验室", icon: FlaskConical, more: true },
     ],
   },
   {
@@ -208,21 +214,28 @@ function navHit(path: string) {
 function SideNav() {
   const path = useRouterState({ select: (state) => state.location.pathname });
   const activeTo = navHit(path)?.to;
-  // 折叠状态记在浏览器里，默认全开——第一次来的人应该看见全部入口。
-  // localStorage 只能在 effect 里碰：服务端渲染阶段没有它（和 AlertBell 的已读水位同一个坑）。
-  const [closed, setClosed] = useState<string[]>([]);
+  // 折叠状态记在浏览器里。2026-12-24 UI 审查：默认只展开当前所在组，
+  // 五组全开时底部「我的」被截断要滚动；点组名随时展开，偏好会记住。
+  // 换新键名让旧的全开偏好不挡住新默认。localStorage 只能在 effect 里碰。
+  const activeGroup = navHit(path)?.group;
+  const [closed, setClosed] = useState<string[]>(() =>
+    SIDEBAR.map((g) => g.label).filter((label) => label !== activeGroup),
+  );
   useEffect(() => {
     try {
-      const saved = JSON.parse(localStorage.getItem("chiheng-nav-closed") ?? "[]");
-      if (Array.isArray(saved)) setClosed(saved.filter((item) => typeof item === "string"));
+      const raw = localStorage.getItem("chiheng-nav-closed-v2");
+      if (raw != null) {
+        const saved = JSON.parse(raw);
+        if (Array.isArray(saved)) setClosed(saved.filter((item) => typeof item === "string"));
+      }
     } catch {
-      /* 存坏了就当没存过，全开 */
+      /* 存坏了就当没存过，用默认 */
     }
   }, []);
   function toggle(label: string) {
     setClosed((prev) => {
       const next = prev.includes(label) ? prev.filter((item) => item !== label) : [...prev, label];
-      localStorage.setItem("chiheng-nav-closed", JSON.stringify(next));
+      localStorage.setItem("chiheng-nav-closed-v2", JSON.stringify(next));
       return next;
     });
   }
@@ -236,6 +249,11 @@ function SideNav() {
       /* 默认展开 */
     }
   }, []);
+  // 低频页（区间统计/趋势中军/因子实验室）收进组内「更多」，当前页在里面时自动展开。
+  const [moreOpen, setMoreOpen] = useState<string[]>([]);
+  function toggleMore(label: string) {
+    setMoreOpen((prev) => (prev.includes(label) ? prev.filter((x) => x !== label) : [...prev, label]));
+  }
   function toggleNarrow() {
     setNarrow((prev) => {
       const next = !prev;
@@ -284,14 +302,16 @@ function SideNav() {
                   type="button"
                   onClick={() => toggle(group.label)}
                   aria-expanded={open}
-                  className="px-num flex w-full items-center justify-between rounded px-3 pt-4 pb-1 text-[12px] tracking-[0.16em] text-muted hover:text-fg"
+                  className="flex w-full items-center justify-between rounded px-3 pt-4 pb-1 text-[12px] font-medium tracking-[0.08em] text-muted hover:text-fg"
                 >
-                  <span className="truncate">// {group.label}</span>
+                  <span className="truncate">{group.label}</span>
                   <ChevronDown className={"size-3 transition-transform " + (open ? "" : "-rotate-90")} aria-hidden />
                 </button>
               )}
               {open &&
-                group.items.map((item) => {
+                group.items
+                  .filter((item) => narrow || !item.more || moreOpen.includes(group.label) || item.to === activeTo)
+                  .map((item) => {
                   const active = activeTo === item.to;
                   const Icon = item.icon;
                   return (
@@ -318,6 +338,17 @@ function SideNav() {
                     </Link>
                   );
                 })}
+              {open && !narrow && group.items.some((item) => item.more) ? (
+                <button
+                  type="button"
+                  onClick={() => toggleMore(group.label)}
+                  aria-expanded={moreOpen.includes(group.label)}
+                  className="flex w-full items-center justify-between rounded px-3 py-1.5 text-[12px] text-muted hover:bg-surface-2 hover:text-fg"
+                >
+                  <span>{moreOpen.includes(group.label) ? "收起低频页" : "更多（低频页）"}</span>
+                  <ChevronDown className={"size-3 transition-transform " + (moreOpen.includes(group.label) ? "" : "-rotate-90")} aria-hidden />
+                </button>
+              ) : null}
             </div>
           );
         })}
@@ -381,7 +412,6 @@ function useSysStatus() {
   const rec = data?.rec ?? null;
   const uni = data?.uni ?? null;
   const at = rec?.at ?? null;
-  const ok = rec?.ok ?? false;
   const recorderStatus = recorderStatusOf(rec, serverNow);
   const readState = !data ? "loading" : data.recAvailable ? "ready" : "error";
   // snapshotAge 要的是「多久之前」（时长），不是时间戳——传 at 本身会算出
@@ -523,6 +553,7 @@ const COMMAND_EXTRAS: SiteCommand[] = [
 ];
 
 const COMMAND_TERMS_BY_PATH: Record<string, string> = {
+  "/weather": "weather 市场天气 状态 防守 进攻",
   "/today": "today dashboard 今天 怎么做",
   "/watch": "watch grid 盯盘",
   "/themes": "themes theme 题材",
@@ -1022,13 +1053,13 @@ export function Frame({
                 type="button"
                 onClick={() => void refresh()}
                 disabled={refreshing}
-                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded border border-line bg-surface px-3 text-sm text-muted hover:bg-surface-2 hover:text-fg disabled:opacity-60"
+                className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded border border-line bg-surface px-3 text-sm text-muted hover:bg-surface-2 hover:text-fg disabled:opacity-60"
               >
                 <RefreshCw className={"size-3.5 " + (refreshing ? "animate-spin" : "")} />
                 <span className="hidden sm:inline">刷新</span>
               </button>
               <details className="group/details relative hidden shrink-0 sm:block">
-                <summary className="cursor-pointer list-none rounded border border-line bg-surface px-2.5 py-1.5 text-xs text-muted hover:bg-surface-2 hover:text-fg [&::-webkit-details-marker]:hidden">显示</summary>
+                <summary className="inline-flex min-h-9 cursor-pointer list-none items-center rounded border border-line bg-surface px-3 py-1.5 text-[13px] text-muted hover:bg-surface-2 hover:text-fg [&::-webkit-details-marker]:hidden" title="主题、字号、配色">外观</summary>
                 {/* 关闭态必须真的藏住：曾只在 details 上加 relative、面板 absolute，
                     关闭态被实测点到面板里的「小」按钮压住顶栏说明文字（elementFromPoint 命中 span）。
                     hidden 直至 group 打开（Tailwind group-open 变体），不依赖 details 的默认 UA 行为。 */}
