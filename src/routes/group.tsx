@@ -43,8 +43,8 @@ function GroupPage() {
     <Frame wide>
             <div style={{ maxWidth: 860, margin: "0 auto", padding: "16px 12px", color: "#f5f5f4" }}>
         <h1 style={{ fontSize: 22, fontWeight: 700 }}>小组群聊</h1>
-        <p style={{ color: "#a3a3a3", fontSize: 13, margin: "6px 0 4px" }}>想派活直接 @名字 说话，例如「@Muse 明天买什么」。页面每 3 秒自动刷新，刚发言的小人打字更快、屏幕更亮。</p>
-        <GroupOffice3D activeName={lastFrom} />
+        <p style={{ color: "#a3a3a3", fontSize: 13, margin: "6px 0 4px" }}>想派活直接 @名字 说话，例如「@Muse 明天买什么」。页面每 3 秒自动刷新，点小人可直接 @他派活，状态按最后发言时间推算。</p>
+        <GroupOffice3D activeName={lastFrom} messages={msgs} onPick={(name) => setText((v) => `@${name} ${v}`)} />
         {err && <p style={{ color: "#f87171", fontSize: 13 }}>{err}</p>}
         <div ref={boxRef} style={{ height: "52vh", overflowY: "auto", border: "1px solid #333", borderRadius: 12, padding: 14, background: "#171717" }}>
           {msgs.length === 0 && <p style={{ color: "#737373" }}>还没有消息，在下面发第一条。</p>}

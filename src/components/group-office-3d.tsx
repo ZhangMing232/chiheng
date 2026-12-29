@@ -20,10 +20,15 @@ function textSprite(THREE: any, draw: (ctx: CanvasRenderingContext2D) => void, w
   return { sprite, canvas };
 }
 
-export function GroupOffice3D({ activeName }: { activeName: string }) {
+export type OfficeMsg = { from: string; text: string; ts: string };
+export function GroupOffice3D({ activeName, messages = [], onPick }: { activeName: string; messages?: OfficeMsg[]; onPick?: (name: string) => void }) {
   const mountRef = useRef<HTMLDivElement>(null);
   const activeRef = useRef(activeName);
   activeRef.current = activeName;
+  const msgsRef = useRef(messages);
+  msgsRef.current = messages;
+  const pickRef = useRef(onPick);
+  pickRef.current = onPick;
 
   useEffect(() => {
     let disposed = false;
@@ -79,8 +84,16 @@ export function GroupOffice3D({ activeName }: { activeName: string }) {
         ctx.fillStyle = "rgba(245,245,244,0.95)";
         ctx.beginPath(); ctx.roundRect(18, 8, 124, 66, 20); ctx.fill();
         ctx.beginPath(); ctx.moveTo(66, 72); ctx.lineTo(80, 96); ctx.lineTo(94, 72); ctx.closePath(); ctx.fill();
-        ctx.fillStyle = "#171717"; ctx.font = "bold 40px sans-serif"; ctx.textAlign = "center";
-        ctx.fillText(BUBBLE[p.status], 80, 56);
+        ctx.fillStyle = "#171717"; ctx.textAlign = "center";
+        const last = [...msgsRef.current].reverse().find((m) => m.from === p.name || (p.name === "lead" && m.from.startsWith("lead")));
+        if (p.status === "talking" && last) {
+          ctx.font = "bold 25px sans-serif";
+          const snippet = last.text.replace(/\s+/g, " ").slice(0, 7);
+          ctx.fillText(snippet + (last.text.length > 7 ? "…" : ""), 80, 54);
+        } else {
+          ctx.font = "bold 40px sans-serif";
+          ctx.fillText(BUBBLE[p.status], 80, 56);
+        }
         p.bubble.material.map.needsUpdate = true;
       };
       MEMBERS.forEach((member, i) => {
@@ -160,48 +173,67 @@ export function GroupOffice3D({ activeName }: { activeName: string }) {
         for (const m of p.bodyMats) m.color.setHex(status === "offline" ? 0x55555e : p.color);
         drawBubble(p);
       };
-      setStatus(people[1], "talking", 2, 14); setStatus(people[2], "talking", 1, 14);
-      setStatus(people[3], "slacking", -1, 12); setStatus(people[4], "offline", -1, 16);
-      const shuffle = () => {
-        const now = performance.now() / 1000;
-        for (const p of people) {
-          if (now < p.until) continue;
-          if (p.status === "talking" && p.partner >= 0 && now < people[p.partner].until) continue;
-          const roll = Math.random();
-          if (roll < 0.45) setStatus(p, "working", -1, 7 + Math.random() * 8);
-          else if (roll < 0.65) {
-            const others = people.filter((q) => q !== p && q.status !== "offline");
-            const partner = others[Math.floor(Math.random() * others.length)];
-            const dur = 6 + Math.random() * 6;
-            setStatus(p, "talking", people.indexOf(partner), dur);
-            setStatus(partner, "talking", people.indexOf(p), dur);
-          } else if (roll < 0.85) setStatus(p, "slacking", -1, 6 + Math.random() * 7);
-          else setStatus(p, "offline", -1, 6 + Math.random() * 8);
-        }
+      // 真实状态推导（2026-12-29）：按群聊最后发言时间，不再随机演示。
+      // 5分钟内发言=沟通，30分钟内=工作，12小时内=摸鱼，更久/从未发言=下线。
+      const deriveStatus = () => {
+        const now = Date.now();
+        const msgs = msgsRef.current;
+        people.forEach((p, i) => {
+          const mine = [...msgs].reverse().find((m) => m.from === p.name || (p.name === "lead" && m.from.startsWith("lead")));
+          const ageMin = mine ? (now - new Date(mine.ts).getTime()) / 60000 : Infinity;
+          let status: Status = "offline";
+          if (ageMin <= 5) status = "talking";
+          else if (ageMin <= 30) status = "working";
+          else if (ageMin <= 720) status = "slacking";
+          let partner = -1;
+          if (status === "talking") {
+            const other = [...msgs].reverse().find((m) => m.from !== p.name && people.some((q) => q.name === m.from || (q.name === "lead" && m.from.startsWith("lead"))));
+            if (other) partner = people.findIndex((q) => q.name === other.from || (q.name === "lead" && other.from.startsWith("lead")));
+          }
+          if (p.status !== status || p.partner !== partner) setStatus(p, status, partner, 999999);
+        });
       };
+      deriveStatus();
+      const shuffle = deriveStatus;
       const shuffleTimer = window.setInterval(shuffle, 1500);
 
       let theta = 0.32, phi = 1.08, dragging = false, lastX = 0, lastY = 0;
       const el = renderer.domElement;
       el.style.cursor = "grab"; el.style.touchAction = "none";
-      const down = (e: PointerEvent) => { dragging = true; lastX = e.clientX; lastY = e.clientY; el.setPointerCapture(e.pointerId); };
+      const down = (e: PointerEvent) => { dragging = true; lastX = e.clientX; lastY = e.clientY; downX = e.clientX; downY = e.clientY; el.setPointerCapture(e.pointerId); };
       const move = (e: PointerEvent) => {
         if (!dragging) return;
         theta -= (e.clientX - lastX) * 0.006;
         phi = Math.min(1.35, Math.max(0.55, phi - (e.clientY - lastY) * 0.005));
         lastX = e.clientX; lastY = e.clientY;
       };
-      const up = () => { dragging = false; };
+      let downX = 0, downY = 0;
+      const up = (e: PointerEvent) => {
+        dragging = false;
+        if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) return;
+        const rect = el.getBoundingClientRect();
+        const mouse = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+        const ray = new THREE.Raycaster();
+        ray.setFromCamera(mouse, camera);
+        const hits = ray.intersectObjects(people.map((p) => p.person), true);
+        if (hits.length) {
+          const hit = people.find((p) => { let o: any = hits[0].object; while (o) { if (o === p.person) return true; o = o.parent; } return false; });
+          if (hit && hit.name !== "min") pickRef.current?.(hit.name);
+        }
+      };
       el.addEventListener("pointerdown", down);
       el.addEventListener("pointermove", move);
       el.addEventListener("pointerup", up);
 
+      let lastMsgCount = -1;
       const clock = new THREE.Clock();
       let raf = 0;
       const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
       const tick = () => {
         raf = requestAnimationFrame(tick);
+        if (document.hidden) return;
         const t = clock.getElapsedTime();
+        if (msgsRef.current.length !== lastMsgCount) { lastMsgCount = msgsRef.current.length; people.forEach(drawBubble); }
         const r = 13.5;
         camera.position.set(r * Math.sin(phi) * Math.sin(theta), r * Math.cos(phi) + 1.2, r * Math.sin(phi) * Math.cos(theta));
         camera.lookAt(0, 1.15, 0);
@@ -267,8 +299,15 @@ export function GroupOffice3D({ activeName }: { activeName: string }) {
     <div style={{ margin: "10px 0", border: "1px solid #333", borderRadius: 14, overflow: "hidden", background: "#101014" }}>
       <div ref={mountRef} style={{ width: "100%", height: 360 }} />
       <div style={{ padding: "7px 12px", fontSize: 12, color: "#a3a3a3", display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
-        <span>赤轨小组办公室 · 拖动旋转视角</span>
-        <span>···工作中 · 💬沟通中 · Zzz摸鱼中 · ✕已下线</span>
+        <span>拖动旋转 · 点小人直接 @他派活</span>
+        <span>状态按最后发言推算：5分钟内沟通 · 30分钟内工作 · 12小时内摸鱼 · 更久下线</span>
+      </div>
+      <div style={{ padding: "0 12px 9px", fontSize: 12, color: "#737373", display: "flex", gap: 12, flexWrap: "wrap" }}>
+        {MEMBERS.map((m) => {
+          const last = [...messages].reverse().find((x) => x.from === m.name || (m.name === "lead" && x.from.startsWith("lead")));
+          const when = last ? new Date(last.ts).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }) : "暂无发言";
+          return <span key={m.name}><b style={{ color: "#" + m.color.toString(16).padStart(6, "0") }}>{m.name}</b> 最后发言 {when}</span>;
+        })}
       </div>
     </div>
   );
