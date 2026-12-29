@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 type Msg = { id: string; from: string; text: string; ts: string };
 type MemberState = { status: string; note: string };
+type TeamMember = { key: string; name: string; status: string; task: string; done: string; blocked: string };
 
 const NAMES: Record<string, string> = { lead: "小深", WB: "巴迪", AG: "安迪", Muse: "Muse", min: "min" };
 const COLORS: Record<string, string> = {
@@ -19,6 +20,7 @@ const COLORS: Record<string, string> = {
 export function GroupRoomPanel() {
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [members, setMembers] = useState<Record<string, MemberState>>({});
+  const [team, setTeam] = useState<TeamMember[]>([]);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
@@ -29,6 +31,9 @@ export function GroupRoomPanel() {
       const d = await r.json();
       setMsgs(d.messages || []);
       setMembers(d.members || {});
+      const tr = await fetch("/api/team", { cache: "no-store" });
+      const td = await tr.json();
+      setTeam(td.members || []);
     } catch { /* ignore */ }
   };
 
@@ -87,6 +92,21 @@ export function GroupRoomPanel() {
         </div>
       </div>
 
+      {team.length > 0 && (
+        <div className="grid grid-cols-2 gap-2 border-b border-line px-4 py-3 lg:grid-cols-4">
+          {team.map((m) => (
+            <div key={m.key} className="border border-line bg-bg/40 px-3 py-2 text-xs leading-5">
+              <div className="flex items-center gap-1.5 font-bold text-fg">
+                <span className={`inline-block h-2 w-2 rounded-full ${m.blocked ? "bg-red-500" : m.status === "working" ? "bg-amber-500 animate-pulse" : "bg-emerald-500"}`} />
+                {m.name}<span className="font-normal text-muted">{m.blocked ? "卡住" : m.status === "working" ? "工作中" : "空闲"}</span>
+              </div>
+              <div className="text-fg">在做：{m.task}</div>
+              <div className="text-muted">已做：{m.done}</div>
+              {m.blocked && <div className="text-red-500">卡在：{m.blocked}</div>}
+            </div>
+          ))}
+        </div>
+      )}
       <div ref={listRef} className="h-72 overflow-y-auto bg-bg/40 px-4 py-3 text-sm leading-6">
         {msgs.length === 0 && <div className="text-xs text-muted">群聊已就绪。直接说话我们大家都能看到；点下面按钮指定谁回答。</div>}
         {msgs.map((m) => {

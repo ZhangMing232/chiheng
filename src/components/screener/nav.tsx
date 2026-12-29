@@ -128,6 +128,7 @@ function AccountChip() {
 const SIDEBAR: {
   label: string;
   items: { more?: boolean; to: "/" | "/today" | "/decision" | "/watch" | "/watch/history" | "/review" | "/flow" | "/youzi" | "/themes" | "/cycle" | "/interval" | "/rs" | "/research" | "/my-stocks" | "/news" | "/overseas" | "/strategies/screener" | "/strategies/positions" | "/hub" | "/factors" | "/ai" | "/settings" | "/weather" | "/group"; label: string; icon: LucideIcon }[];
+
 }[] = [
   // 2026-11-13 按设计稿重排：五组，和 design/redesign-2026-11 的侧栏一致。
   //   今天 → 干什么（决策）
