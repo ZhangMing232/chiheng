@@ -31,9 +31,10 @@ import { getFollowPlan } from "@/lib/market/follow-plan.functions";
 import type { FollowPlanOrder } from "@/lib/market/follow-plan";
 import { STYLES } from "@/lib/market/strategies";
 import { FollowPlanPanel } from "@/components/follow-plan-panel";
-import { executionConditionLabel, ledgerCountLabel, reviewedSignalCounts, todayActionPriorityText, todayExecutionFallbackReason, todaySignalEmptyState } from "@/lib/ui/signal-stage";
+import { executionConditionLabel, reviewedSignalCounts, todayActionPriorityText, todayExecutionFallbackReason, todaySignalEmptyState } from "@/lib/ui/signal-stage";
 
 
+import { AdvisorPanel } from "@/components/advisor-panel";
 export const Route = createFileRoute("/today")({
   validateSearch: (search: Record<string, unknown>): { horizon?: "long" | "short" } => ({
     horizon: search.horizon === "long" || search.horizon === "short" ? search.horizon : undefined,
@@ -440,38 +441,43 @@ function DecisionPage() {
     <>
     <Frame wide>
       <div className="px-noise flex flex-col gap-3">
+        <AdvisorPanel />
         {/* ── 顶栏：阶段 + 当前模式（熊市=竞价买单 / 牛市=拿住）── */}
-        <div className="px-mod4 flex flex-wrap items-center justify-between gap-3 border border-line bg-surface px-4 py-3">
-          <div className="flex flex-wrap items-baseline gap-3">
-            <span className="px-num text-xs tracking-widest text-muted">今日工作台</span>
-            <span className="text-xl font-bold tracking-tight">今天<b className="text-brand">·</b>怎么做</span>
-            <span className="px-num text-xs text-muted">
-              市场快照 {pool?.date ?? "—"} · {pool?.sealed ? "收盘封印" : "盘中未定"}
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="px-mod4 border border-line bg-surface px-4 py-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-3">
+            <div className="flex flex-wrap items-baseline gap-3">
+              <span className="text-xl font-bold tracking-tight">今天<b className="text-brand">·</b>怎么做</span>
+              <span className="px-num text-xs text-muted">
+                市场快照 {pool?.date ?? "—"} · {pool?.sealed ? "收盘封印" : "盘中未定"} · <a href="/weather" className="text-brand">市场天气→</a>
+              </span>
+            </div>
             <span className={"px-st " + (mode.key === "hold_etf" ? "ok" : mode.key === "attack_signal" ? "wait" : "no")}>
               {describeEnvironment(routerInput)}
             </span>
-            <span className="px-num text-[12px] text-muted">情绪 {mood.band}</span>
-            <span className="px-num text-[12px] text-muted">候选 {reviewCounts.candidateCount ?? "—"} 只</span>
-            <span className="px-num text-[12px] text-muted" title="只按审核 verdict=ok 计数；是否有有效竞价价另看对应逐票状态">审核通过 {reviewCounts.approvedCount ?? "—"} 只</span>
-            <span className="px-num text-[12px] text-muted">
-              {executionConditionLabel(followPlan?.plan?.mode)} {followPlan?.plan?.executableCount ?? "—"} 只
-            </span>
-            <span className={"px-num text-[12px] " + (reconcile.missing ? "text-warn" : "text-muted")}>
-              {ledgerCountLabel(reconcile.missing, reconcile.bookTradeCount)}
-            </span>
-            <span className="px-num text-[12px] text-muted">日K理论触价 {reviewed.date ? theoryTouchCount : "—"} 只</span>
+          </div>
+          {/* 摘要数字块（2026-12-24 UI 审查）：原来六个数字挤一行小字，现在数字大、标签小，一眼扫完 */}
+          <div className="mt-3 grid grid-cols-3 gap-px border border-line bg-line lg:grid-cols-6">
+            {[
+              { label: "情绪", value: mood.band },
+              { label: "候选", value: `${reviewCounts.candidateCount ?? "—"} 只` },
+              { label: "审核通过", value: `${reviewCounts.approvedCount ?? "—"} 只`, title: "只按竞价审核通过计数；是否有有效竞价价另看逐票状态" },
+              { label: executionConditionLabel(followPlan?.plan?.mode), value: `${followPlan?.plan?.executableCount ?? "—"} 只` },
+              { label: "账本成交", value: reconcile.missing ? "不可确认" : `${reconcile.bookTradeCount ?? "—"} 笔`, warn: Boolean(reconcile.missing) },
+              { label: "日K理论触价", value: `${reviewed.date ? theoryTouchCount : "—"} 只` },
+            ].map((stat) => (
+              <div key={stat.label} className="bg-surface px-3 py-2" title={stat.title}>
+                <div className="text-[12px] text-muted">{stat.label}</div>
+                <div className={"px-num mt-0.5 text-lg font-semibold leading-tight " + (stat.warn ? "text-warn" : "text-fg")}>{stat.value}</div>
+              </div>
+            ))}
           </div>
         </div>
-        <div className="px-hazard" aria-hidden="true" />
 
         <nav aria-label="今日页面快捷入口" className="sticky top-20 z-20 -mx-1 flex gap-1 overflow-x-auto border-b border-line bg-bg/95 px-1 py-1 backdrop-blur md:top-12">
-          <a href="#signal-list" className="shrink-0 rounded border border-brand/40 bg-brand-soft px-3 py-1.5 text-[12px] font-medium text-brand-text">逐票执行台</a>
-          <a href="#follow-plan" className="shrink-0 rounded border border-line px-3 py-1.5 text-[12px] text-muted hover:bg-surface-2 hover:text-fg">方案与风控</a>
-          <a href="#market-context" className="shrink-0 rounded border border-line px-3 py-1.5 text-[12px] text-muted hover:bg-surface-2 hover:text-fg">市场背景</a>
-          <a href="#exit-rules" className="shrink-0 rounded border border-line px-3 py-1.5 text-[12px] text-muted hover:bg-surface-2 hover:text-fg">卖出与盯盘</a>
+          <a href="#signal-list" className="inline-flex min-h-11 shrink-0 items-center rounded border border-brand/40 bg-brand-soft px-3 py-2 text-[13px] font-medium text-brand-text">逐票执行台</a>
+          <a href="#follow-plan" className="inline-flex min-h-11 shrink-0 items-center rounded border border-line px-3 py-2 text-[13px] text-muted hover:bg-surface-2 hover:text-fg">方案与风控</a>
+          <a href="#market-context" className="inline-flex min-h-11 shrink-0 items-center rounded border border-line px-3 py-2 text-[13px] text-muted hover:bg-surface-2 hover:text-fg">市场背景</a>
+          <a href="#exit-rules" className="inline-flex min-h-11 shrink-0 items-center rounded border border-line px-3 py-2 text-[13px] text-muted hover:bg-surface-2 hover:text-fg">卖出与盯盘</a>
         </nav>
 
         {/* ── ① 当前模式决策卡：整页第一焦点，一眼知道「现在该干什么」── */}
@@ -488,18 +494,18 @@ function DecisionPage() {
                 <Link
                   to="/today" search={{ horizon: "short" }}
                   onClick={() => void setHorizonPref({ data: { horizon: "short" } })}
-                  className={"px-num px-2 py-0.5 text-[12px] " + (horizon === "short" ? "bg-brand text-bg" : "text-muted hover:text-fg")}
+                  className={"px-num inline-flex min-h-9 items-center px-3 py-1 text-[13px] " + (horizon === "short" ? "bg-brand font-medium text-bg" : "text-muted hover:text-fg")}
                 >短线资金</Link>
                 <Link
                   to="/today" search={{ horizon: "long" }}
                   onClick={() => void setHorizonPref({ data: { horizon: "long" } })}
-                  className={"px-num px-2 py-0.5 text-[12px] " + (horizon === "long" ? "bg-brand text-bg" : "text-muted hover:text-fg")}
+                  className={"px-num inline-flex min-h-9 items-center px-3 py-1 text-[13px] " + (horizon === "long" ? "bg-brand font-medium text-bg" : "text-muted hover:text-fg")}
                 >长期资金</Link>
               </div>
             </div>
           </div>
-          <p className="mt-2 max-w-[70ch] text-[13px] leading-relaxed text-fg">{mode.action}</p>
-          <div role="status" className="mt-2 border-l-2 border-brand/60 bg-surface2 px-3 py-2 text-[12px] leading-relaxed text-muted">
+          <p className="mt-2 max-w-[70ch] text-sm leading-relaxed text-fg">{mode.action}</p>
+          <div role="status" className="mt-2 border-l-2 border-brand/60 bg-surface2 px-3 py-2 text-[13px] leading-relaxed text-muted">
             <b className="text-fg">行动优先级：</b>{actionPriorityText}
           </div>
 
@@ -593,7 +599,7 @@ function DecisionPage() {
                     </>
                   )}
                   {actionableBuys.length > 1 ? (
-                    <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-[12px]">
+                    <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1.5 text-[13px]">
                       {actionableBuys.slice(0, 6).map((s) => (
                         <span key={s.id} className="px-num">
                           <button type="button" onClick={() => void openDetail(s.id, s.name)} className="hover:underline">{s.name}</button>
@@ -641,7 +647,7 @@ function DecisionPage() {
               <span className="px-num text-[12px] text-muted">连板 / 封单 · 昨收落档</span>
             </div>
             <p className="mt-1 text-[12px] leading-relaxed text-muted">
-              来自昨收后的落档（forecast.locked，隔夜持仓），落档之后不改——「昨天定好、开盘前就挂着」的那批，不进竞价审核名单。
+              来自昨收后的落档（隔夜持仓），落档之后不改——「昨天定好、开盘前就挂着」的那批，不进竞价审核名单。
             </p>
           </div>
           <div className="border border-line bg-surface px-3 py-2">
@@ -650,11 +656,11 @@ function DecisionPage() {
               <span className="px-num text-[12px] text-muted">低估值 / 题材补涨 · 今早 09:26 竞价审核</span>
             </div>
             <p className="mt-1 text-[12px] leading-relaxed text-muted">
-              来自今早竞价审核（reviewed.json）：短线跟题材、中长线跟低估值。和前瞻链是两套独立扫描，没有谁复选谁。
+              来自今早竞价审核：短线跟题材、中长线跟低估值。和前瞻链是两套独立扫描，没有谁复选谁。
             </p>
             <p className="mt-1 text-[12px] leading-relaxed text-warn">
               短线（题材补涨）一套<b className="text-fg">已淘汰、只结算历史仓</b>，记账进程不会为它建仓
-              （<code className="px-num">ACTIVE_STYLES=[&quot;value&quot;]</code>）。所以短线那几行是<b className="text-fg">观察名单</b>，
+              。所以短线那几行是<b className="text-fg">观察名单</b>，
               不是今天的买入计划——看到它们没进账本，不是丢单。
             </p>
           </div>
@@ -665,7 +671,7 @@ function DecisionPage() {
         <div className="flex flex-wrap items-center gap-3">
           <span className="px-slash">今日候选信号</span>
           <span className="px-st ok">今晨 09:26 竞价审核</span>
-          <span className="px-num text-[12px] text-muted">交易日 {reviewed.date || "未知"} · 来源 reviewed.json</span>
+          <span className="px-num text-[12px] text-muted">交易日 {reviewed.date || "未知"} · 今晨竞价审核名单</span>
           <span className="h-px flex-1 bg-line" />
           <span className="px-num text-[12px] text-muted">参考价用于对照；可执行触发价与仓位见逐票方案</span>
         </div>
