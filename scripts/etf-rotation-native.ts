@@ -55,6 +55,32 @@ function stdVol(closes: number[]): number {
   return Math.sqrt(rs.reduce((a, b) => a + (b - m) ** 2, 0) / (rs.length - 1) * 252);
 }
 
+
+// 可交易性过滤（2026-12-29 四人共识，Muse落地）：停牌/无量/低流动性/高溢价一律剔除，顺延替补
+type Quote = { volume: number; amountWan: number; bid: number; ask: number; premiumPct: number | null };
+async function loadQuotes(ids: string[]): Promise<Record<string, Quote>> {
+  const out: Record<string, Quote> = {};
+  try {
+    const res = await fetch(`https://qt.gtimg.cn/q=${ids.join(",")}`, { headers: KLINE_HEADERS, signal: AbortSignal.timeout(12_000) });
+    const text = new TextDecoder("gbk").decode(await res.arrayBuffer());
+    for (const line of text.split(";")) {
+      const m = line.match(/v_(\w+)="([^"]*)"/);
+      if (!m) continue;
+      const f = m[2]!.split("~");
+      const premium = Number(f[77]);
+      out[m[1]!] = { volume: Number(f[36]) || 0, amountWan: Number(f[37]) || 0, bid: Number(f[9]) || 0, ask: Number(f[19]) || 0, premiumPct: Number.isFinite(premium) && f[77] !== "" ? premium : null };
+    }
+  } catch { /* 行情失败时不误杀，靠K线资格 */ }
+  return out;
+}
+function tradable(q: Quote | undefined): string | null {
+  if (!q) return null;
+  if (q.volume <= 0 || q.bid <= 0 || q.ask <= 0) return "停牌或无买卖盘";
+  if (q.amountWan < 500) return `流动性不足(成交额${Math.round(q.amountWan)}万<500万)`;
+  if (q.premiumPct != null && Math.abs(q.premiumPct) > 3) return `溢价${q.premiumPct.toFixed(2)}%超3%`;
+  return null;
+}
+
 export async function computeRotation() {
   const raw = await Promise.all(ETF_POOL.map(async (e) => ({ id: e.id, bars: await loadDaily(e.id) })));
   const byId: Record<string, Bar[]> = {};
@@ -77,6 +103,12 @@ export async function computeRotation() {
     if (cur > ma200 && v20 > 0) qs.push({ id, close: cur, score: mom / v20, mom25: mom * 100, vol20: v20 * 100 });
   }
   qs.sort((a, b) => b.score - a.score);
+  const quotes = await loadQuotes(ids);
+  const excluded: string[] = [];
+  for (let i = qs.length - 1; i >= 0; i--) {
+    const why = tradable(quotes[qs[i]!.id]);
+    if (why) { excluded.push(`${NAMES[qs[i]!.id]}(${qs[i]!.id}) ${why}`); qs.splice(i, 1); }
+  }
 
   const track: Track = existsSync(TRACK_FILE)
     ? JSON.parse(readFileSync(TRACK_FILE, "utf8"))
@@ -174,6 +206,7 @@ export async function computeRotation() {
     }
     lines.push("");
     lines.push("操作：开盘附近按上述比例建仓或调仓；持仓在 Top5 内模型会自动缓冲少动。");
+    if (excluded.length) lines.push(`可交易性过滤剔除：${excluded.join("；")}`);
   } else {
     lines.push(`**【已否决停用】模型跟踪最大回撤 ${mdd.toFixed(1)}%（超18%）或满30日亏损超5%，本策略自动停止给出买入信号。**`);
   }
