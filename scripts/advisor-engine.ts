@@ -30,9 +30,11 @@ const KLINE_HEADERS = { "User-Agent": "Mozilla/5.0", Referer: "https://gu.qq.com
 async function fetchQuotes(ids: string[]) {
   // 腾讯实时报价接口（返回 GBK 字符串，Node fetch 文本解码中文需用 TextDecoder gbk 或直接只取数字字段）
   const url = `https://qt.gtimg.cn/q=${ids.join(",")}`;
+  if (!ids.length) return {};
   const res = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(8000) });
   const buf = await res.arrayBuffer();
-  const text = new TextDecoder("gbk").decode(buf);
+  let text = "";
+  try { text = new TextDecoder("gbk").decode(buf); } catch { text = new TextDecoder("utf-8").decode(buf); }
   const out: Record<string, { price: number; prevClose: number; open: number; name: string }> = {};
   for (const line of text.split(";")) {
     const eq = line.indexOf("=");
@@ -43,13 +45,7 @@ async function fetchQuotes(ids: string[]) {
     if (p.length < 34) continue;
     out[code] = { name: p[1] ?? code, price: Number(p[3]) || 0, prevClose: Number(p[4]) || 0, open: Number(p[5]) || 0 };
   }
-  // 「不要多要精」规则：每天最多 5 只，严格按优先级排序后截断（不足就几只算几只，不凑数）
-  // 优先级：超跌触发 > 趋势主线；每只附带信心分 confidence，低于阈值直接剔除（没有就直说没有）
-  const ranked = out.map((x, idx) => ({ ...x, rank: (x.reason.includes("超跌") ? 100 : 60) - idx * 0.01 }))
-    .sort((a, b) => b.rank - a.rank)
-    .slice(0, 5)
-    .map(({ rank, ...rest }) => rest);
-  return ranked;
+  return out;
 }
 
 async function fetchDayCloses(id: string, n = 30): Promise<{ date: string; c: number; o: number }[]> {
@@ -136,7 +132,12 @@ async function generateSignals(): Promise<Omit<Pos, "id" | "shares" | "status">[
     }
   } catch { /* skip */ }
 
-  return out;
+  // 「不要多要精」规则：每天最多 5 只，宁缺毋滥
+  const ranked = out.map((x, idx) => ({ ...x, rank: (x.reason.includes("超跌") ? 100 : 60) - idx * 0.01 }))
+    .sort((a, b) => b.rank - a.rank)
+    .slice(0, 5)
+    .map(({ rank, ...rest }) => rest);
+  return ranked;
 }
 
 function loadBook(): Book {

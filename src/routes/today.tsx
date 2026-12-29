@@ -35,6 +35,7 @@ import { executionConditionLabel, reviewedSignalCounts, todayActionPriorityText,
 
 
 import { AdvisorPanel } from "@/components/advisor-panel";
+import { GroupRoomPanel } from "@/components/group-room-panel";
 export const Route = createFileRoute("/today")({
   validateSearch: (search: Record<string, unknown>): { horizon?: "long" | "short" } => ({
     horizon: search.horizon === "long" || search.horizon === "short" ? search.horizon : undefined,
@@ -442,6 +443,7 @@ function DecisionPage() {
     <Frame wide>
       <div className="px-noise flex flex-col gap-3">
         <AdvisorPanel />
+        <GroupRoomPanel />
         {/* ── 顶栏：阶段 + 当前模式（熊市=竞价买单 / 牛市=拿住）── */}
         <div className="px-mod4 border border-line bg-surface px-4 py-3">
           <div className="flex flex-wrap items-baseline justify-between gap-3">

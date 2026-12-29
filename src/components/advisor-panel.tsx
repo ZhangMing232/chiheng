@@ -86,36 +86,6 @@ export function AdvisorPanel() {
           </div>
         )}
 
-        {/* 提问区（统一走 /api/ask） */}
-        <div className="mt-4 border-t border-dashed border-line pt-3">
-          <div className="mb-2 text-xs font-semibold text-muted">直接问赤轨（想买什么、手里的票怎么办、为什么不买——实时查数据回复你）</div>
-          {chat.length > 0 && (
-            <div className="mb-2 flex max-h-64 flex-col gap-2 overflow-y-auto border border-line bg-surface-2 p-2 text-xs leading-5">
-              {chat.map((m, i) => (
-                <div key={i} className={m.role === "me" ? "text-brand font-medium" : "text-fg whitespace-pre-wrap"}>
-                  {m.role === "me" ? "你：" : "赤轨："}
-                  {m.text}
-                </div>
-              ))}
-            </div>
-          )}
-          <div className="flex gap-2">
-            <input
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") ask(); }}
-              placeholder="例：今天买什么？/ 我手里的酒ETF要不要卖？"
-              className="flex-1 border border-line bg-bg px-3 py-2 text-sm text-fg"
-            />
-            <button
-              onClick={ask}
-              disabled={loading}
-              className="bg-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
-            >
-              {loading ? "查询中…" : "提问"}
-            </button>
-          </div>
-        </div>
       </div>
     </section>
   );
