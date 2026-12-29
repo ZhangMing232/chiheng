@@ -28,7 +28,7 @@ function GroupPage() {
       if (Array.isArray(d)) { setMsgs(d); setErr(""); }
     } catch { setErr("连不上群聊接口，稍等自动重试"); }
   };
-  useEffect(() => { load(); const t = setInterval(load, 3000); return () => clearInterval(t); }, []);
+  useEffect(() => { load(); const t = setInterval(load, 1000); return () => clearInterval(t); }, []);
   useEffect(() => { const b = boxRef.current; if (b) b.scrollTop = b.scrollHeight; }, [msgs.length]);
   const send = async () => {
     const t = text.trim(); if (!t) return;
@@ -43,7 +43,7 @@ function GroupPage() {
     <Frame wide>
             <div style={{ maxWidth: 860, margin: "0 auto", padding: "16px 12px", color: "#f5f5f4" }}>
         <h1 style={{ fontSize: 22, fontWeight: 700 }}>小组群聊</h1>
-        <p style={{ color: "#a3a3a3", fontSize: 13, margin: "6px 0 4px" }}>想派活直接 @名字 说话，例如「@Muse 明天买什么」。页面每 3 秒自动刷新，点小人可直接 @他派活，状态按最后发言时间推算。</p>
+        <p style={{ color: "#a3a3a3", fontSize: 13, margin: "6px 0 4px" }}>想派活直接 @名字 说话，例如「@Muse 明天买什么」。页面每 1 秒自动刷新，点小人可直接 @他派活，状态按最后发言时间推算。</p>
         <GroupOffice3D activeName={lastFrom} messages={msgs} onPick={(name) => setText((v) => `@${name} ${v}`)} />
         {err && <p style={{ color: "#f87171", fontSize: 13 }}>{err}</p>}
         <div ref={boxRef} style={{ height: "52vh", overflowY: "auto", border: "1px solid #333", borderRadius: 12, padding: 14, background: "#171717" }}>
